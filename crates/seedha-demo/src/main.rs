@@ -215,4 +215,17 @@ mod tests {
         assert!(!safe_generated_name("x.wav"));
         assert!(!safe_generated_name("reply-.txt"));
     }
+
+    #[tokio::test]
+    async fn the_page_has_the_two_orb_stage() {
+        let body = super::index().await.0;
+
+        assert!(body.contains(">ASSISTANT<"));
+        assert!(body.contains(">PRIYA<"));
+        assert!(body.contains("id=\"status\""));
+        assert!(body.contains("id=\"transcript-button\""));
+        assert!(body.contains("createAnalyser"));
+        assert!(body.contains("AudioContext"));
+        assert!(body.contains("id=\"start\""));
+    }
 }

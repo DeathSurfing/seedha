@@ -4,360 +4,722 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="icon" href="data:," />
-<title>Seedha recorded call demo</title>
+<title>Seedha · two-agent call study</title>
 <style>
   :root {
-    --bg: #0a0c10;
-    --panel: #12161c;
-    --panel-2: #171c23;
-    --line: #232b35;
-    --text: #e6edf3;
-    --muted: #8b949e;
-    --dim: #5c6672;
-    --green: #3fb950;
-    --amber: #d29922;
-    --red: #f85149;
-    --blue: #58a6ff;
-    --priya: #d2a8ff;
-    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --bg: #04070c;
+    --ink: #e9f1f5;
+    --muted: #8292a3;
+    --dim: #556575;
+    --line: rgba(158, 190, 210, 0.14);
+    --panel: #070d14;
+    --cyan: #56e0cf;
+    --amber: #ffb26b;
+    --font: "Segoe UI Variable Display", "Avenir Next", "Helvetica Neue", Arial, sans-serif;
+    --mono: ui-monospace, "Cascadia Code", Consolas, monospace;
+    --orb-size: clamp(150px, 25vw, 340px);
   }
   * { box-sizing: border-box; }
   html, body { min-height: 100%; }
   body {
     margin: 0;
-    background:
-      radial-gradient(1200px 600px at 20% -10%, #12202f 0%, transparent 60%),
-      radial-gradient(900px 500px at 100% 0%, #1a1424 0%, transparent 55%),
-      var(--bg);
-    color: var(--text);
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--font);
     -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
   }
-  .app { max-width: 1280px; margin: 0 auto; padding: 18px 22px 34px; min-height: 100vh; }
+  body.drawer-open { overflow: hidden; }
+  button { font: inherit; }
+  button:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
 
-  header { display: flex; align-items: center; gap: 14px; padding-bottom: 14px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
-  .brand { font-weight: 800; letter-spacing: 0.22em; font-size: 14px; }
-  .brand span { color: var(--green); }
-  .brand small { font-family: var(--mono); font-size: 9px; letter-spacing: 0.1em; color: var(--dim); margin-left: 8px; }
-  .request { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-  .request .company { font-weight: 650; font-size: 15px; }
-  .request .issue { color: var(--muted); font-size: 12px; }
-  .spacer { flex: 1; }
-  .badge-model {
-    font-family: var(--mono); font-size: 10px; color: var(--muted);
-    border: 1px solid var(--line); padding: 6px 9px; border-radius: 8px;
-    background: var(--panel); max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  .grain, .vignette {
+    position: fixed; inset: 0; pointer-events: none; z-index: 0;
   }
-  .clock { font-family: var(--mono); font-size: 13px; color: var(--muted); border: 1px solid var(--line); padding: 6px 10px; border-radius: 8px; background: var(--panel); }
-  button {
-    background: var(--green); color: #04130a; border: 0; font-weight: 700; font-size: 13px;
-    padding: 9px 16px; border-radius: 9px; cursor: pointer;
+  .grain {
+    opacity: 0.055;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.7'/%3E%3C/svg%3E");
+    background-size: 180px 180px;
+    mix-blend-mode: soft-light;
   }
-  button:hover { filter: brightness(1.08); }
-  button:disabled { opacity: 0.45; cursor: default; filter: none; }
-  button.ghost { background: transparent; color: var(--muted); border: 1px solid var(--line); }
-  button.ghost:hover:not(:disabled) { color: var(--text); }
-  button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+  .vignette {
+    background: radial-gradient(ellipse at 50% 44%, transparent 32%, rgba(0, 0, 0, 0.62) 100%);
+  }
 
-  .audio-bar {
-    display: grid; grid-template-columns: minmax(220px, 1.1fr) minmax(240px, 1fr) auto;
-    align-items: center; gap: 18px; margin-top: 14px; padding: 12px 16px;
-    background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+  .stage {
+    position: relative; z-index: 1;
+    min-height: 100dvh;
+    display: grid;
+    grid-template-rows: auto minmax(320px, 1fr) auto auto auto;
+    gap: 12px;
+    padding: 20px clamp(16px, 4vw, 54px) 18px;
+    max-width: 1440px;
+    margin: 0 auto;
   }
-  .recording { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-  .rec-badge {
-    align-self: flex-start; font-family: var(--mono); font-size: 10px; font-weight: 700;
-    letter-spacing: 0.12em; text-transform: uppercase; color: var(--amber);
-    border: 1px solid rgba(210,153,34,0.5); background: rgba(210,153,34,0.08);
-    padding: 4px 8px; border-radius: 999px;
-  }
-  .rec-note { font-size: 11px; line-height: 1.35; color: var(--muted); }
-  .now { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-  .now-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
-  .now-label { font-family: var(--mono); font-size: 11px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .now-state { font-family: var(--mono); font-size: 9px; letter-spacing: 0.06em; color: var(--dim); white-space: nowrap; }
-  .track { height: 4px; background: var(--line); border-radius: 999px; overflow: hidden; }
-  .bar { height: 100%; width: 0; background: linear-gradient(90deg, var(--blue), var(--green)); }
-  .audio-actions { display: flex; gap: 8px; }
-  .audio-actions button { padding: 7px 10px; font-size: 11px; }
 
-  .ivr-path {
-    display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
-    margin-top: 14px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 10px;
-    background: rgba(18,22,28,0.6); font-family: var(--mono); font-size: 11px; color: var(--muted);
+  .topbar {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: 16px;
   }
-  .path-label { font-size: 9px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--dim); }
-  .crumbs { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; min-width: 0; }
-  .crumb { color: var(--text); background: var(--panel-2); border: 1px solid var(--line); padding: 2px 7px; border-radius: 6px; overflow-wrap: anywhere; }
-  .sep { color: var(--dim); }
-
-  .legs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 14px; }
-  .leg {
-    background: linear-gradient(180deg, var(--panel-2), var(--panel));
-    border: 1px solid var(--line); border-radius: 14px; padding: 14px; min-height: 158px; min-width: 0;
-    display: flex; flex-direction: column; gap: 8px;
-    transition: border-color 220ms ease, transform 220ms ease, opacity 220ms ease;
+  .brand { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
+  .brand-mark { font-family: var(--mono); font-size: 11px; letter-spacing: 0.26em; font-weight: 700; }
+  .brand-sub { font-family: var(--mono); font-size: 9px; letter-spacing: 0.12em; color: var(--dim); white-space: nowrap; }
+  .status-pill {
+    justify-self: center;
+    display: inline-flex; align-items: center; gap: 9px;
+    padding: 8px 14px; border: 1px solid var(--line); border-radius: 999px;
+    background: rgba(7, 13, 20, 0.72);
+    font-family: var(--mono); font-size: 9.5px; letter-spacing: 0.16em; text-transform: uppercase;
+    color: var(--muted); white-space: nowrap;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
   }
-  .leg .top { display: flex; align-items: center; gap: 8px; min-width: 0; }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); box-shadow: 0 0 0 4px rgba(92,102,114,0.12); flex: none; }
-  .leg[data-state="navigating"] .dot { background: var(--blue); box-shadow: 0 0 0 4px rgba(88,166,255,0.15); }
-  .leg[data-state="holding"] .dot { background: var(--amber); box-shadow: 0 0 0 4px rgba(210,153,34,0.15); }
-  .leg[data-state="human"] .dot { background: var(--green); box-shadow: 0 0 0 4px rgba(63,185,80,0.18); }
-  .leg[data-state="cancelled"] { opacity: 0.38; }
-  .leg[data-state="human"] { border-color: rgba(63,185,80,0.55); transform: translateY(-2px); }
-  .leg .dept { font-weight: 650; font-size: 14px; }
-  .badge { margin-left: auto; font-family: var(--mono); font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); border: 1px solid var(--line); padding: 3px 7px; border-radius: 999px; white-space: nowrap; }
-  .detail { font-size: 12.5px; color: var(--muted); line-height: 1.45; min-height: 36px; overflow-wrap: anywhere; }
-  .timer { margin-top: auto; font-family: var(--mono); font-size: 21px; letter-spacing: 0.04em; }
-  .leg[data-state="human"] .timer { color: var(--green); }
-  .leg[data-state="holding"] .timer { color: var(--amber); }
-  .sub { font-family: var(--mono); font-size: 9.5px; color: var(--dim); overflow-wrap: anywhere; }
-
-  .bottom { display: grid; grid-template-columns: 1fr 1.2fr; gap: 14px; margin-top: 14px; }
-  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; min-width: 0; }
-  .panel h2 { margin: 0; font-size: 10px; letter-spacing: 0.18em; text-transform: uppercase; color: var(--dim); font-weight: 700; }
-  .assessment { margin-top: 12px; font-size: 13.5px; line-height: 1.5; min-height: 40px; }
-  .plan { margin: 12px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; }
-  .plan li { font-size: 12px; color: var(--muted); padding-left: 16px; position: relative; overflow-wrap: anywhere; }
-  .plan li::before { content: ""; position: absolute; left: 0; top: 7px; width: 6px; height: 6px; border-radius: 50%; border: 1px solid var(--blue); }
-  .action { margin-top: 14px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-  .action .key { font-family: var(--mono); font-size: 24px; font-weight: 700; color: var(--blue); border: 1px solid rgba(88,166,255,0.35); background: rgba(88,166,255,0.08); padding: 2px 12px; border-radius: 8px; }
-  .action .why { font-size: 11.5px; color: var(--muted); }
-  .action .conf { margin-left: auto; font-family: var(--mono); font-size: 10px; color: var(--dim); white-space: nowrap; }
-
-  .transcript { display: flex; flex-direction: column; height: 250px; }
-  .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-  .tag { font-family: var(--mono); font-size: 9px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--green); border: 1px solid rgba(63,185,80,0.3); background: rgba(63,185,80,0.07); padding: 2px 6px; border-radius: 999px; white-space: nowrap; }
-  .turns { margin-top: 10px; flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-right: 6px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
-  .turns:empty::before { content: "Press Start. The first clip is the agent disclosure."; color: var(--dim); font-size: 12px; line-height: 1.5; }
-  .turn { display: grid; grid-template-columns: 46px 1fr; gap: 8px; animation: slide 180ms ease; }
-  .turn .who { font-family: var(--mono); font-size: 9px; letter-spacing: 0.1em; text-transform: uppercase; font-weight: 700; padding-top: 2px; }
-  .turn.ivr .who { color: var(--blue); }
-  .turn.agent .who { color: var(--green); }
-  .turn.human .who { color: var(--priya); }
-  .turn .said { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-  .turn p { margin: 0; font-size: 12.5px; line-height: 1.5; color: #c9d1d9; overflow-wrap: anywhere; }
-  .origin { font-family: var(--mono); font-size: 9px; letter-spacing: 0.05em; }
-  .origin.model { color: var(--blue); }
-  .origin.fallback { color: var(--dim); }
-  @keyframes slide { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
-
-  .outcome {
-    display: none; margin-top: 14px; grid-template-columns: repeat(5, 1fr); gap: 12px;
-    background: linear-gradient(180deg, #0f1a13, #0d1210);
-    border: 1px solid rgba(63,185,80,0.35); border-radius: 14px; padding: 14px 16px;
+  .status-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--dim); flex: none; }
+  #status[data-tone="live"] .status-dot { background: var(--cyan); box-shadow: 0 0 10px rgba(86, 224, 207, 0.65); }
+  #status[data-tone="human"] .status-dot { background: var(--amber); box-shadow: 0 0 10px rgba(255, 178, 107, 0.65); }
+  #status[data-tone="hold"] .status-dot { background: var(--muted); box-shadow: 0 0 8px rgba(130, 146, 163, 0.4); }
+  #status[data-tone="done"] .status-dot { background: var(--ink); box-shadow: 0 0 10px rgba(233, 241, 245, 0.45); }
+  .lines-chip {
+    justify-self: end;
+    font-family: var(--mono); font-size: 9px; letter-spacing: 0.06em;
+    color: var(--muted); border: 1px solid var(--line); border-radius: 999px;
+    padding: 7px 11px; background: rgba(7, 13, 20, 0.5); white-space: nowrap;
   }
-  .outcome.show { display: grid; }
-  .outcome div { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-  .outcome span { font-family: var(--mono); font-size: 9px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--dim); }
-  .outcome strong { font-size: 15px; overflow-wrap: anywhere; }
-  .outcome strong.green { color: var(--green); }
 
-  .overlay {
-    position: fixed; inset: 0; background: rgba(3, 6, 10, 0.78); backdrop-filter: blur(8px);
-    display: none; align-items: center; justify-content: center; padding: 24px; z-index: 10;
+  .orb-field {
+    position: relative;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    align-items: center;
+    justify-items: center;
+    gap: clamp(24px, 8vw, 170px);
+    padding: 10px 0 4px;
+    min-height: 0;
   }
-  .overlay.show { display: flex; }
-  .bridge {
-    max-width: 680px; width: 100%;
-    background: linear-gradient(180deg, #10201a, #0d1512);
-    border: 1px solid rgba(63,185,80,0.5); border-radius: 20px; padding: 34px; text-align: center;
-    box-shadow: 0 30px 80px rgba(0,0,0,0.6);
+  .arc { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; pointer-events: none; overflow: visible; }
+  .arc path {
+    fill: none;
+    stroke: rgba(150, 185, 210, 0.18);
+    stroke-width: 1;
+    stroke-dasharray: 2 10;
+    vector-effect: non-scaling-stroke;
+    transition: stroke 0.6s ease;
   }
-  .bridge .eyebrow { font-family: var(--mono); font-size: 11px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--green); margin-bottom: 14px; }
-  .bridge h1 { margin: 0 0 10px; font-size: 34px; letter-spacing: -0.02em; }
-  .bridge p { margin: 0; color: var(--muted); font-size: 15px; line-height: 1.55; }
-  .pulse { width: 54px; height: 54px; margin: 24px auto 0; border-radius: 50%; background: var(--green); animation: pulse 1.4s ease-in-out infinite; }
-  @keyframes pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(63,185,80,0.5); } 50% { box-shadow: 0 0 0 18px rgba(63,185,80,0); } }
+  .arc.flowing path {
+    stroke: url(#arc-gradient);
+    stroke-dasharray: 1 9;
+    animation: flow 1.2s linear infinite;
+    filter: drop-shadow(0 0 6px rgba(120, 230, 220, 0.25));
+  }
+  @keyframes flow { to { stroke-dashoffset: -20; } }
 
-  @media (max-width: 900px) {
-    .legs { grid-template-columns: 1fr; }
-    .bottom { grid-template-columns: 1fr; }
-    .transcript { height: 300px; }
-    .outcome { grid-template-columns: repeat(2, 1fr); }
+  .ivr-pill {
+    position: absolute; top: 7%; left: 50%; transform: translateX(-50%);
+    z-index: 3; display: none; align-items: center; gap: 9px;
+    border: 1px solid var(--line); border-radius: 999px;
+    background: rgba(6, 13, 20, 0.86); padding: 6px 11px;
+    font-family: var(--mono); font-size: 8.5px; letter-spacing: 0.2em; color: var(--muted);
   }
+  .ivr-pill.show { display: inline-flex; }
+  .ivr-wave { display: inline-flex; align-items: center; gap: 2px; height: 10px; }
+  .ivr-wave i { display: block; width: 2px; height: 3px; border-radius: 2px; background: var(--cyan); opacity: 0.7; }
+  .ivr-pill.pulsing .ivr-wave i { animation: wave 0.9s ease-in-out infinite; }
+  .ivr-pill.pulsing .ivr-wave i:nth-child(2) { animation-delay: 0.12s; }
+  .ivr-pill.pulsing .ivr-wave i:nth-child(3) { animation-delay: 0.24s; }
+  .ivr-pill.pulsing .ivr-wave i:nth-child(4) { animation-delay: 0.06s; }
+  @keyframes wave { 0%, 100% { height: 3px; opacity: 0.45; } 50% { height: 10px; opacity: 1; } }
+
+  .orb-wrap {
+    position: relative; z-index: 2;
+    display: flex; flex-direction: column; align-items: center; gap: 14px;
+    animation: float 12s ease-in-out infinite alternate;
+  }
+  .orb-wrap[data-side="priya"] { animation-delay: -4s; }
+  @keyframes float { from { transform: translateY(-6px); } to { transform: translateY(8px); } }
+
+  .orb {
+    width: var(--orb-size);
+    aspect-ratio: 1;
+    border-radius: 50%;
+    position: relative;
+    transform: scale(calc(1 + var(--level, 0) * 0.075));
+    transition: transform 160ms ease-out, opacity 600ms ease, filter 600ms ease;
+    will-change: transform;
+    box-shadow: 0 0 calc(24px + var(--level, 0) * 60px) var(--glow);
+  }
+  .orb-core {
+    position: absolute; inset: 0; border-radius: 50%;
+    background:
+      radial-gradient(circle at 35% 29%, rgba(255, 255, 255, 0.62), transparent 15%),
+      radial-gradient(circle at 50% 48%, var(--core) 0%, var(--mid) 35%, var(--edge) 66%, rgba(0, 0, 0, 0) 73%);
+    box-shadow:
+      inset 0 0 46px rgba(255, 255, 255, 0.12),
+      inset 0 -34px 62px rgba(0, 0, 0, 0.42);
+  }
+  .orb-core::after {
+    content: ""; position: absolute; inset: 12%;
+    border-radius: 50%;
+    background: radial-gradient(circle at 50% 62%, transparent 35%, rgba(255, 255, 255, 0.08) 60%, transparent 72%);
+  }
+  .orb-ring {
+    position: absolute; inset: -10px; border-radius: 50%;
+    border: 1px solid var(--ring);
+    opacity: 0.55;
+  }
+  .orb-ring::after {
+    content: ""; position: absolute; inset: -11px; border-radius: 50%;
+    border: 1px solid var(--ring); opacity: 0.22;
+  }
+  .orb-assistant {
+    --core: #d9fff9;
+    --mid: #3fd7c4;
+    --edge: #0a4a4c;
+    --glow: rgba(63, 215, 196, 0.34);
+    --ring: rgba(120, 245, 228, 0.52);
+  }
+  .orb-priya {
+    --core: #fff0dc;
+    --mid: #f4a35d;
+    --edge: #5a2a18;
+    --glow: rgba(244, 163, 93, 0.32);
+    --ring: rgba(255, 190, 130, 0.52);
+  }
+  #priya-wrap[data-live="false"] .orb {
+    opacity: 0.12;
+    filter: grayscale(0.7) brightness(0.5);
+    transform: scale(0.78);
+  }
+  #priya-wrap[data-live="false"] .orb-meta { opacity: 0.35; }
+  .orb-field[data-active="agent"] .orb-wrap[data-side="priya"] .orb {
+    opacity: 0.32; filter: saturate(0.45) brightness(0.68); transform: scale(0.93);
+  }
+  .orb-field[data-active="human"] .orb-wrap[data-side="assistant"] .orb {
+    opacity: 0.32; filter: saturate(0.45) brightness(0.68); transform: scale(0.93);
+  }
+  .orb-field[data-active="human"] #priya-wrap[data-live="true"] .orb {
+    opacity: 1; filter: none; transform: scale(calc(1 + var(--level, 0) * 0.075));
+  }
+  .orb-field[data-active="ivr"] .orb { opacity: 0.38; filter: saturate(0.4) brightness(0.7); }
+  .orb-field[data-active="none"] .orb { opacity: 0.72; }
+
+  .orb-meta { display: flex; flex-direction: column; align-items: center; gap: 3px; text-align: center; }
+  .orb-name { font-family: var(--mono); font-size: 10px; letter-spacing: 0.22em; font-weight: 700; }
+  .orb-role { font-family: var(--mono); font-size: 8.5px; letter-spacing: 0.04em; color: var(--dim); }
+
+  .caption {
+    position: relative;
+    width: min(860px, 94vw);
+    margin: 0 auto;
+    padding: 14px 18px 10px;
+    border-top: 1px solid var(--line);
+    min-height: 96px;
+    transition: opacity 400ms ease, visibility 400ms ease;
+  }
+  .caption::before {
+    content: ""; position: absolute; left: 0; top: -1px;
+    width: 56px; height: 2px; background: var(--accent, var(--dim));
+    transition: background 0.4s ease, width 0.4s ease;
+  }
+  .caption[data-speaker="agent"] { --accent: var(--cyan); }
+  .caption[data-speaker="human"] { --accent: var(--amber); }
+  .caption[data-speaker="ivr"] { --accent: #8fa4b5; }
+  .caption-meta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  #caption-speaker {
+    font-family: var(--mono); font-size: 9px; letter-spacing: 0.2em; font-weight: 700;
+    color: var(--accent, var(--muted));
+  }
+  .caption-badge {
+    font-family: var(--mono); font-size: 8.5px; letter-spacing: 0.05em;
+    color: var(--muted); border: 1px solid var(--line); border-radius: 999px;
+    padding: 3px 7px; background: rgba(7, 13, 20, 0.55);
+  }
+  #caption-text {
+    margin: 9px 0 0;
+    font-size: clamp(19px, 2.25vw, 30px);
+    line-height: 1.32;
+    letter-spacing: -0.02em;
+    max-width: 72ch;
+    color: #eef6f8;
+    text-wrap: pretty;
+  }
+
+  .history {
+    display: flex; align-items: center; justify-content: flex-end; gap: 7px;
+    min-height: 30px; overflow: hidden;
+    mask-image: linear-gradient(to right, transparent, #000 4%, #000 96%, transparent);
+    transition: opacity 400ms ease, visibility 400ms ease;
+  }
+  body.result-open .caption, body.result-open .history { opacity: 0; visibility: hidden; }
+  .history-item {
+    display: inline-flex; align-items: baseline; gap: 7px;
+    border: 1px solid var(--line); border-radius: 999px;
+    padding: 5px 9px; background: rgba(7, 13, 20, 0.5);
+    font-family: var(--mono); font-size: 9px; color: var(--muted);
+    white-space: nowrap; max-width: 280px; overflow: hidden; text-overflow: ellipsis;
+    flex: none; animation: line-in 240ms ease both;
+  }
+  .history-item .who { font-size: 8px; letter-spacing: 0.12em; font-weight: 700; }
+  .history-item.agent .who { color: var(--cyan); }
+  .history-item.human .who { color: var(--amber); }
+  .history-item.ivr .who { color: #8fa4b5; }
+  @keyframes line-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+  .footer {
+    display: grid; grid-template-columns: 1fr auto 1fr;
+    align-items: center; gap: 14px;
+    border-top: 1px solid var(--line); padding-top: 13px;
+  }
+  .controls { display: flex; gap: 8px; align-items: center; }
+  .primary {
+    border: 0; border-radius: 999px; padding: 10px 18px;
+    background: var(--ink); color: #061018; font-weight: 700; font-size: 12px;
+    cursor: pointer; transition: transform 120ms ease, filter 120ms ease;
+  }
+  .primary:hover { filter: brightness(0.94); }
+  .primary:active { transform: translateY(1px) scale(0.99); }
+  .ghost {
+    border: 1px solid var(--line); border-radius: 999px; padding: 9px 14px;
+    background: transparent; color: var(--muted); font-size: 11px; cursor: pointer;
+    transition: color 160ms ease, border-color 160ms ease;
+  }
+  .ghost:hover { color: var(--ink); border-color: rgba(158, 190, 210, 0.32); }
+  .footer-note {
+    margin: 0; text-align: center; color: var(--dim);
+    font-family: var(--mono); font-size: 8.5px; letter-spacing: 0.04em; line-height: 1.5;
+    max-width: 54ch; justify-self: center;
+  }
+  .footer > .ghost { justify-self: end; }
+
+  .result {
+    position: fixed; z-index: 15; left: 50%; bottom: 102px;
+    width: min(540px, calc(100vw - 28px));
+    transform: translateX(-50%) translateY(24px);
+    opacity: 0; pointer-events: none;
+    display: grid; grid-template-columns: 1fr auto; gap: 14px 20px;
+    padding: 18px 20px;
+    background: rgba(6, 13, 20, 0.97);
+    border: 1px solid rgba(120, 230, 220, 0.28);
+    border-radius: 18px;
+    box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55);
+    transition: opacity 500ms ease, transform 500ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .result.show { opacity: 1; transform: translateX(-50%) translateY(0); pointer-events: auto; }
+  .result-eyebrow { font-family: var(--mono); font-size: 8px; letter-spacing: 0.2em; color: var(--dim); }
+  .result h2 { margin: 5px 0 0; font-size: 26px; letter-spacing: -0.03em; }
+  .result-grid { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 0; }
+  .result-grid div { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .result-grid dt { font-family: var(--mono); font-size: 8px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--dim); }
+  .result-grid dd { margin: 0; font-size: 14px; color: var(--ink); }
+  #result-replay { align-self: start; }
+
+  .scrim { position: fixed; inset: 0; z-index: 19; background: rgba(1, 4, 8, 0.6); backdrop-filter: blur(2px); }
+  .drawer {
+    position: fixed; z-index: 20; top: 0; right: 0; height: 100dvh;
+    width: min(520px, 100vw);
+    background: #060c13;
+    border-left: 1px solid var(--line);
+    transform: translateX(100%);
+    transition: transform 360ms cubic-bezier(0.16, 1, 0.3, 1);
+    display: flex; flex-direction: column; gap: 14px;
+    padding: 22px; overflow: hidden;
+  }
+  .drawer.open { transform: none; }
+  .drawer-head { display: flex; align-items: start; justify-content: space-between; gap: 12px; }
+  .drawer-head h2 { margin: 4px 0 0; font-size: 20px; letter-spacing: -0.02em; }
+  .drawer-meta { display: flex; flex-wrap: wrap; gap: 6px; }
+  .drawer-note { margin: 0; color: var(--dim); font-size: 11px; line-height: 1.5; max-width: 44ch; }
+  .meta-chip {
+    font-family: var(--mono); font-size: 8.5px; color: var(--muted);
+    border: 1px solid var(--line); border-radius: 999px; padding: 4px 8px;
+  }
+  .drawer-path { border-top: 1px solid var(--line); padding-top: 12px; }
+  .drawer-label { display: block; font-family: var(--mono); font-size: 8px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--dim); margin-bottom: 7px; }
+  .crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-family: var(--mono); font-size: 9px; color: var(--muted); }
+  .crumb { border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; color: var(--ink); background: rgba(12, 20, 30, 0.7); }
+  .crumb + .crumb::before { content: "›"; color: var(--dim); margin-right: 6px; }
+  .drawer-turns { list-style: none; margin: 0; padding: 0 4px 20px 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; flex: 1; }
+  .drawer-turn { display: grid; grid-template-columns: 48px 1fr; gap: 8px; }
+  .drawer-who { font-family: var(--mono); font-size: 8px; letter-spacing: 0.1em; font-weight: 700; padding-top: 2px; }
+  .drawer-turn.agent .drawer-who { color: var(--cyan); }
+  .drawer-turn.human .drawer-who { color: var(--amber); }
+  .drawer-turn.ivr .drawer-who { color: #8fa4b5; }
+  .drawer-said { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .drawer-text { margin: 0; font-size: 12.5px; line-height: 1.5; color: #ccd8df; overflow-wrap: anywhere; }
+  .drawer-badge { font-family: var(--mono); font-size: 8px; color: var(--dim); }
+  .drawer-turn.agent .drawer-badge, .drawer-turn.human .drawer-badge { color: var(--muted); }
+  .drawer-empty { color: var(--dim); font-size: 12px; line-height: 1.5; }
+
   @media (max-width: 760px) {
-    .app { padding: 14px 14px 28px; }
-    header { gap: 10px; }
-    .badge-model { max-width: 100%; }
-    .audio-bar { grid-template-columns: 1fr; gap: 10px; }
-    .audio-actions { justify-content: flex-end; }
-    .bridge { padding: 24px; }
-    .bridge h1 { font-size: 26px; }
+    .stage { padding: 14px 14px 12px; gap: 10px; grid-template-rows: auto minmax(280px, 1fr) auto auto auto; }
+    .topbar { grid-template-columns: 1fr auto; }
+    .status-pill { grid-column: 1 / -1; grid-row: 2; justify-self: start; }
+    .lines-chip { grid-column: 1 / -1; grid-row: 3; justify-self: start; }
+    .brand-sub { display: none; }
+    .orb-field { gap: 20px; }
+    .orb { --orb-size: clamp(124px, 34vw, 170px); }
+    .orb-name { font-size: 9px; letter-spacing: 0.16em; }
+    .orb-role { font-size: 7.5px; max-width: 150px; }
+    .caption { width: 100%; padding: 12px 4px 8px; }
+    #caption-text { font-size: clamp(17px, 5vw, 22px); }
+    .history { justify-content: flex-start; }
+    .history-item { max-width: 190px; font-size: 8px; }
+    .footer { grid-template-columns: 1fr auto; }
+    .footer-note { grid-column: 1 / -1; grid-row: 2; text-align: left; justify-self: start; max-width: none; }
+    .result { bottom: 136px; padding: 15px 16px; grid-template-columns: 1fr; }
+    .result-grid { grid-template-columns: repeat(3, 1fr); }
+    #result-replay { justify-self: start; }
+    .drawer { padding: 18px 16px; }
   }
   @media (max-width: 420px) {
-    .brand small { display: none; }
-    .clock { font-size: 12px; }
-    .turn { grid-template-columns: 42px 1fr; }
-    .outcome strong { font-size: 14px; }
+    .orb-field { gap: 14px; }
+    .orb { --orb-size: clamp(118px, 33vw, 148px); }
+    .history-item:nth-last-child(n + 4) { display: none; }
+    .result-grid { grid-template-columns: 1fr 1fr; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .orb-wrap, .arc.flowing path, .ivr-pill.pulsing .ivr-wave i, .history-item { animation: none; }
+    .orb, .result, .drawer, .caption::before { transition: none; }
   }
 </style>
 </head>
 <body>
-<div class="app">
-  <header>
-    <div class="brand">SEEDHA<span>.</span><small>LOCAL</small></div>
-    <div class="request">
-      <div class="company" id="company">Airtel broadband</div>
-      <div class="issue" id="issue">Broadband outage, 3 days</div>
+<div class="grain" aria-hidden="true"></div>
+<div class="vignette" aria-hidden="true"></div>
+
+<main class="stage">
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark">SEEDHA</span><span class="brand-sub">two-agent call study</span></div>
+    <div class="status-pill" id="status" data-tone="idle" role="status" aria-live="polite">
+      <span class="status-dot"></span><span id="status-text">READY</span>
     </div>
-    <div class="spacer"></div>
-    <div class="badge-model" id="model">checking model</div>
-    <div class="clock" id="clock">00:00</div>
-    <button id="start">Start demo</button>
-    <button id="reset" class="ghost">Reset</button>
+    <div class="lines-chip" id="lines-chip">0 lines opened · 0 closed</div>
   </header>
 
-  <section class="audio-bar" aria-label="Call audio">
-    <div class="recording">
-      <span class="rec-badge" title="No live call is placed.">Test IVR + generated replies</span>
-      <span class="rec-note">No live call is placed. Priya's questions are recorded test IVR. The assistant's replies are generated locally by llama.cpp and spoken with Piper.</span>
+  <section class="orb-field" id="orb-field" data-active="none" aria-label="Two-agent call stage">
+    <svg class="arc" id="arc" viewBox="0 0 1000 520" preserveAspectRatio="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="arc-gradient" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stop-color="#56e0cf"></stop>
+          <stop offset="1" stop-color="#ffb26b"></stop>
+        </linearGradient>
+      </defs>
+      <path id="arc-path" d="M 250 280 C 390 120, 610 120, 750 280"></path>
+    </svg>
+
+    <div class="ivr-pill" id="ivr-pill" aria-hidden="true">
+      <span>IVR</span><span class="ivr-wave"><i></i><i></i><i></i><i></i></span>
     </div>
-    <div class="now">
-      <div class="now-top">
-        <span class="now-label" id="clip">Silent until Start</span>
-        <span class="now-state" id="audio-state">ready</span>
+
+    <div class="orb-wrap" data-side="assistant">
+      <div class="orb orb-assistant" id="orb-agent" style="--level:0">
+        <span class="orb-core"></span><span class="orb-ring"></span>
       </div>
-      <div class="track" aria-hidden="true"><div class="bar" id="progress"></div></div>
+      <div class="orb-meta"><span class="orb-name">ASSISTANT</span><span class="orb-role">caller's AI</span></div>
     </div>
-    <div class="audio-actions">
+
+    <div class="orb-wrap" data-side="priya" id="priya-wrap" data-live="false">
+      <div class="orb orb-priya" id="orb-human" style="--level:0">
+        <span class="orb-core"></span><span class="orb-ring"></span>
+      </div>
+      <div class="orb-meta"><span class="orb-name">PRIYA</span><span class="orb-role">Airtel broadband technical</span></div>
+    </div>
+  </section>
+
+  <section class="caption" id="caption" data-speaker="none" aria-live="polite">
+    <div class="caption-meta">
+      <span id="caption-speaker">STANDBY</span>
+      <span class="caption-badge" id="caption-source">no live call</span>
+    </div>
+    <p id="caption-text">Press Start. The IVR and hold are recorded. The care agent and the assistant are generated locally.</p>
+  </section>
+
+  <section class="history" id="history" aria-label="Recent lines"></section>
+
+  <footer class="footer">
+    <div class="controls">
+      <button id="start" class="primary">Start</button>
       <button id="mute" class="ghost" aria-pressed="false">Mute</button>
-      <button id="replay" class="ghost" disabled>Replay last</button>
     </div>
-  </section>
+    <p class="footer-note">Recorded IVR and hold. Generated care agent and assistant. No live call is placed.</p>
+    <button id="transcript-button" class="ghost" aria-haspopup="dialog" aria-controls="drawer" aria-expanded="false">Transcript</button>
+  </footer>
+</main>
 
-  <nav class="ivr-path" aria-label="Broadband technical IVR path">
-    <span class="path-label">Technical IVR path</span>
-    <div class="crumbs" id="path"><span class="crumb">Root</span></div>
-  </nav>
-
-  <section class="legs">
-    <article class="leg" id="leg-retention" data-state="idle">
-      <div class="top"><span class="dot"></span><span class="dept" id="dept-retention">Retention</span><span class="badge" id="badge-retention">idle</span></div>
-      <div class="detail" id="detail-retention">Waiting to dial.</div>
-      <div class="timer" id="timer-retention">--:--</div>
-      <div class="sub" id="sub-retention">airtel:retention</div>
-    </article>
-    <article class="leg" id="leg-technical" data-state="idle">
-      <div class="top"><span class="dot"></span><span class="dept" id="dept-technical">Broadband technical</span><span class="badge" id="badge-technical">idle</span></div>
-      <div class="detail" id="detail-technical">Waiting to dial.</div>
-      <div class="timer" id="timer-technical">--:--</div>
-      <div class="sub" id="sub-technical">airtel:bb-tech &middot; test line + generated replies</div>
-    </article>
-    <article class="leg" id="leg-care" data-state="idle">
-      <div class="top"><span class="dot"></span><span class="dept" id="dept-care">General care</span><span class="badge" id="badge-care">idle</span></div>
-      <div class="detail" id="detail-care">Waiting to dial.</div>
-      <div class="timer" id="timer-care">--:--</div>
-      <div class="sub" id="sub-care">airtel:care</div>
-    </article>
-  </section>
-
-  <section class="bottom">
-    <div class="panel">
-      <h2>Agent belief</h2>
-      <div class="assessment" id="assessment">Press Start. The assistant navigates the call and generates its replies.</div>
-      <ul class="plan" id="plan"></ul>
-      <div class="action">
-        <span class="key" id="key">-</span>
-        <span class="why" id="why">idle</span>
-        <span class="conf" id="confidence">-</span>
-      </div>
-    </div>
-    <div class="panel transcript">
-      <div class="panel-head"><h2>Transcript</h2><span class="tag">local generation</span></div>
-      <div class="turns" id="turns" role="log" aria-live="polite"></div>
-    </div>
-  </section>
-
-  <section class="outcome" id="outcome">
-    <div><span>Complaint</span><strong id="out-complaint">-</strong></div>
-    <div><span>Promised</span><strong id="out-promised">-</strong></div>
-    <div><span>Follow up</span><strong id="out-follow">-</strong></div>
-    <div><span>User wait</span><strong class="green" id="out-wait">-</strong></div>
-    <div><span>Transfers</span><strong class="green" id="out-transfers">-</strong></div>
-  </section>
-</div>
-
-<div class="overlay" id="overlay">
-  <div class="bridge">
-    <div class="eyebrow">Brief delivered to the human</div>
-    <h1>Broadband technical</h1>
-    <p id="bridge-brief">Complaint AIRTEL-4821. Ask for a line test and a three day credit.</p>
-    <div class="pulse"></div>
+<section class="result" id="result" aria-hidden="true">
+  <div class="result-top">
+    <span class="result-eyebrow">RESOLVED</span>
+    <h2 id="result-complaint">AIRTEL-4821</h2>
   </div>
-</div>
+  <button id="result-replay" class="primary">Replay</button>
+  <dl class="result-grid">
+    <div><dt>Engineer</dt><dd id="result-engineer">29 Nov</dd></div>
+    <div><dt>Wait</dt><dd id="result-wait">0 min</dd></div>
+    <div><dt>Transfers</dt><dd id="result-transfers">0</dd></div>
+  </dl>
+</section>
+
+<div class="scrim" id="scrim" hidden></div>
+<aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" aria-hidden="true">
+  <div class="drawer-head">
+    <div><span class="result-eyebrow">CALL RECORD</span><h2 id="drawer-title">Transcript</h2></div>
+    <button id="drawer-close" class="ghost">Close</button>
+  </div>
+  <div class="drawer-meta">
+    <span class="meta-chip" id="model-chip">model: checking</span>
+    <span class="meta-chip">ASR: Qwen3-ASR 0.6B</span>
+    <span class="meta-chip" id="brief-chip">brief: waiting</span>
+  </div>
+  <p class="drawer-note">The care agent and the assistant are both generated locally. The IVR and hold audio are recorded. No live call is placed.</p>
+  <div class="drawer-path">
+    <span class="drawer-label">Technical IVR path</span>
+    <div class="crumbs" id="drawer-path-crumbs"><span class="crumb">Root</span></div>
+  </div>
+  <ol class="drawer-turns" id="drawer-turns"><li class="drawer-empty">Press Start to open the call.</li></ol>
+</aside>
 
 <audio id="voice" preload="auto"></audio>
 
 <script>
-  const LEGS = ["retention", "technical", "care"];
-  const SPEAKERS = { ivr: "IVR", agent: "Agent", human: "Priya" };
   const $ = (id) => document.getElementById(id);
   const voice = $("voice");
+  const SPEAKERS = { agent: "ASSISTANT", human: "PRIYA", ivr: "IVR" };
+  const SPEAKER_SHORT = { agent: "AI", human: "PRIYA", ivr: "IVR" };
+  const LEGS = ["retention", "technical", "care"];
+  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+  let audioCtx = null;
+  let analyser = null;
+  let sourceNode = null;
+  let freqData = null;
+  let raf = null;
+  let timedRaf = null;
   let muted = false;
   let audioArmed = false;
+  let activeSpeaker = "none";
   let lastClip = null;
+  let linesOpened = 0;
+  let linesClosed = 0;
+  let outcome = null;
   let pathSteps = [];
   let optionsByLeg = {};
-  let timer = null;
-  let seconds = 0;
+  let turnCount = 0;
 
-  function fmt(total) {
-    const m = String(Math.floor(total / 60)).padStart(2, "0");
-    const s = String(total % 60).padStart(2, "0");
-    return m + ":" + s;
+  function setStatus(text, tone) {
+    $("status-text").textContent = text;
+    $("status").dataset.tone = tone || "idle";
   }
 
-  function startTimer() {
-    clearInterval(timer);
-    seconds = 0;
-    $("clock").textContent = "00:00";
-    timer = setInterval(() => {
-      seconds += 1;
-      $("clock").textContent = fmt(seconds);
-    }, 1000);
+  function setLines() {
+    $("lines-chip").textContent = linesOpened + " lines opened · " + linesClosed + " closed";
   }
 
-  function stopTimer() { clearInterval(timer); timer = null; }
-
-  function setLeg(leg, state, badge, detail) {
-    const card = $("leg-" + leg);
-    if (!card) return;
-    card.dataset.state = state;
-    $("badge-" + leg).textContent = badge;
-    $("detail-" + leg).textContent = detail;
+  function setPriyaLive(live) {
+    $("priya-wrap").dataset.live = String(live);
   }
 
-  function setAgent(assessment, plan, key, why, confidence) {
-    $("assessment").textContent = assessment;
-    const list = $("plan");
-    list.innerHTML = "";
-    (plan || []).forEach((item) => {
-      const li = document.createElement("li");
-      li.textContent = item;
-      list.append(li);
+  function setActive(side) {
+    activeSpeaker = side || "none";
+    $("orb-field").dataset.active = activeSpeaker;
+    $("orb-agent").style.setProperty("--level", "0");
+    $("orb-human").style.setProperty("--level", "0");
+  }
+
+  function setIvr(visible) {
+    $("ivr-pill").classList.toggle("show", visible);
+  }
+
+  function pulseIvr(ms) {
+    const pill = $("ivr-pill");
+    pill.classList.remove("pulsing");
+    void pill.offsetWidth;
+    pill.classList.add("pulsing");
+    clearTimeout(pulseIvr.timer);
+    pulseIvr.timer = setTimeout(() => pill.classList.remove("pulsing"), Math.max(600, ms || 1500));
+  }
+
+  function setArcFlowing(flow) {
+    $("arc").classList.toggle("flowing", flow);
+  }
+
+  function sourceLabel(source, latency, speaker) {
+    if (source === "recorded") return speaker === "ivr" ? "recorded · Qwen3-ASR" : "recorded";
+    if (source === "scripted") return "scripted";
+    if (source === "guard") return "guard";
+    if (source && source.indexOf("llama.cpp") === 0) {
+      return "llama.cpp · " + (Number(latency || 0) / 1000).toFixed(1) + " s";
+    }
+    return source || "unknown";
+  }
+
+  function setCaption(speaker, text, source, latency) {
+    $("caption").dataset.speaker = speaker;
+    $("caption-speaker").textContent = SPEAKERS[speaker] || speaker;
+    $("caption-source").textContent = sourceLabel(source, latency, speaker);
+    $("caption-text").textContent = text;
+  }
+
+  function appendTurn(speaker, text, source, latency) {
+    turnCount += 1;
+    const kind = SPEAKERS[speaker] ? speaker : "ivr";
+    const badge = sourceLabel(source, latency, kind);
+
+    const item = document.createElement("li");
+    item.className = "drawer-turn " + kind;
+    const who = document.createElement("span");
+    who.className = "drawer-who";
+    who.textContent = SPEAKERS[kind];
+    const said = document.createElement("div");
+    said.className = "drawer-said";
+    const body = document.createElement("p");
+    body.className = "drawer-text";
+    body.textContent = text;
+    const origin = document.createElement("span");
+    origin.className = "drawer-badge";
+    origin.textContent = badge;
+    said.append(body, origin);
+    item.append(who, said);
+
+    const list = $("drawer-turns");
+    if (list.querySelector(".drawer-empty")) list.innerHTML = "";
+    list.append(item);
+    list.scrollTop = list.scrollHeight;
+
+    const chip = document.createElement("span");
+    chip.className = "history-item " + kind;
+    const chipWho = document.createElement("span");
+    chipWho.className = "who";
+    chipWho.textContent = SPEAKER_SHORT[kind];
+    const chipText = document.createElement("span");
+    chipText.textContent = text.length > 64 ? text.slice(0, 61).trimEnd() + "..." : text;
+    chip.append(chipWho, chipText);
+    const history = $("history");
+    history.append(chip);
+    while (history.children.length > 6) history.firstChild.remove();
+  }
+
+  function ensureAudio() {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return Promise.resolve();
+    if (!audioCtx) {
+      audioCtx = new Ctx();
+      sourceNode = audioCtx.createMediaElementSource(voice);
+      analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = 0.76;
+      freqData = new Uint8Array(analyser.frequencyBinCount);
+      sourceNode.connect(analyser);
+      analyser.connect(audioCtx.destination);
+    }
+    return audioCtx.state === "suspended" ? audioCtx.resume() : Promise.resolve();
+  }
+
+  function activeOrb() {
+    if (activeSpeaker === "agent") return $("orb-agent");
+    if (activeSpeaker === "human") return $("orb-human");
+    return null;
+  }
+
+  function stopAnalyser() {
+    if (raf) cancelAnimationFrame(raf);
+    if (timedRaf) cancelAnimationFrame(timedRaf);
+    raf = null;
+    timedRaf = null;
+    const orb = activeOrb();
+    if (orb) orb.style.setProperty("--level", "0");
+  }
+
+  function startAnalyser() {
+    if (reduceMotion || !analyser || !freqData) {
+      timedPulse(lastClip && lastClip.ms ? lastClip.ms : 1800);
+      return;
+    }
+    if (raf) cancelAnimationFrame(raf);
+    const tick = () => {
+      analyser.getByteFrequencyData(freqData);
+      let sum = 0;
+      for (let i = 0; i < freqData.length; i += 1) sum += freqData[i];
+      const level = Math.min(1, (sum / freqData.length) / 55);
+      const orb = activeOrb();
+      if (orb) orb.style.setProperty("--level", level.toFixed(3));
+      raf = requestAnimationFrame(tick);
+    };
+    tick();
+  }
+
+  function timedPulse(ms) {
+    if (reduceMotion) return;
+    const orb = activeOrb();
+    if (!orb) return;
+    if (timedRaf) cancelAnimationFrame(timedRaf);
+    const start = performance.now();
+    const duration = Math.max(700, Number(ms) || 1800);
+    const step = (now) => {
+      const t = Math.min(1, (now - start) / duration);
+      const level = 0.22 + 0.42 * Math.abs(Math.sin(t * Math.PI * 5)) * (1 - 0.35 * t);
+      orb.style.setProperty("--level", level.toFixed(3));
+      if (t < 1) timedRaf = requestAnimationFrame(step);
+      else orb.style.setProperty("--level", "0");
+    };
+    timedRaf = requestAnimationFrame(step);
+  }
+
+  function speakText(text, ms) {
+    if (muted || !window.speechSynthesis) {
+      timedPulse(ms);
+      return;
+    }
+    speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = "en-IN";
+    utterance.rate = 0.98;
+    speechSynthesis.speak(utterance);
+    timedPulse(ms);
+  }
+
+  function playLine(url, ms, text) {
+    lastClip = { url, ms, text, speaker: activeSpeaker };
+    if (!audioArmed) return;
+    if (!url) {
+      speakText(text, ms);
+      return;
+    }
+    if (window.speechSynthesis) speechSynthesis.cancel();
+    voice.src = url;
+    voice.currentTime = 0;
+    voice.muted = muted;
+    voice.play().then(() => {
+      if (!audioCtx) timedPulse(ms);
+    }).catch(() => {
+      timedPulse(ms);
     });
-    $("key").textContent = key;
-    $("why").textContent = why;
-    $("confidence").textContent = confidence || "";
+  }
+
+  function showLine(speaker, text, source, latency, url, ms) {
+    appendTurn(speaker, text, source, latency);
+    setCaption(speaker, text, source, latency);
+    const side = speaker === "human" ? "human" : speaker === "ivr" ? "ivr" : "agent";
+    setActive(side);
+    if (side === "ivr") {
+      setIvr(true);
+      pulseIvr(ms);
+    }
+    if (side === "human") setPriyaLive(true);
+    playLine(url, ms, text);
   }
 
   function renderPath() {
-    const path = $("path");
+    const path = $("drawer-path-crumbs");
     path.innerHTML = "";
     const root = document.createElement("span");
     root.className = "crumb";
     root.textContent = "Root";
     path.append(root);
     pathSteps.forEach((step) => {
-      const sep = document.createElement("span");
-      sep.className = "sep";
-      sep.textContent = "\u203a";
       const crumb = document.createElement("span");
       crumb.className = "crumb";
       crumb.textContent = step;
-      path.append(sep, crumb);
+      path.append(crumb);
     });
   }
 
@@ -368,286 +730,204 @@
     renderPath();
   }
 
-  function originBadge(source, latencyMs) {
-    if (!source || source === "recorded") return "";
-    if (source === "scripted") return "scripted";
-    if (source === "guard") return "guard";
-    if (source.indexOf("llama.cpp") === 0) {
-      return "llama.cpp \u00b7 " + (latencyMs / 1000).toFixed(1) + " s";
-    }
-    return source + (latencyMs > 0 ? " \u00b7 " + (latencyMs / 1000).toFixed(1) + " s" : "");
-  }
-
-  function appendTurn(speaker, text, source, latencyMs) {
-    const kind = SPEAKERS[speaker] ? speaker : "ivr";
-    const row = document.createElement("div");
-    row.className = "turn " + kind;
-    const who = document.createElement("span");
-    who.className = "who";
-    who.textContent = SPEAKERS[kind];
-
-    const said = document.createElement("div");
-    said.className = "said";
-    const body = document.createElement("p");
-    body.textContent = text;
-    said.append(body);
-
-    const badge = originBadge(source, latencyMs);
-    if (badge) {
-      const origin = document.createElement("span");
-      origin.className = "origin " + (source === "scripted" || source === "guard" ? "fallback" : "model");
-      origin.textContent = badge;
-      said.append(origin);
-    }
-
-    row.append(who, said);
-
-    const turns = $("turns");
-    const atBottom = turns.scrollHeight - turns.scrollTop - turns.clientHeight < 48;
-    turns.append(row);
-    if (atBottom) turns.scrollTop = turns.scrollHeight;
-  }
-
-  function resetProgress() {
-    const bar = $("progress");
-    bar.style.transition = "none";
-    bar.style.width = "0%";
-  }
-
-  function startProgress(ms) {
-    const bar = $("progress");
-    bar.style.transition = "none";
-    bar.style.width = "0%";
-    void bar.offsetWidth;
-    bar.style.transition = "width " + ms + "ms linear";
-    bar.style.width = "100%";
-  }
-
-  function speakText(text, ms) {
-    if (muted || !window.speechSynthesis) {
-      $("audio-state").textContent = muted ? "muted" : "browser speech unavailable";
-      return;
-    }
-    speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = "en-IN";
-    utterance.rate = 0.98;
-    speechSynthesis.speak(utterance);
-    $("audio-state").textContent = "speaking locally";
-    startProgress(ms);
-  }
-
-  function playClip(url, ms, speaker, text) {
-    lastClip = { url, ms, speaker, text };
-    $("replay").disabled = false;
-    const name = !url
-      ? "browser speech"
-      : url.indexOf("/generated/") >= 0
-        ? "generated reply"
-        : url.split("/").pop().replace(/\.wav$/, "").replace(/^(agent|human|ivr)-/, "");
-    $("clip").textContent = (SPEAKERS[speaker] || "IVR") + " \u00b7 " + name;
-    resetProgress();
-
-    if (!audioArmed) {
-      $("audio-state").textContent = "press Replay for sound";
-      return;
-    }
-
-    if (!url) {
-      speakText(text, ms);
-      return;
-    }
-
-    if (window.speechSynthesis) speechSynthesis.cancel();
-    voice.src = url;
-    voice.currentTime = 0;
-    voice.muted = muted;
-    voice.play().then(() => {
-      $("audio-state").textContent = muted ? "playing muted" : "playing";
-      startProgress(ms);
-    }).catch(() => {
-      $("audio-state").textContent = "sound blocked \u00b7 press Replay";
-    });
-  }
-
   function resetUi() {
-    stopTimer();
-    $("clock").textContent = "00:00";
-    $("turns").innerHTML = "";
-    $("outcome").classList.remove("show");
-    $("overlay").classList.remove("show");
-    LEGS.forEach((leg) => {
-      setLeg(leg, "idle", "idle", "Waiting to dial.");
-      $("timer-" + leg).textContent = "--:--";
-    });
-    setAgent("Press Start. The assistant navigates the call and generates its replies.", [], "-", "idle", "");
-    optionsByLeg = {};
-    pathSteps = [];
-    renderPath();
-    lastClip = null;
-    $("replay").disabled = true;
-    $("clip").textContent = "Silent until Start";
-    $("audio-state").textContent = "ready";
-    resetProgress();
+    stopAnalyser();
     if (window.speechSynthesis) speechSynthesis.cancel();
     voice.pause();
     voice.removeAttribute("src");
+    setStatus("READY", "idle");
+    setActive("none");
+    setPriyaLive(false);
+    setIvr(false);
+    setArcFlowing(false);
+    setLines();
+    linesOpened = 0;
+    linesClosed = 0;
+    setLines();
+    outcome = null;
+    lastClip = null;
+    pathSteps = [];
+    optionsByLeg = {};
+    turnCount = 0;
+    renderPath();
+    $("caption").dataset.speaker = "none";
+    $("caption-speaker").textContent = "STANDBY";
+    $("caption-source").textContent = "no live call";
+    $("caption-text").textContent = "Press Start. The IVR and hold are recorded. The care agent and the assistant are generated locally.";
+    $("history").innerHTML = "";
+    $("drawer-turns").innerHTML = '<li class="drawer-empty">Press Start to open the call.</li>';
+    $("brief-chip").textContent = "brief: waiting";
+    $("result").classList.remove("show");
+    $("result").setAttribute("aria-hidden", "true");
+    $("start").hidden = false;
+    $("start").textContent = "Start";
+    $("mute").textContent = muted ? "Unmute" : "Mute";
+    document.body.classList.remove("result-open");
+  }
+
+  function valueOrDash(value) {
+    return value === undefined || value === null || value === "" ? "—" : value;
+  }
+
+  function showResult(event) {
+    outcome = event;
+    $("result-complaint").textContent = event.complaint_id;
+    $("result-engineer").textContent = String(event.promised || "").split(",")[0] || "—";
+    $("result-wait").textContent = Number(event.user_wait_s) === 0 ? "0 min" : Math.round(Number(event.user_wait_s) / 60) + " min";
+    $("result-transfers").textContent = String(event.transfers);
+    $("result").classList.add("show");
+    $("result").setAttribute("aria-hidden", "false");
+    $("start").hidden = true;
+    document.body.classList.add("result-open");
+  }
+
+  async function startDemo() {
+    audioArmed = true;
+    await ensureAudio();
+    resetUi();
+    const response = await fetch("/api/demo/start", { method: "POST" });
+    if (response.status === 409) setStatus("CALL RUNNING", "live");
+  }
+
+  async function replayDemo() {
+    audioArmed = true;
+    await ensureAudio();
+    await fetch("/api/demo/reset", { method: "POST" });
+    resetUi();
+    const response = await fetch("/api/demo/start", { method: "POST" });
+    if (response.status === 409) setStatus("CALL RUNNING", "live");
+  }
+
+  function openDrawer() {
+    $("drawer").classList.add("open");
+    $("drawer").setAttribute("aria-hidden", "false");
+    $("transcript-button").setAttribute("aria-expanded", "true");
+    $("scrim").hidden = false;
+    document.body.classList.add("drawer-open");
+    $("drawer-close").focus();
+  }
+
+  function closeDrawer() {
+    $("drawer").classList.remove("open");
+    $("drawer").setAttribute("aria-hidden", "true");
+    $("transcript-button").setAttribute("aria-expanded", "false");
+    $("scrim").hidden = true;
+    document.body.classList.remove("drawer-open");
+    $("transcript-button").focus();
   }
 
   function apply(event) {
     switch (event.kind) {
       case "started":
         resetUi();
-        $("company").textContent = event.company + " broadband";
-        $("issue").textContent = event.issue;
-        $("model").textContent = event.model;
-        startTimer();
+        setStatus("DIALING", "live");
+        if (event.model) $("model-chip").textContent = "model: " + event.model;
         break;
 
       case "leg_opened":
-        $("dept-" + event.leg).textContent = event.department;
-        $("sub-" + event.leg).textContent = event.channel + (event.leg === "technical" ? " \u00b7 test line + generated replies" : "");
-        setLeg(event.leg, "navigating", "dialing", "Connecting to the IVR.");
+        linesOpened += 1;
+        setLines();
         break;
 
       case "prompt":
         optionsByLeg[event.leg] = event.options || [];
-        setLeg(event.leg, "navigating", "navigating", event.text);
+        setStatus("IVR", "live");
+        setIvr(true);
+        setActive("ivr");
         if (event.audio) {
           appendTurn("ivr", event.text, "recorded", 0);
-          playClip(event.audio.url, event.audio.ms, "ivr", event.text);
+          setCaption("ivr", event.text, "recorded", 0);
+          playLine(event.audio.url, event.audio.ms, event.text);
+          pulseIvr(event.audio.ms);
         }
         break;
 
       case "thinking":
-        setAgent(event.note, [], "...", "thinking", "");
         break;
 
       case "decision": {
-        const key = (event.action || "").replace("press ", "");
-        const card = $("leg-" + event.leg);
-        const state = card.dataset.state === "holding" || card.dataset.state === "human" ? card.dataset.state : "navigating";
-        setLeg(event.leg, state, "navigating", event.action + ". " + event.assessment);
-        setAgent(
-          event.assessment,
-          event.plan,
-          key,
-          event.source + " / " + event.latency_ms + " ms",
-          "confidence " + Number(event.confidence).toFixed(2)
-        );
         if (event.leg === "technical" && event.digit) pushPath(event.digit);
         break;
       }
 
       case "holding":
-        setLeg(event.leg, "holding", "holding", event.note);
-        $("timer-" + event.leg).textContent = fmt(event.seconds);
-        break;
-
-      case "speech":
-        appendTurn(event.speaker, event.text, event.source, event.latency_ms);
-        if (event.speaker === "agent" && event.source !== "recorded") {
-          const guarded = event.source === "guard";
-          setAgent(
-            guarded
-              ? "The guard rejected the generated reply. The safe fallback was spoken."
-              : "The assistant reply was generated locally and spoken.",
-            [],
-            "AI",
-            originBadge(event.source, event.latency_ms),
-            ""
-          );
-        }
-        playClip(event.url || "", event.ms, event.speaker, event.text);
+        setStatus("HOLD", "hold");
+        setIvr(true);
+        setActive("ivr");
+        pulseIvr(Number(event.seconds) * 1000);
         break;
 
       case "human":
-        setLeg("technical", "human", "human detected", event.text);
+        setPriyaLive(true);
+        setIvr(false);
+        setStatus("PRIYA CONNECTED", "human");
         break;
 
       case "verified":
-        setLeg(event.leg, "human", "verified", "Department verified: " + event.department);
-        break;
-
-      case "cancelled":
-        setLeg(event.leg, "cancelled", "cancelled", event.reason);
+        setStatus("VERIFIED", "human");
         break;
 
       case "bridged":
-        $("bridge-brief").textContent = event.brief;
-        $("overlay").classList.add("show");
-        setTimeout(() => $("overlay").classList.remove("show"), 3600);
+        setStatus("BRIDGED", "live");
+        setArcFlowing(true);
+        $("brief-chip").textContent = "brief: delivered";
+        break;
+
+      case "speech":
+        showLine(event.speaker, event.text, event.source, event.latency_ms, event.url || "", event.ms);
+        break;
+
+      case "cancelled":
+        linesClosed += 1;
+        setLines();
         break;
 
       case "outcome":
-        $("out-complaint").textContent = event.complaint_id;
-        $("out-promised").textContent = event.promised;
-        $("out-follow").textContent = event.follow_up;
-        $("out-wait").textContent = event.user_wait_s + "s";
-        $("out-transfers").textContent = event.transfers;
-        $("outcome").classList.add("show");
+        setStatus("OUTCOME", "done");
+        showResult(event);
         break;
 
       case "finished":
-        stopTimer();
-        $("audio-state").textContent = "call complete";
+        setStatus("CALL ENDED", "done");
+        setActive("none");
+        setIvr(false);
         break;
     }
   }
 
-  $("start").addEventListener("click", async () => {
-    audioArmed = true;
-    resetUi();
-    const response = await fetch("/api/demo/start", { method: "POST" });
-    if (response.status === 409) $("audio-state").textContent = "demo already running";
+  $("start").addEventListener("click", () => {
+    if (outcome) replayDemo();
+    else startDemo();
   });
-
-  $("reset").addEventListener("click", async () => {
-    const response = await fetch("/api/demo/reset", { method: "POST" });
-    if (response.ok) resetUi();
-    else $("audio-state").textContent = "cannot reset while running";
-  });
-
+  $("result-replay").addEventListener("click", replayDemo);
   $("mute").addEventListener("click", () => {
     muted = !muted;
     voice.muted = muted;
     $("mute").textContent = muted ? "Unmute" : "Mute";
     $("mute").setAttribute("aria-pressed", String(muted));
     if (muted && window.speechSynthesis) speechSynthesis.cancel();
-    if (lastClip && !voice.paused) $("audio-state").textContent = muted ? "playing muted" : "playing";
+  });
+  $("transcript-button").addEventListener("click", openDrawer);
+  $("drawer-close").addEventListener("click", closeDrawer);
+  $("scrim").addEventListener("click", closeDrawer);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && $("drawer").classList.contains("open")) closeDrawer();
   });
 
-  $("replay").addEventListener("click", () => {
-    if (!lastClip) return;
-    audioArmed = true;
-    if (muted) {
-      muted = false;
-      voice.muted = false;
-      $("mute").textContent = "Mute";
-      $("mute").setAttribute("aria-pressed", "false");
-    }
-    playClip(lastClip.url, lastClip.ms, lastClip.speaker, lastClip.text);
-  });
-
-  voice.addEventListener("ended", () => {
-    $("audio-state").textContent = "clip complete";
-    resetProgress();
-  });
-
-  voice.addEventListener("error", () => {
-    if (voice.getAttribute("src")) $("audio-state").textContent = "audio failed";
-  });
+  voice.addEventListener("play", startAnalyser);
+  voice.addEventListener("pause", stopAnalyser);
+  voice.addEventListener("ended", stopAnalyser);
+  voice.addEventListener("error", stopAnalyser);
 
   fetch("/api/state")
     .then((response) => response.json())
     .then((data) => {
-      $("model").textContent = data.model;
-      if (data.running) startTimer();
+      if (data.model) $("model-chip").textContent = "model: " + data.model;
     })
     .catch(() => {});
 
-  const source = new EventSource("/api/events");
-  source.addEventListener("demo", (message) => {
+  const eventSource = new EventSource("/api/events");
+  eventSource.addEventListener("demo", (message) => {
     try {
       apply(JSON.parse(message.data));
     } catch (error) {
