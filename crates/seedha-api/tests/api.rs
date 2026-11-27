@@ -270,7 +270,21 @@ async fn call(
     uri: &str,
     body: Option<Value>,
 ) -> (StatusCode, Value) {
-    let builder = HttpRequest::builder().method(method).uri(uri);
+    call_with_headers(app, method, uri, body, &[]).await
+}
+
+async fn call_with_headers(
+    app: &axum::Router,
+    method: Method,
+    uri: &str,
+    body: Option<Value>,
+    extra_headers: &[(&str, &str)],
+) -> (StatusCode, Value) {
+    let mut builder = HttpRequest::builder().method(method).uri(uri);
+    for (name, value) in extra_headers {
+        builder = builder.header(*name, *value);
+    }
+
     let request = match body {
         Some(body) => builder
             .header(header::CONTENT_TYPE, "application/json")
@@ -295,6 +309,31 @@ async fn call(
     };
 
     (status, value)
+}
+
+async fn wait_for_terminal(app: &axum::Router, id: &str) -> Value {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+
+    loop {
+        let (_, body) = call(app, Method::GET, &format!("/api/requests/{id}"), None).await;
+        let status = body["request"]["status"].as_str().unwrap_or_default();
+        if matches!(status, "human_reached" | "ended" | "cancelled" | "no_plan") {
+            return body;
+        }
+
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the request never finished: {body}"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+fn sse_events(body: &str) -> Vec<Value> {
+    body.lines()
+        .filter_map(|line| line.strip_prefix("data:"))
+        .map(|data| serde_json::from_str(data.trim_start()).expect("sse data is json"))
+        .collect()
 }
 
 #[tokio::test]
@@ -434,4 +473,116 @@ async fn cancel_stops_every_leg() {
         assert_eq!(leg["state"], "ended");
         assert_eq!(leg["end_reason"], "cancelled");
     }
+}
+
+#[tokio::test]
+async fn the_event_stream_is_ordered_and_resumes() {
+    let store = FakeStore::with_entry_points(airtel_entries());
+    let app = app(store, 100.0);
+
+    let (status, created) = call(
+        &app,
+        Method::POST,
+        "/api/requests",
+        Some(request_body(Some(true))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let id = created["request_id"]
+        .as_str()
+        .expect("request id")
+        .to_string();
+
+    let finished = wait_for_terminal(&app, &id).await;
+    assert_eq!(finished["request"]["status"], "human_reached");
+
+    let (status, body) = call(
+        &app,
+        Method::GET,
+        &format!("/api/requests/{id}/events"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let events = sse_events(body.as_str().expect("an sse body"));
+    assert!(events.len() >= 8, "expected a leg timeline, got {events:?}");
+
+    let seqs: Vec<u64> = events
+        .iter()
+        .map(|event| event["seq"].as_u64().expect("seq"))
+        .collect();
+    let expected: Vec<u64> = (1..=events.len() as u64).collect();
+    assert_eq!(seqs, expected);
+
+    let kinds: Vec<&str> = events
+        .iter()
+        .map(|event| event["kind"].as_str().expect("kind"))
+        .collect();
+    for kind in [
+        "answered",
+        "prompt",
+        "decision",
+        "action",
+        "hold",
+        "human_detected",
+        "verified",
+        "ended",
+    ] {
+        assert!(kinds.contains(&kind), "missing {kind} in {kinds:?}");
+    }
+
+    let human = kinds
+        .iter()
+        .position(|kind| *kind == "human_detected")
+        .expect("a human event");
+    let ended = kinds
+        .iter()
+        .position(|kind| *kind == "ended")
+        .expect("an ended event");
+    assert!(
+        human < ended,
+        "the winner must be detected before the losers end"
+    );
+
+    for event in &events {
+        assert_eq!(event["request_id"], id);
+        assert!(Uuid::parse_str(event["leg_id"].as_str().expect("leg id")).is_ok());
+        assert!(event["data"].is_object());
+        assert!(chrono::DateTime::parse_from_rfc3339(event["at"].as_str().expect("at")).is_ok());
+    }
+
+    let resume_from = seqs[0];
+    let resume_header = resume_from.to_string();
+    let (status, body) = call_with_headers(
+        &app,
+        Method::GET,
+        &format!("/api/requests/{id}/events"),
+        None,
+        &[("last-event-id", resume_header.as_str())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let resumed = sse_events(body.as_str().expect("an sse body"));
+    assert!(!resumed.is_empty(), "resume must replay the tail");
+    assert!(resumed
+        .iter()
+        .all(|event| event["seq"].as_u64().expect("seq") > resume_from));
+    assert_eq!(resumed[0]["seq"].as_u64(), Some(resume_from + 1));
+}
+
+#[tokio::test]
+async fn the_event_stream_404s_for_an_unknown_request() {
+    let app = app(FakeStore::with_entry_points(airtel_entries()), 100.0);
+
+    let (status, _) = call(
+        &app,
+        Method::GET,
+        &format!("/api/requests/{}/events", Uuid::new_v4()),
+        None,
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }

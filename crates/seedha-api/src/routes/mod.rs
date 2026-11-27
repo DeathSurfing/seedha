@@ -1,3 +1,4 @@
+pub mod events;
 pub mod requests;
 
 use axum::{
@@ -52,6 +53,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/health", get(health))
         .route("/api/requests", post(requests::create))
         .route("/api/requests/{id}", get(requests::get_one))
+        .route("/api/requests/{id}/events", get(events::stream))
         .route("/api/requests/{id}/cancel", post(requests::cancel))
         .with_state(state)
 }
