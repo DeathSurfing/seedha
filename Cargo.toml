@@ -5,6 +5,7 @@ members = [
     "crates/seedha-adapters",
     "crates/seedha-api",
     "crates/seedha-worker",
+    "crates/seedha-demo",
 ]
 
 [workspace.package]

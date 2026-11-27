@@ -1,0 +1,415 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Seedha offline demo</title>
+<style>
+  :root {
+    --bg: #0a0c10;
+    --panel: #12161c;
+    --panel-2: #171c23;
+    --line: #232b35;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --dim: #5c6672;
+    --green: #3fb950;
+    --amber: #d29922;
+    --red: #f85149;
+    --blue: #58a6ff;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background:
+      radial-gradient(1200px 600px at 20% -10%, #12202f 0%, transparent 60%),
+      radial-gradient(900px 500px at 100% 0%, #1a1424 0%, transparent 55%),
+      var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .app { max-width: 1280px; margin: 0 auto; padding: 22px 24px 40px; min-height: 100vh; }
+
+  header { display: flex; align-items: center; gap: 14px; padding-bottom: 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  .brand { font-weight: 800; letter-spacing: 0.22em; font-size: 14px; }
+  .brand span { color: var(--green); }
+  .brand small { font-family: var(--mono); font-size: 9px; letter-spacing: 0.1em; color: var(--dim); margin-left: 8px; }
+  .request { display: flex; flex-direction: column; gap: 2px; }
+  .request .company { font-weight: 650; font-size: 15px; }
+  .request .issue { color: var(--muted); font-size: 12px; }
+  .spacer { flex: 1; }
+  .badge-model {
+    font-family: var(--mono); font-size: 10px; color: var(--muted);
+    border: 1px solid var(--line); padding: 6px 9px; border-radius: 8px;
+    background: var(--panel); max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .clock { font-family: var(--mono); font-size: 13px; color: var(--muted); border: 1px solid var(--line); padding: 6px 10px; border-radius: 8px; background: var(--panel); }
+  button {
+    background: var(--green); color: #04130a; border: 0; font-weight: 700; font-size: 13px;
+    padding: 9px 16px; border-radius: 9px; cursor: pointer;
+  }
+  button:hover { filter: brightness(1.08); }
+  button.ghost { background: transparent; color: var(--muted); border: 1px solid var(--line); }
+  button.ghost:hover { color: var(--text); }
+
+  .legs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 20px; }
+  .leg {
+    background: linear-gradient(180deg, var(--panel-2), var(--panel));
+    border: 1px solid var(--line); border-radius: 14px; padding: 16px; min-height: 178px;
+    display: flex; flex-direction: column; gap: 10px;
+    transition: border-color 220ms ease, transform 220ms ease, opacity 220ms ease;
+  }
+  .leg .top { display: flex; align-items: center; gap: 8px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); box-shadow: 0 0 0 4px rgba(92,102,114,0.12); }
+  .leg[data-state="navigating"] .dot { background: var(--blue); box-shadow: 0 0 0 4px rgba(88,166,255,0.15); }
+  .leg[data-state="holding"] .dot { background: var(--amber); box-shadow: 0 0 0 4px rgba(210,153,34,0.15); }
+  .leg[data-state="human"] .dot { background: var(--green); box-shadow: 0 0 0 4px rgba(63,185,80,0.18); }
+  .leg[data-state="cancelled"] { opacity: 0.38; }
+  .leg[data-state="human"] { border-color: rgba(63,185,80,0.55); transform: translateY(-2px); }
+  .leg .dept { font-weight: 650; font-size: 14px; }
+  .badge { margin-left: auto; font-family: var(--mono); font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); border: 1px solid var(--line); padding: 3px 7px; border-radius: 999px; }
+  .detail { font-size: 13px; color: var(--muted); line-height: 1.45; min-height: 38px; }
+  .timer { margin-top: auto; font-family: var(--mono); font-size: 22px; letter-spacing: 0.04em; }
+  .leg[data-state="human"] .timer { color: var(--green); }
+  .leg[data-state="holding"] .timer { color: var(--amber); }
+  .sub { font-family: var(--mono); font-size: 10px; color: var(--dim); }
+
+  .bottom { display: grid; grid-template-columns: 1.15fr 1fr; gap: 14px; margin-top: 14px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
+  .panel h2 { margin: 0 0 12px; font-size: 10px; letter-spacing: 0.18em; text-transform: uppercase; color: var(--dim); font-weight: 700; }
+  .assessment { font-size: 14px; line-height: 1.5; min-height: 42px; }
+  .plan { margin: 12px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+  .plan li { font-size: 12px; color: var(--muted); padding-left: 16px; position: relative; }
+  .plan li::before { content: ""; position: absolute; left: 0; top: 7px; width: 6px; height: 6px; border-radius: 50%; border: 1px solid var(--blue); }
+  .action { margin-top: 14px; display: flex; align-items: center; gap: 10px; }
+  .action .key { font-family: var(--mono); font-size: 26px; font-weight: 700; color: var(--blue); border: 1px solid rgba(88,166,255,0.35); background: rgba(88,166,255,0.08); padding: 2px 12px; border-radius: 8px; }
+  .action .why { font-size: 12px; color: var(--muted); }
+
+  .log { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; height: 260px; overflow-y: auto; display: flex; flex-direction: column; gap: 7px; }
+  .log .row { font-family: var(--mono); font-size: 11px; color: var(--muted); display: flex; gap: 10px; animation: slide 200ms ease; }
+  .log .t { color: var(--dim); }
+  .log .ok { color: var(--green); }
+  .log .warn { color: var(--amber); }
+  .log .bad { color: var(--red); }
+  @keyframes slide { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+
+  .outcome {
+    display: none;
+    margin-top: 14px;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 12px;
+    background: linear-gradient(180deg, #0f1a13, #0d1210);
+    border: 1px solid rgba(63,185,80,0.35);
+    border-radius: 14px;
+    padding: 16px;
+  }
+  .outcome.show { display: grid; }
+  .outcome div { display: flex; flex-direction: column; gap: 4px; }
+  .outcome span { font-family: var(--mono); font-size: 9px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--dim); }
+  .outcome strong { font-size: 15px; }
+  .outcome strong.green { color: var(--green); }
+
+  .overlay {
+    position: fixed; inset: 0; background: rgba(3, 6, 10, 0.78); backdrop-filter: blur(8px);
+    display: none; align-items: center; justify-content: center; padding: 24px; z-index: 10;
+  }
+  .overlay.show { display: flex; }
+  .bridge {
+    max-width: 680px; width: 100%;
+    background: linear-gradient(180deg, #10201a, #0d1512);
+    border: 1px solid rgba(63,185,80,0.5); border-radius: 20px; padding: 34px; text-align: center;
+    box-shadow: 0 30px 80px rgba(0,0,0,0.6);
+  }
+  .bridge .eyebrow { font-family: var(--mono); font-size: 11px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--green); margin-bottom: 14px; }
+  .bridge h1 { margin: 0 0 10px; font-size: 34px; letter-spacing: -0.02em; }
+  .bridge p { margin: 0; color: var(--muted); font-size: 15px; line-height: 1.55; }
+  .pulse { width: 54px; height: 54px; margin: 24px auto 0; border-radius: 50%; background: var(--green); animation: pulse 1.4s ease-in-out infinite; }
+  @keyframes pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(63,185,80,0.5); } 50% { box-shadow: 0 0 0 18px rgba(63,185,80,0); } }
+
+  @media (max-width: 900px) {
+    .legs { grid-template-columns: 1fr; }
+    .bottom { grid-template-columns: 1fr; }
+    .outcome { grid-template-columns: repeat(2, 1fr); }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="brand">SEEDHA<span>.</span><small>OFFLINE</small></div>
+    <div class="request">
+      <div class="company" id="company">Airtel</div>
+      <div class="issue" id="issue">Broadband outage, 3 days</div>
+    </div>
+    <div class="spacer"></div>
+    <div class="badge-model" id="model">checking model</div>
+    <div class="clock" id="clock">00:00</div>
+    <button id="start">Start demo</button>
+    <button id="reset" class="ghost">Reset</button>
+    <button id="mute" class="ghost">Sound on</button>
+  </header>
+
+  <section class="legs">
+    <article class="leg" id="leg-retention" data-state="idle">
+      <div class="top"><span class="dot"></span><span class="dept" id="dept-retention">Retention</span><span class="badge" id="badge-retention">idle</span></div>
+      <div class="detail" id="detail-retention">Waiting to dial.</div>
+      <div class="timer" id="timer-retention">--:--</div>
+      <div class="sub" id="sub-retention">airtel:retention</div>
+    </article>
+    <article class="leg" id="leg-technical" data-state="idle">
+      <div class="top"><span class="dot"></span><span class="dept" id="dept-technical">Broadband technical</span><span class="badge" id="badge-technical">idle</span></div>
+      <div class="detail" id="detail-technical">Waiting to dial.</div>
+      <div class="timer" id="timer-technical">--:--</div>
+      <div class="sub" id="sub-technical">airtel:bb-tech</div>
+    </article>
+    <article class="leg" id="leg-care" data-state="idle">
+      <div class="top"><span class="dot"></span><span class="dept" id="dept-care">General care</span><span class="badge" id="badge-care">idle</span></div>
+      <div class="detail" id="detail-care">Waiting to dial.</div>
+      <div class="timer" id="timer-care">--:--</div>
+      <div class="sub" id="sub-care">airtel:care</div>
+    </article>
+  </section>
+
+  <section class="bottom">
+    <div class="panel">
+      <h2>Agent belief</h2>
+      <div class="assessment" id="assessment">Press start. The agent will route the call.</div>
+      <ul class="plan" id="plan"></ul>
+      <div class="action">
+        <span class="key" id="key">-</span>
+        <span class="why" id="why">idle</span>
+      </div>
+    </div>
+    <div class="log" id="log"></div>
+  </section>
+
+  <section class="outcome" id="outcome">
+    <div><span>Complaint</span><strong id="out-complaint">-</strong></div>
+    <div><span>Promised</span><strong id="out-promised">-</strong></div>
+    <div><span>Follow up</span><strong id="out-follow">-</strong></div>
+    <div><span>User wait</span><strong class="green" id="out-wait">-</strong></div>
+    <div><span>Transfers</span><strong class="green" id="out-transfers">-</strong></div>
+  </section>
+</div>
+
+<div class="overlay" id="overlay">
+  <div class="bridge">
+    <div class="eyebrow">Your phone is ringing</div>
+    <h1>Broadband technical</h1>
+    <p id="bridge-brief">Complaint AIRTEL-4821. Ask for a line test and a three day credit.</p>
+    <div class="pulse"></div>
+  </div>
+</div>
+
+<script>
+  const LEGS = ["retention", "technical", "care"];
+  const $ = (id) => document.getElementById(id);
+  let muted = false;
+  let timer = null;
+  let seconds = 0;
+  let audioCtx = null;
+
+  function fmt(total) {
+    const m = String(Math.floor(total / 60)).padStart(2, "0");
+    const s = String(total % 60).padStart(2, "0");
+    return m + ":" + s;
+  }
+
+  function startTimer() {
+    clearInterval(timer);
+    seconds = 0;
+    $("clock").textContent = "00:00";
+    timer = setInterval(() => {
+      seconds += 1;
+      $("clock").textContent = fmt(seconds);
+    }, 1000);
+  }
+
+  function stopTimer() { clearInterval(timer); timer = null; }
+
+  function setLeg(leg, state, badge, detail) {
+    const card = $("leg-" + leg);
+    if (!card) return;
+    card.dataset.state = state;
+    $("badge-" + leg).textContent = badge;
+    $("detail-" + leg).textContent = detail;
+  }
+
+  function setAgent(assessment, plan, key, why) {
+    $("assessment").textContent = assessment;
+    $("plan").innerHTML = (plan || []).map((item) => "<li>" + item + "</li>").join("");
+    $("key").textContent = key;
+    $("why").textContent = why;
+  }
+
+  function log(text, tone) {
+    const row = document.createElement("div");
+    row.className = "row";
+    row.innerHTML = '<span class="t">' + $("clock").textContent + '</span><span class="' + (tone || "") + '">' + text + "</span>";
+    $("log").prepend(row);
+    while ($("log").children.length > 120) $("log").lastChild.remove();
+  }
+
+  function resetUi() {
+    stopTimer();
+    $("clock").textContent = "00:00";
+    $("log").innerHTML = "";
+    $("outcome").classList.remove("show");
+    $("overlay").classList.remove("show");
+    LEGS.forEach((leg) => {
+      setLeg(leg, "idle", "idle", "Waiting to dial.");
+      $("timer-" + leg).textContent = "--:--";
+    });
+    setAgent("Press start. The agent will route the call.", [], "-", "idle");
+  }
+
+  function speak(text) {
+    if (muted || !window.speechSynthesis) return;
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = /[\u0900-\u097F]/.test(text) ? "hi-IN" : "en-IN";
+    utterance.rate = 0.98;
+    speechSynthesis.speak(utterance);
+  }
+
+  function ring() {
+    if (muted) return;
+    try {
+      audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+      const ctx = audioCtx;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.value = 440;
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      const t = ctx.currentTime;
+      gain.gain.setValueAtTime(0.0001, t);
+      for (let i = 0; i < 3; i++) {
+        const at = t + i * 0.9;
+        gain.gain.exponentialRampToValueAtTime(0.12, at + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.55);
+      }
+      osc.start(t);
+      osc.stop(t + 2.8);
+    } catch (error) {
+      console.warn("ring failed", error);
+    }
+  }
+
+  function apply(event) {
+    switch (event.kind) {
+      case "started":
+        resetUi();
+        $("company").textContent = event.company;
+        $("issue").textContent = event.issue;
+        $("model").textContent = event.model;
+        startTimer();
+        log("request created: " + event.company + " " + event.issue);
+        break;
+      case "leg_opened":
+        $("dept-" + event.leg).textContent = event.department;
+        $("sub-" + event.leg).textContent = event.channel;
+        setLeg(event.leg, "navigating", "dialing", "Connecting to the IVR.");
+        log("[" + event.leg + "] opened " + event.department, "ok");
+        break;
+      case "prompt":
+        setLeg(event.leg, "navigating", "navigating", event.text);
+        log("[" + event.leg + "] prompt: " + event.text);
+        speak(event.text);
+        break;
+      case "thinking":
+        setAgent(event.note, [], "...", "thinking");
+        log("[" + event.leg + "] " + event.note, "warn");
+        break;
+      case "decision": {
+        const key = (event.action || "").replace("press ", "");
+        setAgent(event.assessment, event.plan, key, event.source + " / " + event.latency_ms + " ms");
+        const card = $("leg-" + event.leg);
+        const state = card.dataset.state === "holding" || card.dataset.state === "human" ? card.dataset.state : "navigating";
+        setLeg(event.leg, state, "navigating", event.action + ". " + event.assessment);
+        log("[" + event.leg + "] " + event.action + " (" + event.source + ", " + event.latency_ms + " ms)", "ok");
+        break;
+      }
+      case "holding":
+        setLeg(event.leg, "holding", "holding", event.note);
+        $("timer-" + event.leg).textContent = fmt(event.seconds);
+        log("[" + event.leg + "] hold " + fmt(event.seconds), "warn");
+        break;
+      case "human":
+        setLeg(event.leg, "human", "human detected", event.text);
+        log("[" + event.leg + "] human detected", "ok");
+        speak(event.text);
+        break;
+      case "verified":
+        setLeg(event.leg, "human", "verified", "Department verified: " + event.department);
+        log("[" + event.leg + "] verified: " + event.department, "ok");
+        break;
+      case "cancelled":
+        setLeg(event.leg, "cancelled", "cancelled", event.reason);
+        log("[" + event.leg + "] cancelled", "bad");
+        break;
+      case "bridged":
+        $("bridge-brief").textContent = event.brief;
+        $("overlay").classList.add("show");
+        ring();
+        speak(event.brief);
+        log("calling the user with the brief", "ok");
+        setTimeout(() => $("overlay").classList.remove("show"), 4200);
+        break;
+      case "outcome":
+        $("out-complaint").textContent = event.complaint_id;
+        $("out-promised").textContent = event.promised;
+        $("out-follow").textContent = event.follow_up;
+        $("out-wait").textContent = event.user_wait_s + "s";
+        $("out-transfers").textContent = event.transfers;
+        $("outcome").classList.add("show");
+        log("outcome: " + event.complaint_id + ", promised " + event.promised, "ok");
+        log("user wait " + event.user_wait_s + "s, transfers " + event.transfers, "ok");
+        break;
+      case "finished":
+        stopTimer();
+        log("demo finished", "ok");
+        break;
+    }
+  }
+
+  $("start").addEventListener("click", async () => {
+    resetUi();
+    const response = await fetch("/api/demo/start", { method: "POST" });
+    if (response.status === 409) log("demo already running", "warn");
+  });
+
+  $("reset").addEventListener("click", async () => {
+    const response = await fetch("/api/demo/reset", { method: "POST" });
+    if (response.ok) resetUi();
+    else log("cannot reset while running", "warn");
+  });
+
+  $("mute").addEventListener("click", () => {
+    muted = !muted;
+    $("mute").textContent = muted ? "Sound off" : "Sound on";
+    if (muted && window.speechSynthesis) speechSynthesis.cancel();
+  });
+
+  fetch("/api/state")
+    .then((response) => response.json())
+    .then((data) => {
+      $("model").textContent = data.model;
+      if (data.running) startTimer();
+    })
+    .catch(() => {});
+
+  const source = new EventSource("/api/events");
+  source.addEventListener("demo", (message) => {
+    try {
+      apply(JSON.parse(message.data));
+    } catch (error) {
+      console.error("bad event", error);
+    }
+  });
+</script>
+</body>
+</html>
