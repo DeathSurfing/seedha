@@ -6,9 +6,9 @@ use seedha_adapters::model::ModelClient;
 use seedha_adapters::speech::{Speech, Voice};
 use seedha_adapters::telephony::{AudioChunk, LegHandle, Telephony, TelephonyEvent};
 use seedha_core::{
-    classify_turn, consent_gate, fast_path, parse_menu, AgentOutcome, CallAgent, ConsentRecord,
-    Decision, EndReason, EntryPoint, EscalationLevel, Goal, LegAction, LegEvent, LegState,
-    LegStateMachine, Menu, TurnKind,
+    classify_department_reply, classify_turn, consent_gate, fast_path, parse_menu, AgentOutcome,
+    CallAgent, ConsentRecord, Decision, EndReason, EntryPoint, EscalationLevel, Goal, LegAction,
+    LegEvent, LegState, LegStateMachine, Menu, TurnKind, Verification,
 };
 use serde_json::{json, Value};
 use tokio::sync::{broadcast, mpsc};
@@ -23,6 +23,7 @@ const DIAL_TIMEOUT: Duration = Duration::from_secs(30);
 // room for the slower model without stretching the IVR's five-second window.
 const MODEL_TIMEOUT: Duration = Duration::from_millis(1500);
 const TICK: Duration = Duration::from_secs(1);
+const BRIDGE_WINDOW_S: u32 = 30;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum LegOutcome {
@@ -71,6 +72,10 @@ impl LegOutcome {
 
     pub fn is_human(&self) -> bool {
         matches!(self, Self::Human { .. })
+    }
+
+    pub fn is_bridged(&self) -> bool {
+        matches!(self, Self::Bridged { .. })
     }
 }
 
@@ -230,6 +235,8 @@ impl LegRunner {
             last_at_ms: 0,
             started,
             human_emitted: false,
+            verification: VerificationState::AwaitingHuman,
+            bridged_at_s: None,
         }
         .drive()
         .await;
@@ -267,6 +274,15 @@ struct ActiveLeg {
     last_at_ms: u64,
     started: time::Instant,
     human_emitted: bool,
+    verification: VerificationState,
+    bridged_at_s: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VerificationState {
+    AwaitingHuman,
+    AwaitingReply { repeats: u8 },
+    Confirmed,
 }
 
 enum Wake {
@@ -316,6 +332,10 @@ impl ActiveLeg {
                         return outcome;
                     }
 
+                    if let Some(outcome) = self.bridge_window_outcome(elapsed_s) {
+                        return outcome;
+                    }
+
                     if self.agent.belief().exhausted() {
                         let actions = self.machine.on_event(LegEvent::BudgetExhausted);
                         if let Some(outcome) = self.execute_actions(actions).await {
@@ -339,6 +359,10 @@ impl ActiveLeg {
                     );
                 }
                 Wake::Telephony(Err(broadcast::error::RecvError::Closed)) => {
+                    if self.bridged_at_s.is_some() {
+                        return self.bridged_outcome();
+                    }
+
                     return LegOutcome::Ended {
                         leg: self.handle,
                         reason: EndReason::Dropped,
@@ -393,6 +417,10 @@ impl ActiveLeg {
             }
             TelephonyEvent::Media { chunk, .. } => self.on_media(chunk).await,
             TelephonyEvent::Ended { reason, .. } => {
+                if self.bridged_at_s.is_some() {
+                    return Some(self.bridged_outcome());
+                }
+
                 self.machine.on_event(LegEvent::Ended { reason });
                 Some(LegOutcome::Ended {
                     leg: self.handle,
@@ -410,6 +438,11 @@ impl ActiveLeg {
         };
 
         self.last_at_ms = chunk.at_ms;
+
+        if self.machine.state() == LegState::Bridged {
+            return None;
+        }
+
         let turn = classify_turn(&transcript.text, chunk.speech, chunk.music);
 
         let actions = self.machine.on_event(LegEvent::AudioWindow {
@@ -421,7 +454,12 @@ impl ActiveLeg {
             return Some(outcome);
         }
 
-        if self.human_reached() {
+        if let VerificationState::AwaitingReply { repeats } = self.verification {
+            return self.on_verification_reply(&transcript.text, repeats).await;
+        }
+
+        if self.verification == VerificationState::AwaitingHuman && self.human_reached() {
+            self.verification = VerificationState::AwaitingReply { repeats: 0 };
             if !self.human_emitted {
                 self.human_emitted = true;
                 self.emit(
@@ -435,7 +473,15 @@ impl ActiveLeg {
                 );
             }
 
-            return Some(self.human_outcome());
+            return self
+                .execute_actions(vec![LegAction::Speak(verification_question(
+                    &self.entry.department,
+                ))])
+                .await;
+        }
+
+        if self.human_reached() {
+            return None;
         }
 
         match turn {
@@ -452,6 +498,65 @@ impl ActiveLeg {
             }
             other => self.handle_agent_turn(&transcript.text, &other).await,
         }
+    }
+
+    async fn on_verification_reply(&mut self, reply: &str, repeats: u8) -> Option<LegOutcome> {
+        match classify_department_reply(reply, &self.entry.department) {
+            Verification::Confirmed => {
+                self.verification = VerificationState::Confirmed;
+                self.emit(
+                    CallEventKind::Verified,
+                    json!({
+                        "ok": true,
+                        "reply": reply,
+                        "department": &self.entry.department,
+                        "target_department": &self.entry.department,
+                        "state": self.machine.state(),
+                    }),
+                );
+                let actions = self
+                    .machine
+                    .on_event(LegEvent::DepartmentVerified { ok: true });
+                self.execute_actions(actions).await
+            }
+            Verification::Rejected => self.reject_department(reply, "rejected", repeats).await,
+            Verification::Unclear if repeats == 0 => {
+                self.verification = VerificationState::AwaitingReply { repeats: 1 };
+                self.execute_actions(vec![LegAction::Speak(verification_question(
+                    &self.entry.department,
+                ))])
+                .await
+            }
+            Verification::Unclear => {
+                self.reject_department(reply, "unclear twice", repeats)
+                    .await
+            }
+        }
+    }
+
+    async fn reject_department(
+        &mut self,
+        reply: &str,
+        reason: &str,
+        repeats: u8,
+    ) -> Option<LegOutcome> {
+        self.verification = VerificationState::AwaitingHuman;
+        self.emit(
+            CallEventKind::Verified,
+            json!({
+                "ok": false,
+                "reply": reply,
+                "reason": reason,
+                "repeats": repeats,
+                "department": &self.entry.department,
+                "target_department": &self.entry.department,
+                "state": self.machine.state(),
+            }),
+        );
+        let actions = self
+            .machine
+            .on_event(LegEvent::DepartmentVerified { ok: false });
+        self.execute_actions(actions).await
     }
 
     async fn handle_menu_turn(&mut self, text: &str, menu: &Menu) -> Option<LegOutcome> {
@@ -524,10 +629,6 @@ impl ActiveLeg {
                 let actions = self.machine.on_event(LegEvent::Decision { decision });
                 if let Some(outcome) = self.execute_actions(actions).await {
                     return Some(outcome);
-                }
-
-                if self.human_reached() {
-                    return Some(self.human_outcome());
                 }
 
                 None
@@ -643,12 +744,16 @@ impl ActiveLeg {
                 }
 
                 self.machine.on_event(LegEvent::Bridged);
+                self.emit(
+                    CallEventKind::Bridged,
+                    json!({
+                        "department": &self.entry.department,
+                        "state": self.machine.state(),
+                    }),
+                );
+                self.bridged_at_s = Some(self.elapsed_s());
 
-                Some(LegOutcome::Bridged {
-                    leg: self.handle,
-                    entry: self.entry.clone(),
-                    elapsed_s: self.elapsed_s(),
-                })
+                None
             }
             LegAction::End(reason) => {
                 self.telephony.hangup(&self.handle).await.ok();
@@ -691,11 +796,19 @@ impl ActiveLeg {
         )
     }
 
-    fn human_outcome(&self) -> LegOutcome {
-        LegOutcome::Human {
+    fn bridge_window_outcome(&self, elapsed_s: u32) -> Option<LegOutcome> {
+        let bridged_at = self.bridged_at_s?;
+        if elapsed_s >= bridged_at.saturating_add(BRIDGE_WINDOW_S) {
+            return Some(self.bridged_outcome());
+        }
+
+        None
+    }
+
+    fn bridged_outcome(&self) -> LegOutcome {
+        LegOutcome::Bridged {
             leg: self.handle,
             entry: self.entry.clone(),
-            at: Utc::now(),
             elapsed_s: self.elapsed_s(),
         }
     }
@@ -732,6 +845,10 @@ fn level_name(level: EscalationLevel) -> &'static str {
         EscalationLevel::Nodal => "nodal",
         EscalationLevel::Appellate => "appellate",
     }
+}
+
+fn verification_question(department: &str) -> String {
+    format!("Am I through to the {department} team?")
 }
 
 fn end_reason_name(reason: EndReason) -> &'static str {

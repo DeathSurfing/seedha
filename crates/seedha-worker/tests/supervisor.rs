@@ -84,7 +84,7 @@ async fn leg_b_wins_at_ninety_seconds_and_cancels_a_and_c() {
     .await;
 
     assert_eq!(result.outcomes.len(), 3);
-    assert!(result.reached_human());
+    assert!(result.bridged());
 
     let users = telephony.user_legs();
     assert_eq!(users.len(), 1);
@@ -93,15 +93,15 @@ async fn leg_b_wins_at_ninety_seconds_and_cancels_a_and_c() {
     assert_eq!(clips.len(), 1);
     assert_eq!(clips[0].bytes, disclosure().as_bytes());
 
-    let LegOutcome::Human {
+    let LegOutcome::Bridged {
         entry, elapsed_s, ..
     } = result.winner.clone().expect("a winner")
     else {
-        panic!("the winner must be human");
+        panic!("the winner must be bridged");
     };
 
     assert_eq!(entry.channel, "b");
-    assert_eq!(elapsed_s, 90);
+    assert_eq!(elapsed_s, 91);
     assert_eq!(result.cancelled, 2);
 
     let mut cancelled: Vec<&str> = result

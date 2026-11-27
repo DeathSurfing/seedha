@@ -27,6 +27,7 @@ pub enum RequestStatus {
     Queued,
     Running,
     HumanReached,
+    Bridged,
     Ended,
     Cancelled,
     NoPlan,
@@ -38,6 +39,7 @@ impl RequestStatus {
             Self::Queued => "queued",
             Self::Running => "running",
             Self::HumanReached => "human_reached",
+            Self::Bridged => "bridged",
             Self::Ended => "ended",
             Self::Cancelled => "cancelled",
             Self::NoPlan => "no_plan",
@@ -47,7 +49,7 @@ impl RequestStatus {
     pub fn is_terminal(self) -> bool {
         matches!(
             self,
-            Self::HumanReached | Self::Ended | Self::Cancelled | Self::NoPlan
+            Self::HumanReached | Self::Bridged | Self::Ended | Self::Cancelled | Self::NoPlan
         )
     }
 }
@@ -113,6 +115,7 @@ pub struct LegView {
     pub channel: Option<String>,
     pub department: Option<String>,
     pub state: LegState,
+    pub verified: bool,
     pub started_at: Option<DateTime<Utc>>,
     pub human_at: Option<DateTime<Utc>>,
     pub ended_at: Option<DateTime<Utc>>,
@@ -127,6 +130,7 @@ impl From<&CallLeg> for LegView {
             channel: None,
             department: None,
             state: leg.state,
+            verified: false,
             started_at: Some(leg.started_at),
             human_at: leg.human_at,
             ended_at: leg.ended_at,
@@ -153,6 +157,7 @@ impl RequestRuntime {
                 channel: Some(leg.entry.channel.clone()),
                 department: Some(leg.entry.department.clone()),
                 state: LegState::Queued,
+                verified: false,
                 started_at: None,
                 human_at: None,
                 ended_at: None,
@@ -202,6 +207,13 @@ impl RequestRuntime {
         match record.kind {
             CallEventKind::Answered => leg.started_at = Some(record.at),
             CallEventKind::HumanDetected => leg.human_at = Some(record.at),
+            CallEventKind::Verified => {
+                leg.verified = record
+                    .payload
+                    .get("ok")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+            }
             CallEventKind::Ended => {
                 leg.state = LegState::Ended;
                 leg.ended_at = Some(record.at);
@@ -259,8 +271,8 @@ pub async fn run_request(
         tracing::error!(error = %error, "the event pump task failed");
     }
 
-    let status = if result.reached_human() {
-        RequestStatus::HumanReached
+    let status = if result.bridged() {
+        RequestStatus::Bridged
     } else if runtime.cancel.is_cancelled() {
         RequestStatus::Cancelled
     } else {

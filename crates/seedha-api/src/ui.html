@@ -151,6 +151,11 @@
     color: var(--amber); border: 1px solid rgba(210,153,34,0.35); border-radius: 999px;
     padding: 3px 7px; white-space: nowrap;
   }
+  .verified {
+    font-family: var(--mono); font-size: 9.5px; letter-spacing: 0.06em; text-transform: uppercase;
+    color: var(--green); border: 1px solid rgba(63,185,80,0.4); border-radius: 999px;
+    padding: 3px 7px; white-space: nowrap;
+  }
   .detail { font-size: 13px; color: var(--muted); line-height: 1.45; min-height: 38px; overflow-wrap: anywhere; }
   .timer { margin-top: auto; font-family: var(--mono); font-size: 22px; letter-spacing: 0.04em; }
   .leg[data-state="human"] .timer { color: var(--green); }
@@ -338,13 +343,14 @@
     "use strict";
 
     const $ = (id) => document.getElementById(id);
-    const TERMINAL = new Set(["human_reached", "ended", "cancelled", "no_plan"]);
+    const TERMINAL = new Set(["human_reached", "bridged", "ended", "cancelled", "no_plan"]);
     const HUMAN_STATES = new Set(["human_detected", "verifying_department", "bridging", "bridged"]);
     const LEVELS = { front_line: "front line", nodal: "nodal", appellate: "appellate" };
     const STATUS_TONES = {
       queued: "live",
       running: "live",
       human_reached: "human",
+      bridged: "human",
       ended: "idle",
       cancelled: "bad",
       no_plan: "warn"
@@ -563,10 +569,10 @@
         case "pressing": return "Sending digits.";
         case "awaiting_user": return "Waiting for a user detail.";
         case "holding": return "On hold. Waiting for a human.";
-        case "human_detected": return "Human detected. Verification pending.";
+        case "human_detected": return "Human detected. Asking the department.";
         case "verifying_department": return "Verifying the department. Not confirmed.";
-        case "bridging": return "Bridging the user into the call.";
-        case "bridged": return "Bridged. Verification still pending.";
+        case "bridging": return "Department verified. Bridging the user into the call.";
+        case "bridged": return "Bridged. You are with the department.";
         case "ended": return "Ended.";
         case "failed": return "Failed.";
         default: return humanize(leg.state) + ".";
@@ -613,11 +619,15 @@
       const badge = document.createElement("span");
       badge.className = "badge";
       badge.textContent = stateLabel(leg.state);
+      const verified = document.createElement("span");
+      verified.className = "verified";
+      verified.textContent = "verified";
+      verified.hidden = !leg.verified;
       const pending = document.createElement("span");
       pending.className = "pending";
       pending.textContent = "Verification pending";
-      pending.hidden = !HUMAN_STATES.has(leg.state);
-      top.append(dot, dept, badge, pending);
+      pending.hidden = !HUMAN_STATES.has(leg.state) || Boolean(leg.verified);
+      top.append(dot, dept, badge, verified, pending);
 
       const detail = document.createElement("div");
       detail.className = "detail";
@@ -635,6 +645,7 @@
         el: el,
         deptEl: dept,
         badgeEl: badge,
+        verifiedEl: verified,
         pendingEl: pending,
         detailEl: detail,
         timerEl: timer,
@@ -643,6 +654,8 @@
         channel: channel,
         state: leg.state || "queued",
         detail: initialDetail(leg),
+        verified: Boolean(leg.verified),
+        verificationResolved: Boolean(leg.verified),
         startedMs: parseTime(leg.started_at),
         fixedSeconds: fixedSeconds(leg)
       };
@@ -658,6 +671,10 @@
         record.channel = leg.channel;
         record.subEl.textContent = leg.channel + " · leg " + record.legId.slice(0, 8);
       }
+      if (leg.verified) {
+        record.verified = true;
+        record.verificationResolved = true;
+      }
       if (!record.startedMs) record.startedMs = parseTime(leg.started_at);
       if (record.fixedSeconds == null) {
         const fixed = fixedSeconds(leg);
@@ -672,7 +689,8 @@
       record.el.dataset.state = cardTone(record.state);
       record.badgeEl.textContent = stateLabel(record.state);
       record.detailEl.textContent = record.detail;
-      record.pendingEl.hidden = !HUMAN_STATES.has(record.state);
+      record.verifiedEl.hidden = !record.verified;
+      record.pendingEl.hidden = record.verificationResolved || !HUMAN_STATES.has(record.state);
       if (record.fixedSeconds != null) {
         record.timerEl.textContent = formatClock(record.fixedSeconds);
       }
@@ -805,6 +823,22 @@
           record.detail = "Heard: \"" + (data.transcript || "") + "\". Target department: " +
             (data.target_department || record.department) + ".";
           if (Number.isFinite(data.elapsed_s)) record.fixedSeconds = data.elapsed_s;
+          break;
+        }
+        case "verified": {
+          record.verificationResolved = true;
+          record.verified = data.ok === true;
+          record.detail = record.verified
+            ? "Department verified: " + (data.department || data.target_department || record.department) + "."
+            : "Wrong department. " + (data.reason === "unclear twice"
+              ? "The answer stayed unclear. Asking for a transfer."
+              : "Asking for a transfer.");
+          break;
+        }
+        case "bridged": {
+          record.verificationResolved = true;
+          record.verified = true;
+          record.detail = "Bridged. You are with " + (data.department || record.department) + ".";
           break;
         }
         case "ended": {

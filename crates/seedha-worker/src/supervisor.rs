@@ -41,8 +41,8 @@ pub struct SupervisorResult {
 }
 
 impl SupervisorResult {
-    pub fn reached_human(&self) -> bool {
-        self.winner.is_some()
+    pub fn bridged(&self) -> bool {
+        matches!(self.winner, Some(LegOutcome::Bridged { .. }))
     }
 }
 
@@ -109,7 +109,7 @@ pub async fn supervise(
     while let Some(joined) = tasks.join_next().await {
         match joined {
             Ok(outcome) => {
-                if outcome.is_human() && winner.is_none() {
+                if outcome.is_bridged() && winner.is_none() {
                     winner = Some(outcome.clone());
                     cancel.cancel();
                 }

@@ -4,6 +4,7 @@ use chrono::Utc;
 use seedha_adapters::model::{ModelClient, ModelError};
 use seedha_adapters::speech::mock::MockSpeech;
 use seedha_adapters::telephony::mock::MockTelephony;
+use seedha_adapters::telephony::Telephony;
 use seedha_core::{
     CallBelief, ConsentRecord, Decision, EntryPoint, EscalationLevel, IssueKind, Menu,
 };
@@ -92,10 +93,14 @@ fn runner(
 }
 
 #[tokio::test]
-async fn the_runner_navigates_one_leg_to_a_human() {
+async fn the_runner_verifies_the_department_and_bridges() {
     let telephony = Arc::new(
         MockTelephony::from_jsonl("airtel-broadband-01", TRACE, 1_000.0).expect("valid trace"),
     );
+    let user = telephony
+        .dial_user(Uuid::new_v4(), "+919812345678")
+        .await
+        .expect("the user leg");
     let model = Arc::new(ScriptedModel::default());
 
     let outcome = runner(
@@ -105,24 +110,29 @@ async fn the_runner_navigates_one_leg_to_a_human() {
         telephony.clone(),
         model.clone(),
     )
+    .with_user_leg(user)
     .run()
     .await;
 
-    let LegOutcome::Human {
+    let LegOutcome::Bridged {
         leg,
         entry,
         elapsed_s,
-        ..
     } = outcome
     else {
-        panic!("expected a human, got {outcome:?}");
+        panic!("expected a bridge, got {outcome:?}");
     };
 
-    assert_eq!(elapsed_s, 90);
+    assert_eq!(elapsed_s, 91);
     assert_eq!(entry.channel, "b");
     assert_eq!(entry.department, "broadband technical");
     assert_eq!(telephony.pressed_digits(&leg), vec!['2']);
     assert_eq!(model.prompts(), vec![MENU_PROMPT]);
+    assert_eq!(telephony.bridges(), vec![(leg, user)]);
+    assert_eq!(
+        telephony.spoken_clips(&leg)[0].bytes,
+        b"Am I through to the broadband technical team?".to_vec()
+    );
 }
 
 const REPEAT_TRACE: &str = r#"{"leg":"a","at_ms":500,"kind":"answered"}
@@ -160,6 +170,10 @@ async fn the_runner_streams_ordered_events_to_the_request() {
     let telephony = Arc::new(
         MockTelephony::from_jsonl("airtel-broadband-01", TRACE, 1_000.0).expect("valid trace"),
     );
+    let user = telephony
+        .dial_user(Uuid::new_v4(), "+919812345678")
+        .await
+        .expect("the user leg");
     let (sender, mut receiver) = mpsc::unbounded_channel();
 
     let outcome = runner(
@@ -169,11 +183,12 @@ async fn the_runner_streams_ordered_events_to_the_request() {
         telephony,
         Arc::new(ScriptedModel::default()),
     )
+    .with_user_leg(user)
     .with_events(sender)
     .run()
     .await;
 
-    assert!(matches!(outcome, LegOutcome::Human { .. }));
+    assert!(matches!(outcome, LegOutcome::Bridged { .. }));
 
     let mut records = Vec::new();
     while let Ok(record) = receiver.try_recv() {
@@ -192,7 +207,8 @@ async fn the_runner_streams_ordered_events_to_the_request() {
         ]
     );
     assert!(kinds.contains(&CallEventKind::HumanDetected));
-    assert!(!kinds.contains(&CallEventKind::Verified));
+    assert!(kinds.contains(&CallEventKind::Verified));
+    assert!(kinds.contains(&CallEventKind::Bridged));
     assert!(!kinds.contains(&CallEventKind::Ended));
     assert!(records.iter().all(|record| record.request_id == request_id));
     assert!(records.iter().all(|record| record.leg_id == leg_id));
@@ -206,6 +222,16 @@ async fn the_runner_streams_ordered_events_to_the_request() {
     assert_eq!(
         human.payload["transcript"],
         "Yes, speaking. How can I help?"
+    );
+
+    let verified = records
+        .iter()
+        .find(|record| record.kind == CallEventKind::Verified)
+        .expect("a verified event");
+    assert_eq!(verified.payload["ok"], true);
+    assert_eq!(
+        verified.payload["reply"],
+        "Yes, this is Priya from broadband technical. How can I help?"
     );
 }
 
@@ -244,6 +270,62 @@ async fn a_leg_that_never_reaches_a_human_ends_with_its_reason() {
     assert_eq!(last.kind, CallEventKind::Ended);
     assert_eq!(last.payload["reason"], "no_human");
     assert_eq!(last.payload["state"], "ended");
+}
+
+const WRONG_DEPARTMENT_TRACE: &str = r#"{"leg":"a","at_ms":500,"kind":"answered"}
+{"leg":"a","at_ms":1000,"kind":"media","text":"Hello, this is Priya. How can I help you?","speech":1.0,"music":0.0}
+{"leg":"a","at_ms":1500,"kind":"media","text":"Yes, speaking. How can I help?","speech":1.0,"music":0.0}
+{"leg":"a","at_ms":2000,"kind":"media","text":"No, this is billing.","speech":1.0,"music":0.0}
+{"leg":"a","at_ms":2500,"kind":"ended","reason":"completed"}
+"#;
+
+#[tokio::test]
+async fn a_wrong_department_never_bridges() {
+    let telephony = Arc::new(
+        MockTelephony::from_jsonl("wrong-department", WRONG_DEPARTMENT_TRACE, 1_000.0)
+            .expect("valid trace"),
+    );
+    let user = telephony
+        .dial_user(Uuid::new_v4(), "+919812345678")
+        .await
+        .expect("the user leg");
+    let (sender, mut receiver) = mpsc::unbounded_channel();
+
+    let outcome = runner(
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        entry("a", "broadband technical"),
+        telephony.clone(),
+        Arc::new(ScriptedModel::default()),
+    )
+    .with_user_leg(user)
+    .with_events(sender)
+    .run()
+    .await;
+
+    let LegOutcome::Ended { leg, .. } = outcome else {
+        panic!("a wrong department must not bridge, got {outcome:?}");
+    };
+
+    assert!(telephony.bridges().is_empty());
+    assert!(telephony.spoken_clips(&leg).iter().any(|clip| clip.bytes
+        == b"Could you transfer me to the broadband technical team, please?".to_vec()));
+
+    let mut records = Vec::new();
+    while let Ok(record) = receiver.try_recv() {
+        records.push(record);
+    }
+
+    let verified = records
+        .iter()
+        .find(|record| record.kind == CallEventKind::Verified)
+        .expect("a verified event");
+    assert_eq!(verified.payload["ok"], false);
+    assert_eq!(verified.payload["reply"], "No, this is billing.");
+    assert_eq!(verified.payload["reason"], "rejected");
+    assert!(!records
+        .iter()
+        .any(|record| record.kind == CallEventKind::Bridged));
 }
 
 #[tokio::test]

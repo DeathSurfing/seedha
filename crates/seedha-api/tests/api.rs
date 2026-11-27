@@ -30,6 +30,7 @@ const TRACE: &str = r#"
 {"leg":"airtel:bb-tech","at_ms":1500,"kind":"media","text":"All our agents are busy. Please stay on the line.","speech":0.9,"music":0.1}
 {"leg":"airtel:bb-tech","at_ms":3000,"kind":"media","text":"Hello, this is Rahul. How can I help you?","speech":1.0,"music":0.0}
 {"leg":"airtel:bb-tech","at_ms":3200,"kind":"media","text":"Yes, speaking. How can I help?","speech":1.0,"music":0.0}
+{"leg":"airtel:bb-tech","at_ms":3300,"kind":"media","text":"Yes, this is Rahul from broadband technical. How can I help?","speech":1.0,"music":0.0}
 {"leg":"airtel:bb-tech","at_ms":3500,"kind":"ended","reason":"completed"}
 {"leg":"airtel:care","at_ms":200,"kind":"answered"}
 {"leg":"airtel:care","at_ms":300,"kind":"prompt","text":"For billing press 1. For broadband plans press 2. For general care press 0.","options":[{"digit":"1","label":"billing"},{"digit":"2","label":"broadband plans"},{"digit":"0","label":"general care"}]}
@@ -314,7 +315,10 @@ async fn wait_for_terminal(app: &axum::Router, id: &str) -> Value {
     loop {
         let (_, body) = call(app, Method::GET, &format!("/api/requests/{id}"), None).await;
         let status = body["request"]["status"].as_str().unwrap_or_default();
-        if matches!(status, "human_reached" | "ended" | "cancelled" | "no_plan") {
+        if matches!(
+            status,
+            "human_reached" | "bridged" | "ended" | "cancelled" | "no_plan"
+        ) {
             return body;
         }
 
@@ -511,7 +515,7 @@ async fn the_event_stream_is_ordered_and_resumes() {
         .to_string();
 
     let finished = wait_for_terminal(&app, &id).await;
-    assert_eq!(finished["request"]["status"], "human_reached");
+    assert_eq!(finished["request"]["status"], "bridged");
 
     let legs = finished["legs"].as_array().expect("legs");
     let winner = legs
@@ -519,6 +523,8 @@ async fn the_event_stream_is_ordered_and_resumes() {
         .find(|leg| leg["channel"] == "airtel:bb-tech")
         .expect("the technical leg");
     assert_eq!(winner["department"], "broadband technical");
+    assert_eq!(winner["state"], "bridged");
+    assert_eq!(winner["verified"], true);
     assert!(winner["human_at"].is_string());
     for leg in legs.iter().filter(|leg| leg["channel"] != "airtel:bb-tech") {
         assert_eq!(leg["state"], "ended");
@@ -555,6 +561,8 @@ async fn the_event_stream_is_ordered_and_resumes() {
         "action",
         "hold",
         "human_detected",
+        "verified",
+        "bridged",
         "ended",
     ] {
         assert!(kinds.contains(&kind), "missing {kind} in {kinds:?}");
