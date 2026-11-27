@@ -135,7 +135,7 @@ impl CareStage {
     fn caller_move(self) -> &'static str {
         match self {
             Self::Opening | Self::Confirm => {
-                "Open the call. In your own words, say you are calling about the customer's request above, naming the outage and the line test and credit note. Then ask her to confirm this is the broadband technical team. Never assume she is the team before she confirms it."
+                "Open the call in the first person. Two short sentences, about 25 words. In the first, say a customer's Airtel broadband is down, use the request's own words for when it stopped working, and mention the red light. In the second, ask her to confirm she is with the broadband technical team. Do not mention the line test, the credit note, the mobile number, or the restart."
             }
             Self::Mobile => "Give the registered mobile number. Say nothing else.",
             Self::Issue => {
@@ -145,7 +145,7 @@ impl CareStage {
                 "Say you restarted the router twice and the red light stays on. Do not add the line test or the credit note."
             }
             Self::Offer => {
-                "Say the time works and ask her to raise the complaint and share the complaint id."
+                "Say the time works, ask her to run a line test and add a credit note for the three days, and ask her to raise the complaint and share the complaint id."
             }
             Self::Complaint => "Thank her and close. Do not ask for the complaint id again.",
         }
@@ -1152,6 +1152,47 @@ mod tests {
 
         let long = clean_request(&"x".repeat(400));
         assert_eq!(long.chars().count(), 280);
+    }
+
+    #[test]
+    fn the_opening_move_asks_for_a_short_first_person_opener() {
+        let opening = CareStage::Opening.caller_move();
+
+        assert_eq!(opening, CareStage::Confirm.caller_move());
+        assert!(opening.contains("first person"));
+        assert!(opening.contains("Two short sentences"));
+        assert!(opening.contains("confirm"));
+        assert!(opening.contains("broadband technical team"));
+        assert!(opening.contains("Do not mention the line test"));
+        assert!(!opening.contains("naming the outage and the line test"));
+    }
+
+    #[test]
+    fn the_care_stages_walk_the_agreed_sequence() {
+        let stages = [
+            CareStage::Opening,
+            CareStage::Confirm,
+            CareStage::Mobile,
+            CareStage::Issue,
+            CareStage::Restart,
+            CareStage::Offer,
+            CareStage::Complaint,
+        ];
+
+        let mut stage = CareStage::Opening;
+        for expected in &stages[1..] {
+            stage = stage.next();
+            assert_eq!(stage, *expected);
+        }
+        assert_eq!(CareStage::Complaint.next(), CareStage::Complaint);
+
+        assert!(CareStage::Offer.caller_move().contains("line test"));
+        assert!(CareStage::Offer.caller_move().contains("credit note"));
+        assert!(CareStage::Offer.caller_move().contains("complaint id"));
+        assert!(CareStage::Mobile.priya_move().contains("exact issue"));
+        assert!(CareStage::Issue.priya_move().contains("restart"));
+        assert!(CareStage::Restart.priya_move().contains("visit"));
+        assert!(CareStage::Offer.priya_move().contains(COMPLAINT_ID));
     }
 
     #[test]
