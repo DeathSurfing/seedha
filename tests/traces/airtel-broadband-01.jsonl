@@ -1,0 +1,26 @@
+{"leg":"a","at_ms":500,"kind":"answered"}
+{"leg":"a","at_ms":1200,"kind":"prompt","text":"For billing press 1. For broadband plans press 2. For general care press 0.","options":[{"digit":"1","label":"billing"},{"digit":"2","label":"broadband plans"},{"digit":"0","label":"general care"}]}
+{"leg":"a","at_ms":20000,"kind":"hold"}
+{"leg":"a","at_ms":40000,"kind":"media","text":"Your call is important to us. Please continue to hold.","speech":0.9,"music":0.1}
+{"leg":"a","at_ms":70000,"kind":"media","text":"All our agents are busy. Please stay on the line.","speech":0.9,"music":0.1}
+{"leg":"a","at_ms":100000,"kind":"transfer","department":"broadband technical"}
+{"leg":"a","at_ms":109500,"kind":"media","text":"Hello, this is Rahul. How can I help you?","speech":1.0,"music":0.0}
+{"leg":"a","at_ms":110000,"kind":"media","text":"Yes, speaking. How can I help?","speech":1.0,"music":0.0}
+{"leg":"a","at_ms":110500,"kind":"department","ok":true,"department":"broadband technical"}
+{"leg":"a","at_ms":115000,"kind":"ended","reason":"completed"}
+{"leg":"b","at_ms":500,"kind":"answered"}
+{"leg":"b","at_ms":1200,"kind":"prompt","text":"For billing press 1. For broadband plans press 2. For general care press 0.","options":[{"digit":"1","label":"billing"},{"digit":"2","label":"broadband plans"},{"digit":"0","label":"general care"}]}
+{"leg":"b","at_ms":20000,"kind":"hold"}
+{"leg":"b","at_ms":40000,"kind":"media","text":"Your call is important to us. Please continue to hold.","speech":0.9,"music":0.1}
+{"leg":"b","at_ms":70000,"kind":"media","text":"All our agents are busy. Please stay on the line.","speech":0.9,"music":0.1}
+{"leg":"b","at_ms":89500,"kind":"media","text":"Hello, this is Priya. How can I help you?","speech":1.0,"music":0.0}
+{"leg":"b","at_ms":90000,"kind":"media","text":"Yes, speaking. How can I help?","speech":1.0,"music":0.0}
+{"leg":"b","at_ms":90500,"kind":"department","ok":true,"department":"broadband technical"}
+{"leg":"b","at_ms":95000,"kind":"ended","reason":"completed"}
+{"leg":"c","at_ms":500,"kind":"answered"}
+{"leg":"c","at_ms":1200,"kind":"prompt","text":"For billing press 1. For broadband plans press 2. For general care press 0.","options":[{"digit":"1","label":"billing"},{"digit":"2","label":"broadband plans"},{"digit":"0","label":"general care"}]}
+{"leg":"c","at_ms":30000,"kind":"hold"}
+{"leg":"c","at_ms":60000,"kind":"media","text":"Your call is important to us. Please continue to hold.","speech":0.9,"music":0.1}
+{"leg":"c","at_ms":90000,"kind":"media","text":"All our agents are busy. Please continue to hold.","speech":0.9,"music":0.1}
+{"leg":"c","at_ms":120000,"kind":"media","text":"Please stay on the line. Your call is important to us.","speech":0.9,"music":0.1}
+{"leg":"c","at_ms":150000,"kind":"ended","reason":"no_human"}
