@@ -5,6 +5,28 @@ use std::{
     process::{Command, Stdio},
 };
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Voice {
+    Danny,
+    Kathleen,
+}
+
+impl Voice {
+    fn default_path(self) -> &'static str {
+        match self {
+            Self::Danny => r"C:\Users\vikk\piper\voices\en_US-danny-low.onnx",
+            Self::Kathleen => r"C:\Users\vikk\piper\voices\en_US-kathleen-low.onnx",
+        }
+    }
+
+    fn env_key(self) -> &'static str {
+        match self {
+            Self::Danny => "PIPER_VOICE",
+            Self::Kathleen => "PIPER_VOICE_KATHLEEN",
+        }
+    }
+}
+
 pub struct GeneratedAudio {
     pub url: String,
     pub ms: u64,
@@ -14,9 +36,9 @@ pub fn generated_dir() -> PathBuf {
     std::env::temp_dir().join("seedha-tts")
 }
 
-pub async fn synthesize(text: &str) -> Option<GeneratedAudio> {
+pub async fn synthesize(text: &str, voice: Voice) -> Option<GeneratedAudio> {
     let text = text.to_string();
-    tokio::task::spawn_blocking(move || synthesize_blocking(&text))
+    tokio::task::spawn_blocking(move || synthesize_blocking(&text, voice))
         .await
         .ok()
         .flatten()
@@ -27,13 +49,50 @@ pub fn estimate_ms(text: &str) -> u64 {
     (words * 380 + 600).max(900)
 }
 
-fn synthesize_blocking(text: &str) -> Option<GeneratedAudio> {
+pub fn spoken_form(text: &str) -> String {
+    let branded = text
+        .replace("AIRTEL-", "Airtel, ")
+        .replace("Airtel-", "Airtel, ")
+        .replace("airtel-", "Airtel, ");
+
+    let mut out = String::with_capacity(branded.len() + 16);
+    let mut digits = String::new();
+
+    for ch in branded.chars() {
+        if ch.is_ascii_digit() {
+            digits.push(ch);
+            continue;
+        }
+
+        flush_digits(&mut out, &digits);
+        digits.clear();
+        out.push(ch);
+    }
+    flush_digits(&mut out, &digits);
+
+    out
+}
+
+fn flush_digits(out: &mut String, digits: &str) {
+    if digits.len() >= 4 {
+        for (index, digit) in digits.chars().enumerate() {
+            if index > 0 {
+                out.push(' ');
+            }
+            out.push(digit);
+        }
+    } else {
+        out.push_str(digits);
+    }
+}
+
+fn synthesize_blocking(text: &str, voice: Voice) -> Option<GeneratedAudio> {
     let piper = std::env::var("PIPER_EXE")
         .unwrap_or_else(|_| r"C:\Users\vikk\piper\piper\piper.exe".to_string());
-    let voice = std::env::var("PIPER_VOICE")
-        .unwrap_or_else(|_| r"C:\Users\vikk\piper\voices\en_US-danny-low.onnx".to_string());
+    let voice_path =
+        std::env::var(voice.env_key()).unwrap_or_else(|_| voice.default_path().to_string());
 
-    if !PathBuf::from(&piper).is_file() || !PathBuf::from(&voice).is_file() {
+    if !PathBuf::from(&piper).is_file() || !PathBuf::from(&voice_path).is_file() {
         return None;
     }
 
@@ -41,10 +100,11 @@ fn synthesize_blocking(text: &str) -> Option<GeneratedAudio> {
     fs::create_dir_all(&dir).ok()?;
     let file = format!("reply-{}.wav", uuid::Uuid::new_v4());
     let path = dir.join(&file);
+    let spoken = spoken_form(text);
 
     let mut child = Command::new(&piper)
         .arg("--model")
-        .arg(&voice)
+        .arg(&voice_path)
         .arg("--output_file")
         .arg(&path)
         .stdin(Stdio::piped())
@@ -55,7 +115,7 @@ fn synthesize_blocking(text: &str) -> Option<GeneratedAudio> {
 
     {
         let stdin = child.stdin.as_mut()?;
-        stdin.write_all(text.as_bytes()).ok()?;
+        stdin.write_all(spoken.as_bytes()).ok()?;
         stdin.write_all(b"\n").ok()?;
     }
 
@@ -114,6 +174,26 @@ pub fn wav_duration_ms(bytes: &[u8]) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_digit_runs_are_spoken_one_by_one() {
+        assert_eq!(
+            spoken_form("The registered mobile number is 98123 45678."),
+            "The registered mobile number is 9 8 1 2 3 4 5 6 7 8."
+        );
+        assert_eq!(
+            spoken_form("The complaint id is AIRTEL-4821."),
+            "The complaint id is Airtel, 4 8 2 1."
+        );
+        assert_eq!(
+            spoken_form("The engineer will visit on 29 November at 10 am."),
+            "The engineer will visit on 29 November at 10 am."
+        );
+        assert_eq!(
+            spoken_form("The credit is 1000 rupees."),
+            "The credit is 1 0 0 0 rupees."
+        );
+    }
 
     #[test]
     fn wav_duration_comes_from_the_header() {

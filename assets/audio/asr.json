@@ -2,12 +2,5 @@
     "agent-disclosure":  "This call is assisted by Seatha. The assistant is not a human.",
     "ivr-root":  "Thank you for calling the C2 Test Line. For new connections, press 1. For existing services, press 2. For billing, press 3.",
     "ivr-technical":  "For sales, press one. For technical support, press two. For account changes, press three.",
-    "hold":  "Your call is important to us. Please continue to hold.",
-    "human-greeting":  "Hello, this is Priya from Broadband Technical. How can I help?",
-    "human-phone":  "Yes, this is Broadband Technical. Can I have your registered mobile number, please?",
-    "human-what-issue":  "Thank you. What is the exact issue?",
-    "human-restart":  "Have you tried restarting the router?",
-    "human-visit":  "I\u0027ll raise a complaint. The engineer can visit tomorrow between ten and twelve. Does that work?",
-    "human-outcome":  "The complaint ID is ERD 4821. The engineer will visit by 29 November.",
-    "human-close":  "You\u0027re welcome."
+    "hold":  "Your call is important to us. Please continue to hold."
 }

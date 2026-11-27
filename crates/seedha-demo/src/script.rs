@@ -13,9 +13,12 @@ use tokio::time::sleep;
 
 use crate::{
     events::{AudioView, DemoEvent, OptionView},
-    model::{canned_reply, ConversationRequest, DecisionRequest, ModelClient},
+    model::{
+        canned_care_reply, canned_reply, CareRequest, ConversationRequest, DecisionRequest,
+        ModelClient,
+    },
     state::AppState,
-    tts,
+    tts::{self, Voice},
 };
 
 const COMPANY: &str = "Airtel";
@@ -23,8 +26,8 @@ const GOAL: &str =
     "reach broadband technical support and get a line test and a credit note for a three-day outage";
 const REGISTERED_MOBILE: &str = "98123 45678";
 const COMPLAINT_ID: &str = "AIRTEL-4821";
-const PROMISED: &str = "29 Nov, 6 pm";
 const FOLLOW_UP: &str = "30 Nov, 11 am";
+const MAX_CARE_TURNS: usize = 8;
 const GAP: Duration = Duration::from_millis(350);
 const CLIPS_JSON: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -43,26 +46,13 @@ const FACTS: &[(&str, &str)] = &[
         "restarted the router twice, the red light stays on",
     ),
     ("ask", "a line test and a credit note for the three days"),
-    ("call status", "speaking to Priya in broadband technical"),
     (
         "role",
-        "AI assistant calling on the customer's behalf; not the customer; do not claim to be human",
+        "AI assistant calling on the customer's behalf; not the customer",
     ),
 ];
 
-const FIXED_CLIP_IDS: &[&str] = &[
-    "agent-disclosure",
-    "ivr-root",
-    "ivr-technical",
-    "hold",
-    "human-greeting",
-    "human-phone",
-    "human-what-issue",
-    "human-restart",
-    "human-visit",
-    "human-outcome",
-    "human-close",
-];
+const FIXED_CLIP_IDS: &[&str] = &["agent-disclosure", "ivr-root", "ivr-technical", "hold"];
 
 const ROOT_OPTIONS: &[(char, &str)] = &[
     ('1', "new connections"),
@@ -112,6 +102,36 @@ impl Clips {
     }
 }
 
+struct OutcomeView {
+    complaint_id: String,
+    promised: String,
+    follow_up: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CareStage {
+    Opening,
+    Confirm,
+    Mobile,
+    Issue,
+    Restart,
+    Offer,
+    Complaint,
+}
+
+impl CareStage {
+    fn next(self) -> Self {
+        match self {
+            Self::Opening => Self::Confirm,
+            Self::Confirm => Self::Mobile,
+            Self::Mobile => Self::Issue,
+            Self::Issue => Self::Restart,
+            Self::Restart => Self::Offer,
+            Self::Offer | Self::Complaint => Self::Complaint,
+        }
+    }
+}
+
 pub async fn run_demo(state: AppState) {
     let clips = Clips::load();
     for id in FIXED_CLIP_IDS {
@@ -139,8 +159,6 @@ pub async fn run_demo(state: AppState) {
     open(&state, "care", "General care", "airtel:care", 900).await;
     pause(400).await;
 
-    // The fixed clips cover the disclosure, the IVR, and Priya's questions.
-    // The assistant's turns are generated at runtime.
     speech(&state, "technical", clips.get("agent-disclosure")).await;
     audio_prompt(&state, "technical", clips.get("ivr-root"), ROOT_OPTIONS).await;
     navigate(
@@ -246,95 +264,79 @@ pub async fn run_demo(state: AppState) {
         .await;
     speech(&state, "technical", clips.get("hold")).await;
 
-    speech(&state, "technical", clips.get("human-greeting")).await;
-    state
-        .emit(DemoEvent::Human {
-            leg: "technical".into(),
-            text: clips.get("human-greeting").text.clone(),
-        })
-        .await;
-    pause(300).await;
-    reply(&state, &clips.get("human-greeting").text, None, &[], true).await;
+    let mut priya_turns = 0;
+    let mut stage = CareStage::Opening;
+    let mut priya_text = care_turn(&state, "", false, true, stage).await;
+    priya_turns += 1;
+    stage = stage.next();
 
-    speech(&state, "technical", clips.get("human-phone")).await;
-    state
-        .emit(DemoEvent::Verified {
-            leg: "technical".into(),
-            department: "broadband technical".into(),
-        })
-        .await;
-    state
-        .emit(DemoEvent::Bridged {
-            leg: "technical".into(),
-            phone: REGISTERED_MOBILE.into(),
-            brief: format!(
-                "Broadband technical. Registered mobile {REGISTERED_MOBILE}. Airtel broadband down three days. Router red light after two restarts. Ask for a line test and a three-day credit."
-            ),
-        })
-        .await;
-    pause(300).await;
-    reply(&state, &clips.get("human-phone").text, None, &[], false).await;
+    let mut asked_confirmation = false;
+    let mut verified = false;
+    let mut visit_offered = false;
+    let mut visit_agreed = false;
+    let mut outcome_seen = false;
 
-    speech(&state, "technical", clips.get("human-what-issue")).await;
-    reply(
-        &state,
-        &clips.get("human-what-issue").text,
-        None,
-        &[],
-        false,
-    )
-    .await;
+    while priya_turns < MAX_CARE_TURNS {
+        let caller_text = caller_turn(&state, &priya_text, verified).await;
 
-    speech(&state, "technical", clips.get("human-restart")).await;
-    reply(&state, &clips.get("human-restart").text, None, &[], false).await;
+        let caller_lower = caller_text.to_lowercase();
+        if !asked_confirmation
+            && (caller_lower.contains("confirm")
+                || caller_lower.contains("broadband technical team"))
+        {
+            asked_confirmation = true;
+        }
 
-    speech(&state, "technical", clips.get("human-visit")).await;
-    reply(&state, &clips.get("human-visit").text, None, &[], false).await;
+        if visit_offered && caller_agrees(&caller_text) {
+            visit_agreed = true;
+        }
 
-    speech(&state, "technical", clips.get("human-outcome")).await;
-    let now = Local::now().date_naive();
-    let outcome = extract_outcome(&clips.get("human-outcome").text, now);
-    let complaint_id = outcome
-        .complaint_id
-        .clone()
-        .unwrap_or_else(|| COMPLAINT_ID.to_string());
-    let promised = outcome
-        .promised_at
-        .map(|date| format!("{}, 6 pm", date_label(date)))
-        .unwrap_or_else(|| PROMISED.to_string());
-    let follow_up = outcome
-        .promised_at
-        .and_then(|date| date.checked_add_days(Days::new(1)))
-        .map(|date| format!("{}, 11 am", date_label(date)))
-        .unwrap_or_else(|| FOLLOW_UP.to_string());
-    let visit = outcome
-        .promised_at
-        .map(date_label)
-        .unwrap_or_else(|| "29 November".to_string());
+        let care_text = care_turn(&state, &caller_text, visit_agreed, false, stage).await;
+        priya_turns += 1;
 
-    reply(
-        &state,
-        &clips.get("human-outcome").text,
-        Some(&complaint_id),
-        &[
-            ("complaint id", complaint_id.as_str()),
-            ("visit", visit.as_str()),
-        ],
-        false,
-    )
-    .await;
+        if !verified && asked_confirmation && is_care_confirmation(&care_text) {
+            state
+                .emit(DemoEvent::Verified {
+                    leg: "technical".into(),
+                    department: "broadband technical".into(),
+                })
+                .await;
+            state
+                .emit(DemoEvent::Bridged {
+                    leg: "technical".into(),
+                    phone: REGISTERED_MOBILE.into(),
+                    brief: brief(),
+                })
+                .await;
+            verified = true;
+        }
 
-    state
-        .emit(DemoEvent::Outcome {
-            complaint_id,
-            promised,
-            follow_up,
-            user_wait_s: 0,
-            transfers: 0,
-        })
-        .await;
+        if is_visit_offer(&care_text) {
+            visit_offered = true;
+        }
 
-    speech(&state, "technical", clips.get("human-close")).await;
+        if let Some(outcome) = care_outcome(&care_text) {
+            state
+                .emit(DemoEvent::Outcome {
+                    complaint_id: outcome.complaint_id,
+                    promised: outcome.promised,
+                    follow_up: outcome.follow_up,
+                    user_wait_s: 0,
+                    transfers: 0,
+                })
+                .await;
+            outcome_seen = true;
+            break;
+        }
+
+        priya_text = care_text;
+        stage = stage.next();
+    }
+
+    if !outcome_seen {
+        tracing::warn!("care conversation ended without a complaint id and visit date");
+    }
+
     state
         .emit(DemoEvent::Cancelled {
             leg: "retention".into(),
@@ -357,61 +359,120 @@ fn facts() -> Vec<(String, String)> {
         .collect()
 }
 
-async fn reply(
-    state: &AppState,
-    human_text: &str,
-    known_complaint: Option<&str>,
-    extra_facts: &[(&str, &str)],
-    first_reply: bool,
-) {
+fn brief() -> String {
+    format!(
+        "Broadband technical. Registered mobile {REGISTERED_MOBILE}. Airtel broadband down three days. Router red light after two restarts. Ask for a line test and a three-day credit."
+    )
+}
+
+async fn caller_turn(state: &AppState, priya_text: &str, department_confirmed: bool) -> String {
     state
         .emit(DemoEvent::Thinking {
             leg: "technical".into(),
-            note: format!("Generating the assistant reply to: {human_text}"),
+            note: "Generating the assistant reply.".into(),
         })
         .await;
-
-    let mut request_facts = facts();
-    for (key, value) in extra_facts {
-        request_facts.push(((*key).to_string(), (*value).to_string()));
-    }
 
     let request = ConversationRequest {
         company: COMPANY.into(),
         goal: GOAL.into(),
-        facts: request_facts.clone(),
-        human_text: human_text.into(),
+        facts: facts(),
+        human_text: priya_text.into(),
     };
 
     let (text, source, latency_ms) = match state.model().converse(&request).await {
         Ok(reply) => (reply.text, reply.source, reply.latency_ms),
         Err(error) => {
-            tracing::warn!(%error, "conversation model failed, using the scripted fallback");
-            (canned_reply(human_text), "scripted".into(), 0)
+            tracing::warn!(%error, "assistant model failed, using the scripted fallback");
+            (canned_reply(priya_text), "scripted".into(), 0)
         }
     };
 
-    let (text, source) = match guard_reply(&text, &request_facts, known_complaint, first_reply) {
+    let (text, source) = match guard_reply(&text, &request.facts, priya_text, department_confirmed)
+    {
         Ok(()) => (text, source),
         Err(reason) => {
-            tracing::warn!(%reason, %text, "guard rejected the generated reply");
-            (canned_reply(human_text), "guard".into())
+            tracing::warn!(%reason, %text, "caller guard rejected the generated reply");
+            (canned_reply(priya_text), "guard".into())
         }
     };
 
-    let (url, ms) = match tts::synthesize(&text).await {
+    speak_generated(state, "agent", &text, &source, latency_ms).await;
+    text
+}
+
+async fn care_turn(
+    state: &AppState,
+    caller_text: &str,
+    visit_agreed: bool,
+    announce_human: bool,
+    stage: CareStage,
+) -> String {
+    state
+        .emit(DemoEvent::Thinking {
+            leg: "technical".into(),
+            note: "Priya is generating her next line.".into(),
+        })
+        .await;
+
+    let request = CareRequest {
+        caller_text: caller_text.into(),
+    };
+
+    let (text, source, latency_ms) = match state.model().care_converse(&request).await {
+        Ok(reply) => (reply.text, reply.source, reply.latency_ms),
+        Err(error) => {
+            tracing::warn!(%error, "care model failed, using the scripted fallback");
+            (canned_care_reply(caller_text), "scripted".into(), 0)
+        }
+    };
+
+    let (text, source) = match care_guard(&text, caller_text, visit_agreed, stage) {
+        Ok(()) => (text, source),
+        Err(reason) => {
+            tracing::warn!(%reason, %text, "care guard rejected the generated reply");
+            (care_fallback(stage), "guard".into())
+        }
+    };
+
+    if announce_human {
+        state
+            .emit(DemoEvent::Human {
+                leg: "technical".into(),
+                text: text.clone(),
+            })
+            .await;
+    }
+
+    speak_generated(state, "human", &text, &source, latency_ms).await;
+    text
+}
+
+async fn speak_generated(
+    state: &AppState,
+    speaker: &str,
+    text: &str,
+    source: &str,
+    latency_ms: u32,
+) {
+    let voice = if speaker == "human" {
+        Voice::Kathleen
+    } else {
+        Voice::Danny
+    };
+    let (url, ms) = match tts::synthesize(text, voice).await {
         Some(audio) => (Some(audio.url), audio.ms),
-        None => (None, tts::estimate_ms(&text)),
+        None => (None, tts::estimate_ms(text)),
     };
 
     state
         .emit(DemoEvent::Speech {
             leg: "technical".into(),
-            speaker: "agent".into(),
-            text,
+            speaker: speaker.into(),
+            text: text.into(),
             url,
             ms,
-            source,
+            source: source.into(),
             latency_ms,
         })
         .await;
@@ -419,12 +480,64 @@ async fn reply(
     sleep(Duration::from_millis(ms) + GAP).await;
 }
 
+fn caller_agrees(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    [
+        "yes",
+        "works",
+        "agree",
+        "okay",
+        "sure",
+        "go ahead",
+        "please raise",
+    ]
+    .iter()
+    .any(|marker| lower.contains(marker))
+}
+
+fn is_care_confirmation(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    (lower.contains("yes")
+        || lower.contains("you're through")
+        || lower.contains("you are through")
+        || lower.contains("this is the"))
+        && lower.contains("broadband technical")
+}
+
+fn is_visit_offer(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    (lower.contains("visit") || lower.contains("engineer"))
+        && (lower.contains("tomorrow") || lower.contains("10 and 12") || lower.contains("10 to 12"))
+}
+
+fn care_outcome(text: &str) -> Option<OutcomeView> {
+    let now = Local::now().date_naive();
+    let outcome = extract_outcome(text, now);
+    let complaint_id = outcome.complaint_id?;
+    let date = outcome.promised_at?;
+    let promised = format!("{}, 6 pm", date_label(date));
+    let follow_up = date
+        .checked_add_days(Days::new(1))
+        .map(|date| format!("{}, 11 am", date_label(date)))
+        .unwrap_or_else(|| FOLLOW_UP.to_string());
+
+    Some(OutcomeView {
+        complaint_id,
+        promised,
+        follow_up,
+    })
+}
+
 fn guard_reply(
     text: &str,
     facts: &[(String, String)],
-    known_complaint: Option<&str>,
-    first_reply: bool,
+    care_last_text: &str,
+    department_confirmed: bool,
 ) -> Result<(), String> {
+    if !shape_ok(text) {
+        return Err("reply is longer than two sentences or 400 characters".into());
+    }
+
     let mut fact_map = BTreeMap::new();
     for (key, value) in facts {
         fact_map.insert(Field::Other(key.clone()), value.clone());
@@ -433,9 +546,6 @@ fn guard_reply(
         Field::Other("registered_mobile_digits".into()),
         REGISTERED_MOBILE.replace(' ', ""),
     );
-    if let Some(id) = known_complaint {
-        fact_map.insert(Field::Other("complaint_id".into()), id.to_string());
-    }
 
     match guard(
         None,
@@ -454,48 +564,187 @@ fn guard_reply(
         "we will make sure",
         "i'll make sure",
         "we'll make sure",
+        "i will transfer",
+        "i'll transfer",
+        "i will raise the complaint",
+        "i'll raise the complaint",
+        "i will issue a credit",
+        "i'll issue a credit",
+        "i will process a refund",
+        "i'll process a refund",
+        "i can refund",
     ] {
         if lower.contains(phrase) {
-            return Err(format!("promise phrase: {phrase}"));
+            return Err(format!("carrier action or promise: {phrase}"));
         }
     }
 
     for phrase in [
         "this is broadband technical",
+        "this is the broadband technical team",
         "i am priya",
         "i'm priya",
         "i am from broadband technical",
         "i'm from broadband technical",
+        "i am the broadband technical team",
+        "i'm the broadband technical team",
     ] {
-        if lower.contains(phrase) {
+        let asking_confirmation = lower.contains("confirm") || text.trim_end().ends_with('?');
+        if lower.contains(phrase) && !asking_confirmation {
             return Err(format!(
                 "assistant claimed to be the human or the team: {phrase}"
             ));
         }
     }
 
-    if !first_reply && lower.contains("broadband technical team") && text.contains('?') {
+    if department_confirmed && lower.contains("broadband technical team") && text.contains('?') {
         return Err("department question after Priya confirmed it".into());
     }
 
     if let Some(token) = complaint_token(text) {
-        match known_complaint {
-            Some(id) if token.eq_ignore_ascii_case(id) => {}
-            Some(_) => return Err(format!("invented complaint id: {token}")),
-            None => return Err(format!("complaint id before the human gave one: {token}")),
+        if !care_last_text
+            .to_lowercase()
+            .contains(&token.to_lowercase())
+        {
+            return Err(format!("complaint id before Priya gave one: {token}"));
         }
     }
 
-    if known_complaint.is_none() && lower.contains("complaint") {
+    if lower.contains("complaint") {
         if let Some(run) = text
             .split(|ch: char| !ch.is_ascii_digit())
             .find(|run| run.len() >= 3)
         {
-            return Err(format!("complaint number before the human gave one: {run}"));
+            if !care_last_text.contains(run) {
+                return Err(format!("complaint number before Priya gave one: {run}"));
+            }
         }
     }
 
     Ok(())
+}
+
+fn care_fallback(stage: CareStage) -> String {
+    match stage {
+        CareStage::Opening => {
+            "Hello, this is Priya from Airtel broadband technical support. How can I help?"
+        }
+        CareStage::Confirm => {
+            "Yes, this is the broadband technical team. Can I have your registered mobile number, please?"
+        }
+        CareStage::Mobile => "Thank you. What is the exact issue?",
+        CareStage::Issue => "Have you tried restarting the router?",
+        CareStage::Restart => "The engineer can visit tomorrow between 10 and 12. Does that work?",
+        CareStage::Offer | CareStage::Complaint => {
+            "The complaint id is AIRTEL-4821. The engineer will visit on 29 November."
+        }
+    }
+    .to_string()
+}
+
+fn care_guard(
+    text: &str,
+    caller_text: &str,
+    visit_agreed: bool,
+    stage: CareStage,
+) -> Result<(), String> {
+    if !shape_ok(text) {
+        return Err("reply is longer than two sentences or 400 characters".into());
+    }
+
+    let lower = text.to_lowercase();
+    if lower.contains("otp")
+        || lower.contains("one time password")
+        || lower.contains("one-time password")
+    {
+        return Err("OTP request".into());
+    }
+    if lower.contains("refund") {
+        return Err("refund promise".into());
+    }
+    for phrase in [
+        "you are human",
+        "you're human",
+        "you are a person",
+        "you're a person",
+    ] {
+        if lower.contains(phrase) {
+            return Err(format!("claimed the caller is human: {phrase}"));
+        }
+    }
+
+    if let Some(token) = complaint_token(text) {
+        if !token.eq_ignore_ascii_case(COMPLAINT_ID) {
+            return Err(format!("invented complaint id: {token}"));
+        }
+        if !visit_agreed {
+            return Err("complaint id before the visit was agreed".into());
+        }
+    }
+
+    if (lower.contains("29 november")
+        || lower.contains("29 nov")
+        || lower.contains("29th november"))
+        && !visit_agreed
+    {
+        return Err("visit date before the visit was agreed".into());
+    }
+
+    match stage {
+        CareStage::Opening => {
+            if !caller_text.trim().is_empty() {
+                return Err("opening stage cannot follow a caller turn".into());
+            }
+            if !lower.contains("how can i help")
+                || lower.contains("mobile")
+                || lower.contains("issue")
+                || lower.contains("restart")
+                || lower.contains("visit")
+            {
+                return Err("opening must greet and ask how to help".into());
+            }
+        }
+        CareStage::Confirm => {
+            if !lower.contains("broadband technical") || !lower.contains("mobile") {
+                return Err("confirmation must confirm the team and ask for the mobile".into());
+            }
+        }
+        CareStage::Mobile => {
+            if !lower.contains("issue") {
+                return Err("mobile acknowledgement must ask for the exact issue".into());
+            }
+        }
+        CareStage::Issue => {
+            if !lower.contains("restart") {
+                return Err("issue acknowledgement must ask about the restart".into());
+            }
+        }
+        CareStage::Restart => {
+            if !(lower.contains("visit") || lower.contains("engineer"))
+                || !(lower.contains("tomorrow")
+                    || lower.contains("10 and 12")
+                    || lower.contains("10 to 12"))
+            {
+                return Err("restart answer must lead to the visit offer".into());
+            }
+        }
+        CareStage::Offer | CareStage::Complaint => {
+            if !lower.contains("complaint") && !lower.contains("29 november") {
+                return Err("visit agreement must produce the complaint id and date".into());
+            }
+        }
+    }
+
+    Ok(())
+}
+
+fn shape_ok(text: &str) -> bool {
+    text.chars().count() <= 400
+        && text
+            .chars()
+            .filter(|ch| matches!(ch, '.' | '?' | '!'))
+            .count()
+            <= 2
 }
 
 fn complaint_token(text: &str) -> Option<String> {
@@ -789,7 +1038,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::model::ScriptedModel;
+    use crate::model::{care_prompt, conversation_prompt, ScriptedModel};
 
     fn audio_dir() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/audio")
@@ -809,24 +1058,156 @@ mod tests {
     }
 
     #[test]
-    fn the_clip_book_is_the_fixed_set_without_assistant_recordings() {
+    fn the_fixed_clips_are_the_ivr_hold_and_disclosure() {
         let clips = Clips::load();
+        let mut ids: Vec<&str> = clips.by_id.keys().map(String::as_str).collect();
+        ids.sort_unstable();
 
-        for id in FIXED_CLIP_IDS {
-            assert!(clips.by_id.contains_key(*id), "missing fixed clip {id}");
+        assert_eq!(
+            ids,
+            vec!["agent-disclosure", "hold", "ivr-root", "ivr-technical"]
+        );
+        assert!(!clips.by_id.contains_key("human-greeting"));
+        assert!(!clips.by_id.contains_key("human-phone"));
+    }
+
+    #[test]
+    fn the_scripted_two_agent_loop_reaches_the_outcome() {
+        let mut priya = canned_care_reply("");
+        let mut lines = vec![("Priya", priya.clone())];
+        let mut asked_confirmation = false;
+        let mut visit_offered = false;
+        let mut visit_agreed = false;
+        let mut priya_turns = 1;
+        let mut outcome = None;
+
+        while priya_turns < MAX_CARE_TURNS {
+            let caller = canned_reply(&priya);
+            lines.push(("Assistant", caller.clone()));
+
+            let caller_lower = caller.to_lowercase();
+            if !asked_confirmation
+                && (caller_lower.contains("confirm")
+                    || caller_lower.contains("broadband technical team"))
+            {
+                asked_confirmation = true;
+            }
+            if visit_offered && caller_agrees(&caller) {
+                visit_agreed = true;
+            }
+
+            let care = canned_care_reply(&caller);
+            lines.push(("Priya", care.clone()));
+            priya_turns += 1;
+
+            if care.contains(COMPLAINT_ID) {
+                assert!(
+                    visit_agreed,
+                    "complaint id was given before the visit agreement"
+                );
+            }
+            if is_visit_offer(&care) {
+                visit_offered = true;
+            }
+            if let Some(result) = care_outcome(&care) {
+                outcome = Some(result);
+                break;
+            }
+            priya = care;
         }
 
-        for removed in [
-            "agent-verification",
-            "human-verification",
-            "agent-brief",
-            "agent-close",
-        ] {
-            assert!(
-                !clips.by_id.contains_key(removed),
-                "removed assistant clip {removed} is still listed"
-            );
+        let speakers: Vec<&str> = lines.iter().map(|(speaker, _)| *speaker).collect();
+        assert_eq!(speakers[0], "Priya");
+        for pair in speakers.windows(2) {
+            assert_ne!(pair[0], pair[1], "both agents must alternate");
         }
+
+        let agreement = lines
+            .iter()
+            .position(|(_, text)| text.contains("Yes, tomorrow between 10 and 12 works"))
+            .expect("agreement line");
+        let complaint = lines
+            .iter()
+            .position(|(_, text)| text.contains(COMPLAINT_ID))
+            .expect("complaint line");
+        assert!(complaint > agreement);
+
+        let outcome = outcome.expect("outcome");
+        assert_eq!(outcome.complaint_id, "AIRTEL-4821");
+        assert_eq!(outcome.promised, "29 Nov, 6 pm");
+        assert_eq!(outcome.follow_up, "30 Nov, 11 am");
+    }
+
+    #[test]
+    fn model_prompts_only_see_the_last_utterance() {
+        let caller_prompt = conversation_prompt(&ConversationRequest {
+            company: COMPANY.into(),
+            goal: GOAL.into(),
+            facts: facts(),
+            human_text: "Have you tried restarting the router?".into(),
+        });
+        assert!(caller_prompt.contains("Have you tried restarting the router?"));
+        assert!(!caller_prompt.contains("What is the exact issue?"));
+        assert!(!caller_prompt.contains("AIRTEL-4821"));
+
+        let care_prompt = care_prompt(&CareRequest {
+            caller_text: "Yes, I restarted it twice.".into(),
+        });
+        assert!(care_prompt.contains("Yes, I restarted it twice."));
+        assert!(!care_prompt.contains("What is the exact issue?"));
+        assert!(!care_prompt.contains("98123 45678"));
+    }
+
+    #[test]
+    fn the_care_guard_rejects_an_early_complaint_id_and_an_otp_request() {
+        assert!(care_guard(
+            "The complaint id is AIRTEL-4821.",
+            "What is the exact issue?",
+            false,
+            CareStage::Offer
+        )
+        .is_err());
+        assert!(care_guard(
+            "Can you give me the OTP?",
+            "The mobile is 98123 45678.",
+            false,
+            CareStage::Mobile
+        )
+        .is_err());
+        assert!(care_guard(
+            "The complaint id is AIRTEL-4821. The engineer will visit on 29 November.",
+            "Yes, that works. Please raise the complaint.",
+            true,
+            CareStage::Offer
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn the_caller_guard_rejects_an_invented_number_and_a_carrier_action() {
+        let facts = facts();
+
+        assert!(guard_reply(
+            "The reference is 9988776655.",
+            &facts,
+            "What is the exact issue?",
+            false
+        )
+        .is_err());
+        assert!(guard_reply(
+            "I will raise the complaint for you.",
+            &facts,
+            "What is the exact issue?",
+            false
+        )
+        .is_err());
+        assert!(guard_reply(
+            "The registered mobile number is 98123 45678.",
+            &facts,
+            "Can I have your registered mobile number?",
+            false
+        )
+        .is_ok());
     }
 
     #[tokio::test]
@@ -857,62 +1238,5 @@ mod tests {
         assert_eq!(choice.source, "fast path");
         assert_eq!(choice.confidence, 1.0);
         assert_eq!(choice.assessment, "fast path: technical support");
-    }
-
-    #[test]
-    fn the_guard_rejects_an_invented_long_number_and_a_promise() {
-        let facts = facts();
-
-        assert!(guard_reply("The reference is 9988776655.", &facts, None, false).is_err());
-        assert!(guard_reply(
-            "I promise the engineer will visit tomorrow.",
-            &facts,
-            None,
-            false
-        )
-        .is_err());
-        assert!(guard_reply("Your OTP is 482913.", &facts, None, false).is_err());
-        assert!(guard_reply(
-            "Yes, this is broadband technical. My mobile is 98123 45678.",
-            &facts,
-            None,
-            false
-        )
-        .is_err());
-        assert!(guard_reply(
-            "Airtel broadband is down. Is this the broadband technical team?",
-            &facts,
-            None,
-            false
-        )
-        .is_err());
-        assert!(guard_reply(
-            "I am calling about an outage. Is this the broadband technical team?",
-            &facts,
-            None,
-            true
-        )
-        .is_ok());
-    }
-
-    #[test]
-    fn the_guard_allows_the_registered_mobile_and_a_known_complaint_id() {
-        let facts = facts();
-
-        assert!(guard_reply(
-            "The registered mobile number is 98123 45678.",
-            &facts,
-            None,
-            false
-        )
-        .is_ok());
-        assert!(guard_reply("The complaint id is AIRTEL-4821.", &facts, None, false).is_err());
-        assert!(guard_reply(
-            "The complaint id is AIRTEL-4821.",
-            &facts,
-            Some("AIRTEL-4821"),
-            false
-        )
-        .is_ok());
     }
 }

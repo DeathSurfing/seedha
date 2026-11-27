@@ -28,55 +28,6 @@
       "speaker": "ivr",
       "text": "Your call is important to us. Please continue to hold.",
       "ms": 11100
-    },
-    {
-      "id": "human-greeting",
-      "file": "human-greeting.wav",
-      "speaker": "human",
-      "text": "Hello, this is Priya from broadband technical. How can I help?",
-      "ms": 4112
-    },
-    {
-      "id": "human-phone",
-      "file": "human-phone.wav",
-      "speaker": "human",
-      "text": "Yes, this is broadband technical. Can I have your registered mobile number, please?",
-      "ms": 5424
-    },
-    {
-      "id": "human-what-issue",
-      "file": "human-what-issue.wav",
-      "speaker": "human",
-      "text": "Thank you. What is the exact issue?",
-      "ms": 2864
-    },
-    {
-      "id": "human-restart",
-      "file": "human-restart.wav",
-      "speaker": "human",
-      "text": "Have you tried restarting the router?",
-      "ms": 2008
-    },
-    {
-      "id": "human-visit",
-      "file": "human-visit.wav",
-      "speaker": "human",
-      "text": "I'll raise a complaint. The engineer can visit tomorrow between 10 and 12. Does that work?",
-      "ms": 5896
-    },
-    {
-      "id": "human-outcome",
-      "file": "human-outcome.wav",
-      "speaker": "human",
-      "text": "The complaint id is AIRTEL-4821. The engineer will visit by 29 November.",
-      "ms": 6048
-    },
-    {
-      "id": "human-close",
-      "file": "human-close.wav",
-      "speaker": "human",
-      "text": "You're welcome.",
-      "ms": 904
     }
   ]
 }
