@@ -244,6 +244,7 @@ impl LegStateMachine {
                 self.state = LegState::AwaitingUser;
                 vec![LegAction::Speak(prompt)]
             }
+            Decision::SendFact { .. } => Vec::new(),
             Decision::Hangup { .. } => {
                 self.state = LegState::Ended;
                 vec![LegAction::End(EndReason::Abandoned)]

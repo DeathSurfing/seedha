@@ -98,6 +98,9 @@ pub enum Decision {
         field: Field,
         prompt: String,
     },
+    SendFact {
+        field: Field,
+    },
     Hangup {
         reason: String,
     },
@@ -167,6 +170,14 @@ pub fn parse_decision(value: &Value) -> Result<Decision, DecisionError> {
                 field: parse_field(field)?,
                 prompt: text_field(action, value, "prompt")
                     .unwrap_or_else(|| "Please provide the requested details.".into()),
+            })
+        }
+        "send_fact" => {
+            let field = action
+                .get("field")
+                .ok_or(DecisionError::MissingField("field"))?;
+            Ok(Decision::SendFact {
+                field: parse_field(field)?,
             })
         }
         "hangup" => Ok(Decision::Hangup {
@@ -299,6 +310,21 @@ mod tests {
             Decision::AskUser {
                 field: Field::AccountLast4,
                 prompt: "What are the last four digits?".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn parses_a_send_fact_action() {
+        let decision = parse_decision(&serde_json::json!({
+            "action": {"kind": "send_fact", "field": "pincode"}
+        }))
+        .expect("valid decision");
+
+        assert_eq!(
+            decision,
+            Decision::SendFact {
+                field: Field::Pincode,
             }
         );
     }

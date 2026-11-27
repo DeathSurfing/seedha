@@ -94,7 +94,7 @@ pub fn strategist_prompt(belief: &CallBelief, menu: Option<&Menu>, budget: &Budg
         "7. If the prompt is hold, wait. If it is a human, verify the department.".into(),
         "8. Keep the plan to three steps or fewer.".into(),
         String::new(),
-        "Allowed actions: press, operator, wait, human, ask_user, hangup.".into(),
+        "Allowed actions: press, operator, wait, human, ask_user, send_fact, hangup.".into(),
         String::new(),
         "Return JSON only:".into(),
         r#"{"assessment":"one sentence about the state of the call","plan":["up to three next steps"],"action":{"kind":"press","digit":"1"},"confidence":0.0}"#
