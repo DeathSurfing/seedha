@@ -15,6 +15,21 @@ pub enum Field {
     Other(String),
 }
 
+impl Field {
+    pub fn key(&self) -> &str {
+        match self {
+            Self::AccountLast4 => "account_last4",
+            Self::AccountNumber => "account_number",
+            Self::Dob => "dob",
+            Self::Otp => "otp",
+            Self::Name => "name",
+            Self::Pincode => "pincode",
+            Self::ComplaintId => "complaint_id",
+            Self::Other(value) => value,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TurnKind {
     Menu,
