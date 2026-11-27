@@ -44,9 +44,12 @@ pub fn classify_department_reply(reply: &str, target_department: &str) -> Verifi
     if words
         .iter()
         .any(|word| NEGATIVE_WORDS.contains(&word.as_str()))
-        || text.contains("hold on")
     {
         return Verification::Rejected;
+    }
+
+    if text.contains("hold on") {
+        return Verification::Unclear;
     }
 
     let target_words: BTreeSet<String> = tokenize(target_department)
@@ -132,10 +135,10 @@ mod tests {
     }
 
     #[test]
-    fn hold_on_and_an_empty_reply_are_rejected_then_unclear() {
+    fn hold_on_and_an_empty_reply_are_unclear() {
         assert_eq!(
             classify_department_reply("Hold on, let me check.", "broadband technical"),
-            Verification::Rejected
+            Verification::Unclear
         );
         assert_eq!(
             classify_department_reply("", "broadband technical"),
