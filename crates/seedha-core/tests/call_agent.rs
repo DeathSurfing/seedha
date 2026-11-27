@@ -83,12 +83,35 @@ fn the_answer_is_stored_and_the_next_turn_sends_it() {
         outcome,
         AgentOutcome::Act(Decision::SendFact {
             field: Field::AccountNumber,
+            value: "9988776655".into(),
         })
     );
     assert_eq!(
         agent.belief().fact(&Field::AccountNumber),
         Some("9988776655")
     );
+}
+
+#[test]
+fn ticking_advances_the_seconds_budget() {
+    let mut agent = CallAgent::new(goal());
+
+    agent.tick(899);
+    assert!(!agent.belief().exhausted());
+
+    agent.tick(1);
+    assert!(agent.belief().exhausted());
+}
+
+#[test]
+fn a_model_call_spends_the_model_budget() {
+    let mut agent = CallAgent::new(goal());
+
+    for _ in 0..20 {
+        agent.note_model_call();
+    }
+
+    assert!(agent.belief().exhausted());
 }
 
 #[test]

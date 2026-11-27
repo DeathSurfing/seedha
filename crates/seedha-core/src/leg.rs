@@ -253,7 +253,21 @@ impl LegStateMachine {
                 self.state = LegState::AwaitingUser;
                 vec![LegAction::Speak(prompt)]
             }
-            Decision::SendFact { .. } => Vec::new(),
+            Decision::SendFact { value, .. } => {
+                if value.is_empty() {
+                    return Vec::new();
+                }
+
+                if value.chars().all(|ch| ch.is_ascii_digit()) {
+                    self.state = LegState::Pressing;
+                    vec![LegAction::PressSequence {
+                        digits: value,
+                        gap_ms: DIGIT_GAP_MS,
+                    }]
+                } else {
+                    vec![LegAction::Speak(value)]
+                }
+            }
             Decision::Hangup { .. } => {
                 self.state = LegState::Ended;
                 vec![LegAction::End(EndReason::Abandoned)]

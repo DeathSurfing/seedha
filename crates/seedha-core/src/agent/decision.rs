@@ -100,6 +100,7 @@ pub enum Decision {
     },
     SendFact {
         field: Field,
+        value: String,
     },
     Hangup {
         reason: String,
@@ -170,14 +171,6 @@ pub fn parse_decision(value: &Value) -> Result<Decision, DecisionError> {
                 field: parse_field(field)?,
                 prompt: text_field(action, value, "prompt")
                     .unwrap_or_else(|| "Please provide the requested details.".into()),
-            })
-        }
-        "send_fact" => {
-            let field = action
-                .get("field")
-                .ok_or(DecisionError::MissingField("field"))?;
-            Ok(Decision::SendFact {
-                field: parse_field(field)?,
             })
         }
         "hangup" => Ok(Decision::Hangup {
@@ -315,18 +308,13 @@ mod tests {
     }
 
     #[test]
-    fn parses_a_send_fact_action() {
-        let decision = parse_decision(&serde_json::json!({
+    fn send_fact_is_not_a_model_action() {
+        let error = parse_decision(&serde_json::json!({
             "action": {"kind": "send_fact", "field": "pincode"}
         }))
-        .expect("valid decision");
+        .expect_err("the model may not send a fact");
 
-        assert_eq!(
-            decision,
-            Decision::SendFact {
-                field: Field::Pincode,
-            }
-        );
+        assert_eq!(error.to_string(), "unknown action: send_fact");
     }
 
     #[test]

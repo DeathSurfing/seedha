@@ -312,6 +312,40 @@ fn a_user_reply_types_digits_back_into_the_call() {
 }
 
 #[test]
+fn a_known_fact_with_digits_is_entered_as_one_sequence() {
+    let mut machine = listening();
+
+    let actions = machine.on_event(LegEvent::Decision {
+        decision: Decision::SendFact {
+            field: seedha_core::Field::AccountLast4,
+            value: "4821".into(),
+        },
+    });
+
+    assert_eq!(
+        actions,
+        vec![LegAction::PressSequence {
+            digits: "4821".into(),
+            gap_ms: 120,
+        }]
+    );
+}
+
+#[test]
+fn a_known_fact_with_text_is_spoken() {
+    let mut machine = listening();
+
+    let actions = machine.on_event(LegEvent::Decision {
+        decision: Decision::SendFact {
+            field: seedha_core::Field::Name,
+            value: "Asha".into(),
+        },
+    });
+
+    assert_eq!(actions, vec![LegAction::Speak("Asha".into())]);
+}
+
+#[test]
 fn a_model_human_waits_for_the_audio_detector() {
     let mut machine = listening();
 

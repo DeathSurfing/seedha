@@ -60,6 +60,18 @@ impl CallAgent {
         &self.asks
     }
 
+    pub fn seen_menus(&self) -> &BTreeSet<String> {
+        &self.seen_menus
+    }
+
+    pub fn tick(&mut self, elapsed_s: u32) {
+        self.belief.budget.seconds_left = self.belief.budget.seconds_left.saturating_sub(elapsed_s);
+    }
+
+    pub fn note_model_call(&mut self) {
+        self.belief.budget.model_calls_left = self.belief.budget.model_calls_left.saturating_sub(1);
+    }
+
     pub fn on_turn(
         &mut self,
         transcript: &str,
@@ -148,8 +160,10 @@ impl CallAgent {
         menu: Option<&Menu>,
     ) -> AgentOutcome {
         if !matches!(field, Field::Otp) && self.belief.facts.contains_key(field) {
+            let value = self.belief.fact(field).unwrap_or_default().to_string();
             let decision = Decision::SendFact {
                 field: field.clone(),
+                value,
             };
             self.record(transcript, turn, &describe(&decision), "known fact");
             return AgentOutcome::Act(decision);
@@ -272,7 +286,7 @@ fn describe(decision: &Decision) -> String {
         Decision::Wait { .. } => "wait".into(),
         Decision::Human { .. } => "human".into(),
         Decision::AskUser { field, .. } => format!("ask {}", field.key()),
-        Decision::SendFact { field } => format!("send {}", field.key()),
+        Decision::SendFact { field, .. } => format!("send {}", field.key()),
         Decision::Hangup { .. } => "hangup".into(),
     }
 }
