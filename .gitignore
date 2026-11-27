@@ -1,0 +1,23 @@
+# Rust
+/target
+**/*.rs.bk
+
+# Node
+node_modules
+dist
+.vite
+
+# Environment
+.env
+.env.*
+!.env.example
+
+# Editor and OS
+.DS_Store
+.idea
+.vscode
+
+# Local data
+*.sqlite
+*.db
+/recordings
