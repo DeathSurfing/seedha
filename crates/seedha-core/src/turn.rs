@@ -54,16 +54,16 @@ pub fn classify(transcript: &str, speech: f32, music: f32) -> TurnKind {
         return TurnKind::Voicemail;
     }
 
-    if parse(text).items.len() >= 2 {
-        return TurnKind::Menu;
-    }
-
     if is_live_greeting(&lowered) {
         return TurnKind::Human;
     }
 
     if let Some(field) = requested_field(&lowered) {
         return TurnKind::DataRequest { field };
+    }
+
+    if parse(text).items.len() >= 2 {
+        return TurnKind::Menu;
     }
 
     if contains_any(&lowered, CONFIRMATION_MARKERS) {

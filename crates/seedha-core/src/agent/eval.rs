@@ -110,6 +110,53 @@ mod tests {
         assert_eq!(report.accuracy, 0.0);
     }
 
+    #[derive(serde::Deserialize)]
+    struct Fixture {
+        goal: String,
+        transcript: String,
+        expected: String,
+    }
+
+    #[test]
+    fn the_fast_path_never_fires_on_the_wrong_fixture_digit() {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/menus.jsonl");
+        let text = std::fs::read_to_string(&path).expect("fixture file");
+        let fixtures: Vec<Fixture> = text
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(|line| serde_json::from_str(line).expect("fixture json"))
+            .collect();
+        let seen = std::collections::BTreeSet::new();
+        let mut fired = 0;
+        let mut wrong = 0;
+
+        for fixture in &fixtures {
+            let menu = crate::menu::parse(&fixture.transcript);
+            if let Some(decision) = crate::agent::fast_path::fast_path(&fixture.goal, &menu, &seen)
+            {
+                fired += 1;
+                let expected = fixture.expected.chars().next().expect("expected digit");
+                if !matches!(
+                    guard_decision(Some(&menu), decision, false),
+                    Decision::Press { digit, .. } if digit == expected
+                ) {
+                    wrong += 1;
+                }
+            }
+        }
+
+        println!(
+            "fast path fired on {fired}/{} fixtures, wrong {wrong}",
+            fixtures.len()
+        );
+        assert_eq!(wrong, 0);
+        assert!(
+            fired >= 20,
+            "fast path fired only {fired} times, below the 40% target"
+        );
+    }
+
     #[test]
     fn an_empty_slice_reports_zeroes() {
         let report = evaluate(&[]);

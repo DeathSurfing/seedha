@@ -13,6 +13,7 @@ pub const CALLBACK_OFFER: &str =
 
 const HOLD_CALLBACK_S: u32 = 900;
 const PROMPT_WAIT_S: u32 = 8;
+const DIGIT_GAP_MS: u32 = 120;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LegState {
@@ -78,6 +79,7 @@ pub enum LegEvent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LegAction {
     Press(char),
+    PressSequence { digits: String, gap_ms: u32 },
     Speak(String),
     Wait(u32),
     RequestTransfer { department: String },
@@ -100,6 +102,7 @@ pub struct LegStateMachine {
     callback_offered: bool,
     transfer_requested: bool,
     human_seen: bool,
+    pending_human: bool,
 }
 
 impl Default for LegStateMachine {
@@ -123,6 +126,7 @@ impl LegStateMachine {
             callback_offered: false,
             transfer_requested: false,
             human_seen: false,
+            pending_human: false,
         }
     }
 
@@ -216,6 +220,14 @@ impl LegStateMachine {
     }
 
     fn on_decision(&mut self, decision: Decision) -> Vec<LegAction> {
+        if matches!(decision, Decision::Human { .. }) {
+            self.pending_human = true;
+            if self.human_seen {
+                self.state = LegState::VerifyingDepartment;
+            }
+            return Vec::new();
+        }
+
         if !matches!(self.state, LegState::Listening | LegState::Pressing) {
             return Vec::new();
         }
@@ -236,10 +248,7 @@ impl LegStateMachine {
                 }
             }
             Decision::Wait { .. } => vec![LegAction::Wait(PROMPT_WAIT_S)],
-            Decision::Human { .. } => {
-                self.state = LegState::VerifyingDepartment;
-                Vec::new()
-            }
+            Decision::Human { .. } => Vec::new(),
             Decision::AskUser { prompt, .. } => {
                 self.state = LegState::AwaitingUser;
                 vec![LegAction::Speak(prompt)]
@@ -274,7 +283,11 @@ impl LegStateMachine {
 
         if self.detector.observe(transcript, speech, music) {
             self.human_seen = true;
-            self.state = LegState::HumanDetected;
+            if self.pending_human {
+                self.state = LegState::VerifyingDepartment;
+            } else {
+                self.state = LegState::HumanDetected;
+            }
         }
 
         Vec::new()
@@ -334,7 +347,10 @@ impl LegStateMachine {
         }
 
         if value.chars().all(|ch| ch.is_ascii_digit()) {
-            return value.chars().map(LegAction::Press).collect();
+            return vec![LegAction::PressSequence {
+                digits: value.to_string(),
+                gap_ms: DIGIT_GAP_MS,
+            }];
         }
 
         vec![LegAction::Speak(value.to_string())]

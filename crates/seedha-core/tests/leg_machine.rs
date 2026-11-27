@@ -303,12 +303,48 @@ fn a_user_reply_types_digits_back_into_the_call() {
 
     assert_eq!(
         actions,
-        vec![
-            LegAction::Press('4'),
-            LegAction::Press('8'),
-            LegAction::Press('2'),
-            LegAction::Press('1'),
-        ]
+        vec![LegAction::PressSequence {
+            digits: "4821".into(),
+            gap_ms: 120,
+        }]
     );
     assert_eq!(machine.state(), LegState::Listening);
+}
+
+#[test]
+fn a_model_human_waits_for_the_audio_detector() {
+    let mut machine = listening();
+
+    let actions = machine.on_event(LegEvent::Decision {
+        decision: Decision::Human { confidence: 0.9 },
+    });
+
+    assert_eq!(actions, vec![]);
+    assert_eq!(machine.state(), LegState::Listening);
+
+    machine.on_event(LegEvent::AudioWindow {
+        speech: 1.0,
+        music: 0.0,
+        transcript: "Hello, this is Priya. How can I help you?".into(),
+    });
+    machine.on_event(LegEvent::AudioWindow {
+        speech: 1.0,
+        music: 0.0,
+        transcript: "Yes, speaking. How can I help?".into(),
+    });
+
+    assert_eq!(machine.state(), LegState::VerifyingDepartment);
+}
+
+#[test]
+fn audio_then_a_human_decision_starts_verification() {
+    let mut machine = listening();
+    reach_human(&mut machine);
+
+    let actions = machine.on_event(LegEvent::Decision {
+        decision: Decision::Human { confidence: 0.9 },
+    });
+
+    assert_eq!(actions, vec![]);
+    assert_eq!(machine.state(), LegState::VerifyingDepartment);
 }

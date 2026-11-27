@@ -130,6 +130,21 @@ fn a_hindi_pincode_request_classifies_as_pincode() {
 }
 
 #[test]
+fn a_data_request_with_confirm_and_cancel_keys_is_not_a_menu() {
+    let turn = classify_turn(
+        "Please enter your account number. Press 1 to confirm. Press 2 to cancel.",
+        1.0,
+        0.0,
+    );
+    assert_eq!(
+        turn,
+        TurnKind::DataRequest {
+            field: Field::AccountNumber
+        }
+    );
+}
+
+#[test]
 fn a_confirmation_question_classifies_as_confirmation() {
     let turn = classify_turn("Is that correct?", 1.0, 0.0);
     assert_eq!(turn, TurnKind::Confirmation);
