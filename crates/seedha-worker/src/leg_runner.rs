@@ -6,8 +6,9 @@ use seedha_adapters::model::ModelClient;
 use seedha_adapters::speech::{Speech, Voice};
 use seedha_adapters::telephony::{AudioChunk, LegHandle, Telephony, TelephonyEvent};
 use seedha_core::{
-    classify_turn, fast_path, parse_menu, AgentOutcome, CallAgent, Decision, EndReason, EntryPoint,
-    EscalationLevel, Goal, LegAction, LegEvent, LegState, LegStateMachine, Menu, TurnKind,
+    classify_turn, consent_gate, fast_path, parse_menu, AgentOutcome, CallAgent, ConsentRecord,
+    Decision, EndReason, EntryPoint, EscalationLevel, Goal, LegAction, LegEvent, LegState,
+    LegStateMachine, Menu, TurnKind,
 };
 use serde_json::{json, Value};
 use tokio::sync::{broadcast, mpsc};
@@ -82,6 +83,8 @@ pub struct LegRunner {
     pub model: Arc<dyn ModelClient>,
     pub cancel: CancellationToken,
     pub user_leg: Option<LegHandle>,
+    pub consent: Option<ConsentRecord>,
+    pub user_phone: String,
     pub events: Option<mpsc::UnboundedSender<CallEventRecord>>,
 }
 
@@ -104,12 +107,24 @@ impl LegRunner {
             model,
             cancel,
             user_leg: None,
+            consent: None,
+            user_phone: String::new(),
             events: None,
         }
     }
 
     pub fn with_user_leg(mut self, user_leg: LegHandle) -> Self {
         self.user_leg = Some(user_leg);
+        self
+    }
+
+    pub fn with_consent(mut self, consent: Option<ConsentRecord>) -> Self {
+        self.consent = consent;
+        self
+    }
+
+    pub fn with_user_phone(mut self, phone: impl Into<String>) -> Self {
+        self.user_phone = phone.into();
         self
     }
 
@@ -128,11 +143,24 @@ impl LegRunner {
             model,
             cancel,
             user_leg,
+            consent,
             events: event_sink,
+            ..
         } = self;
 
-        let telephony_events = telephony.subscribe();
         let entry_for_outcome = entry.clone();
+
+        if let Err(error) = consent_gate(consent.as_ref()) {
+            let message = format!("consent gate: {error}");
+            emit_ended(&event_sink, request_id, leg_id, "failed", 0, Some(&message));
+            return LegOutcome::Failed {
+                leg: None,
+                entry: entry_for_outcome,
+                error: message,
+            };
+        }
+
+        let telephony_events = telephony.subscribe();
         let started = time::Instant::now();
 
         let dial = tokio::select! {

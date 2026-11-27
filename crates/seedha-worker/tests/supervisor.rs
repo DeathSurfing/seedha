@@ -1,12 +1,15 @@
 use std::sync::Arc;
 
+use chrono::Utc;
 use seedha_adapters::model::{ModelClient, ModelError};
 use seedha_adapters::speech::mock::MockSpeech;
 use seedha_adapters::telephony::mock::MockTelephony;
 use seedha_adapters::telephony::{Telephony, TelephonyError};
-use seedha_core::{CallBelief, Decision, EntryPoint, EscalationLevel, IssueKind, Menu};
+use seedha_core::{
+    disclosure, CallBelief, ConsentRecord, Decision, EntryPoint, EscalationLevel, IssueKind, Menu,
+};
 use seedha_worker::leg_runner::LegOutcome;
-use seedha_worker::supervisor::{supervise, LegSpec};
+use seedha_worker::supervisor::{supervise, CallContext, LegSpec};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -63,8 +66,14 @@ async fn leg_b_wins_at_ninety_seconds_and_cancels_a_and_c() {
     .map(|entry| LegSpec::new(Uuid::new_v4(), entry))
     .collect();
 
+    let consent = ConsentRecord::granted(Utc::now(), false);
+
     let result = supervise(
-        Uuid::new_v4(),
+        CallContext {
+            request_id: Uuid::new_v4(),
+            user_phone: "+919812345678".into(),
+            consent: Some(consent),
+        },
         legs,
         telephony.clone(),
         Arc::new(MockSpeech::new()),
@@ -76,6 +85,13 @@ async fn leg_b_wins_at_ninety_seconds_and_cancels_a_and_c() {
 
     assert_eq!(result.outcomes.len(), 3);
     assert!(result.reached_human());
+
+    let users = telephony.user_legs();
+    assert_eq!(users.len(), 1);
+    assert_eq!(users[0].1, "+919812345678");
+    let clips = telephony.spoken_clips(&users[0].0);
+    assert_eq!(clips.len(), 1);
+    assert_eq!(clips[0].bytes, disclosure().as_bytes());
 
     let LegOutcome::Human {
         entry, elapsed_s, ..

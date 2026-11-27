@@ -120,6 +120,29 @@ async fn dial_posts_the_call_and_the_webhooks() {
 }
 
 #[tokio::test]
+async fn dial_user_posts_the_call_to_the_users_number() {
+    let (telephony, http) = telephony();
+
+    let handle = telephony
+        .dial_user(Uuid::new_v4(), "+919812345678")
+        .await
+        .expect("dial the user");
+
+    assert_eq!(
+        http.created(),
+        vec![(
+            CreateCall {
+                to: "+919812345678".into(),
+                from: "+911800000000".into(),
+                url: format!("https://seedha.example/twilio/voice?leg={handle}"),
+                status_callback: format!("https://seedha.example/twilio/status?leg={handle}"),
+            },
+            "CA0001".into(),
+        )]
+    );
+}
+
+#[tokio::test]
 async fn dial_resolves_a_logical_channel_to_an_e164_number() {
     let http = Arc::new(FakeTwilioHttp::default());
     let telephony = TwilioTelephony::with_http(

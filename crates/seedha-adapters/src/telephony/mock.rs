@@ -23,6 +23,8 @@ pub struct MockTelephony {
 #[derive(Default)]
 struct MockState {
     allocated: BTreeSet<String>,
+    agents: Vec<LegHandle>,
+    users: Vec<(LegHandle, String)>,
     legs: HashMap<LegHandle, LegRun>,
     presses: HashMap<LegHandle, Vec<char>>,
     clips: HashMap<LegHandle, Vec<AudioClip>>,
@@ -78,6 +80,22 @@ impl MockTelephony {
             .get(handle)
             .cloned()
             .unwrap_or_default()
+    }
+
+    pub fn agent_legs(&self) -> Vec<LegHandle> {
+        self.state
+            .lock()
+            .expect("mock telephony state")
+            .agents
+            .clone()
+    }
+
+    pub fn user_legs(&self) -> Vec<(LegHandle, String)> {
+        self.state
+            .lock()
+            .expect("mock telephony state")
+            .users
+            .clone()
     }
 
     pub fn bridges(&self) -> Vec<(LegHandle, LegHandle)> {
@@ -144,6 +162,31 @@ impl Telephony for MockTelephony {
             .expect("mock telephony state")
             .legs
             .insert(handle, LegRun { task, ended: false });
+
+        self.state
+            .lock()
+            .expect("mock telephony state")
+            .agents
+            .push(handle);
+
+        Ok(handle)
+    }
+
+    async fn dial_user(&self, _request_id: Uuid, phone: &str) -> Result<LegHandle, TelephonyError> {
+        if phone.trim().is_empty() {
+            return Err(TelephonyError::Message("a user phone is required".into()));
+        }
+
+        let handle = LegHandle::new(Uuid::new_v4());
+        // The user leg has no recorded trace. It stays open until the bridge
+        // or the supervisor's hangup.
+        let task = tokio::spawn(std::future::pending::<()>());
+
+        let mut state = self.state.lock().expect("mock telephony state");
+        state.legs.insert(handle, LegRun { task, ended: false });
+        state.presses.insert(handle, Vec::new());
+        state.clips.insert(handle, Vec::new());
+        state.users.push((handle, phone.to_string()));
 
         Ok(handle)
     }

@@ -7,8 +7,8 @@ use seedha_adapters::speech::{mock::MockSpeech, Speech};
 use seedha_adapters::store::{CallLeg, Store};
 use seedha_adapters::telephony::mock::MockTelephony;
 use seedha_adapters::telephony::trace::Trace;
-use seedha_core::{EntryPoint, LegState};
-use seedha_worker::supervisor::{supervise, LegSpec};
+use seedha_core::{ConsentRecord, EntryPoint, LegState};
+use seedha_worker::supervisor::{supervise, CallContext, LegSpec};
 use seedha_worker::writer::{CallEventKind, CallEventRecord};
 use serde::Serialize;
 use serde_json::Value;
@@ -216,7 +216,13 @@ impl RequestRuntime {
     }
 }
 
-pub async fn run_request(state: AppState, runtime: Arc<RequestRuntime>, legs: Vec<LegSpec>) {
+pub async fn run_request(
+    state: AppState,
+    runtime: Arc<RequestRuntime>,
+    legs: Vec<LegSpec>,
+    user_phone: String,
+    consent: ConsentRecord,
+) {
     let request_id = runtime.request_id;
     let (sender, mut receiver) = mpsc::unbounded_channel();
     let bus = state.bus.clone();
@@ -235,7 +241,11 @@ pub async fn run_request(state: AppState, runtime: Arc<RequestRuntime>, legs: Ve
     ));
 
     let result = supervise(
-        request_id,
+        CallContext {
+            request_id,
+            user_phone,
+            consent: Some(consent),
+        },
         legs,
         telephony,
         state.speech.clone(),

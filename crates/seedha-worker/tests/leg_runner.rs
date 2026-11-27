@@ -1,9 +1,12 @@
 use std::sync::{Arc, Mutex};
 
+use chrono::Utc;
 use seedha_adapters::model::{ModelClient, ModelError};
 use seedha_adapters::speech::mock::MockSpeech;
 use seedha_adapters::telephony::mock::MockTelephony;
-use seedha_core::{CallBelief, Decision, EntryPoint, EscalationLevel, IssueKind, Menu};
+use seedha_core::{
+    CallBelief, ConsentRecord, Decision, EntryPoint, EscalationLevel, IssueKind, Menu,
+};
 use seedha_worker::leg_runner::{LegOutcome, LegRunner};
 use seedha_worker::writer::{CallEventKind, CallEventRecord};
 use tokio::sync::mpsc;
@@ -64,6 +67,30 @@ fn entry(channel: &str, department: &str) -> EntryPoint {
     }
 }
 
+fn consent() -> Option<ConsentRecord> {
+    Some(ConsentRecord::granted(Utc::now(), false))
+}
+
+fn runner(
+    request_id: Uuid,
+    leg_id: Uuid,
+    entry: EntryPoint,
+    telephony: Arc<MockTelephony>,
+    model: Arc<ScriptedModel>,
+) -> LegRunner {
+    LegRunner::new(
+        request_id,
+        leg_id,
+        entry,
+        telephony,
+        Arc::new(MockSpeech::new()),
+        model,
+        CancellationToken::new(),
+    )
+    .with_consent(consent())
+    .with_user_phone("+919812345678")
+}
+
 #[tokio::test]
 async fn the_runner_navigates_one_leg_to_a_human() {
     let telephony = Arc::new(
@@ -71,14 +98,12 @@ async fn the_runner_navigates_one_leg_to_a_human() {
     );
     let model = Arc::new(ScriptedModel::default());
 
-    let outcome = LegRunner::new(
+    let outcome = runner(
         Uuid::new_v4(),
         Uuid::new_v4(),
         entry("b", "broadband technical"),
         telephony.clone(),
-        Arc::new(MockSpeech::new()),
         model.clone(),
-        CancellationToken::new(),
     )
     .run()
     .await;
@@ -112,14 +137,12 @@ async fn a_repeated_menu_after_a_press_is_not_ignored() {
         Arc::new(MockTelephony::from_jsonl("repeat", REPEAT_TRACE, 1_000.0).expect("valid trace"));
     let model = Arc::new(ScriptedModel::default());
 
-    let outcome = LegRunner::new(
+    let outcome = runner(
         Uuid::new_v4(),
         Uuid::new_v4(),
         entry("a", "broadband technical"),
         telephony.clone(),
-        Arc::new(MockSpeech::new()),
         model.clone(),
-        CancellationToken::new(),
     )
     .run()
     .await;
@@ -139,14 +162,12 @@ async fn the_runner_streams_ordered_events_to_the_request() {
     );
     let (sender, mut receiver) = mpsc::unbounded_channel();
 
-    let outcome = LegRunner::new(
+    let outcome = runner(
         request_id,
         leg_id,
         entry("b", "broadband technical"),
         telephony,
-        Arc::new(MockSpeech::new()),
         Arc::new(ScriptedModel::default()),
-        CancellationToken::new(),
     )
     .with_events(sender)
     .run()
@@ -195,14 +216,12 @@ async fn a_leg_that_never_reaches_a_human_ends_with_its_reason() {
     );
     let (sender, mut receiver) = mpsc::unbounded_channel();
 
-    let outcome = LegRunner::new(
+    let outcome = runner(
         Uuid::new_v4(),
         Uuid::new_v4(),
         entry("c", "general care"),
         telephony,
-        Arc::new(MockSpeech::new()),
         Arc::new(ScriptedModel::default()),
-        CancellationToken::new(),
     )
     .with_events(sender)
     .run()
@@ -225,4 +244,32 @@ async fn a_leg_that_never_reaches_a_human_ends_with_its_reason() {
     assert_eq!(last.kind, CallEventKind::Ended);
     assert_eq!(last.payload["reason"], "no_human");
     assert_eq!(last.payload["state"], "ended");
+}
+
+#[tokio::test]
+async fn a_runner_without_consent_does_not_dial() {
+    let telephony = Arc::new(
+        MockTelephony::from_jsonl("airtel-broadband-01", TRACE, 1_000.0).expect("valid trace"),
+    );
+
+    let outcome = LegRunner::new(
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        entry("b", "broadband technical"),
+        telephony.clone(),
+        Arc::new(MockSpeech::new()),
+        Arc::new(ScriptedModel::default()),
+        CancellationToken::new(),
+    )
+    .with_user_phone("+919812345678")
+    .run()
+    .await;
+
+    let LegOutcome::Failed { error, .. } = outcome else {
+        panic!("a missing consent must fail the leg, got {outcome:?}");
+    };
+
+    assert_eq!(error, "consent gate: no consent record");
+    assert!(telephony.agent_legs().is_empty());
+    assert!(telephony.user_legs().is_empty());
 }
