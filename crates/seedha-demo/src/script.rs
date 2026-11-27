@@ -512,7 +512,7 @@ async fn scripted_decision(state: &AppState, leg: &str, digit: &str, label: &str
     state
         .emit(DemoEvent::Thinking {
             leg: leg.into(),
-            note: format!("Fast path. '{}' matches the goal.", label),
+            note: "Scripted for the showcase. The technical leg runs the real engine.".into(),
         })
         .await;
 
@@ -522,12 +522,12 @@ async fn scripted_decision(state: &AppState, leg: &str, digit: &str, label: &str
             action: format!("press {digit}"),
             digit: Some(digit.into()),
             assessment: format!(
-                "The label '{}' is the closest match. Pressing {}.",
-                label, digit
+                "Scripted decision for the losing leg: press {} for {}.",
+                digit, label
             ),
             plan: vec![format!("press {digit} for {label}")],
             confidence: 0.91,
-            source: "fast path".into(),
+            source: "scripted".into(),
             latency_ms: 3,
         })
         .await;
