@@ -153,7 +153,10 @@ pub async fn get_one(
 
     let outcome = state.store.get_outcome(id).await?;
 
-    let (plan, legs) = match state.runtimes.get(id) {
+    let runtime = state.runtimes.get(id);
+    let outcome = outcome.or_else(|| runtime.as_ref().and_then(|runtime| runtime.outcome()));
+
+    let (plan, legs) = match runtime {
         Some(runtime) => (
             RoutePlan {
                 request_id: id,

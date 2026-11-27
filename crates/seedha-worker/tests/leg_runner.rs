@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use chrono::Utc;
+use chrono::{NaiveDate, Utc};
 use seedha_adapters::model::{ModelClient, ModelError};
 use seedha_adapters::speech::mock::MockSpeech;
 use seedha_adapters::telephony::mock::MockTelephony;
@@ -72,6 +72,14 @@ fn consent() -> Option<ConsentRecord> {
     Some(ConsentRecord::granted(Utc::now(), false))
 }
 
+fn today() -> NaiveDate {
+    NaiveDate::from_ymd_opt(2026, 11, 27).expect("fixed date")
+}
+
+fn date(year: i32, month: u32, day: u32) -> NaiveDate {
+    NaiveDate::from_ymd_opt(year, month, day).expect("valid date")
+}
+
 fn runner(
     request_id: Uuid,
     leg_id: Uuid,
@@ -90,6 +98,7 @@ fn runner(
     )
     .with_consent(consent())
     .with_user_phone("+919812345678")
+    .with_today(today())
 }
 
 #[tokio::test]
@@ -118,14 +127,18 @@ async fn the_runner_verifies_the_department_and_bridges() {
         leg,
         entry,
         elapsed_s,
+        outcome,
     } = outcome
     else {
         panic!("expected a bridge, got {outcome:?}");
     };
 
-    assert_eq!(elapsed_s, 91);
+    assert_eq!(elapsed_s, 92);
     assert_eq!(entry.channel, "b");
     assert_eq!(entry.department, "broadband technical");
+    let outcome = outcome.expect("a captured outcome");
+    assert_eq!(outcome.complaint_id.as_deref(), Some("AIRTEL-4821"));
+    assert_eq!(outcome.promised_at, Some(date(2026, 11, 29)));
     assert_eq!(telephony.pressed_digits(&leg), vec!['2']);
     assert_eq!(model.prompts(), vec![MENU_PROMPT]);
     assert_eq!(telephony.bridges(), vec![(leg, user)]);
@@ -209,6 +222,7 @@ async fn the_runner_streams_ordered_events_to_the_request() {
     assert!(kinds.contains(&CallEventKind::HumanDetected));
     assert!(kinds.contains(&CallEventKind::Verified));
     assert!(kinds.contains(&CallEventKind::Bridged));
+    assert!(kinds.contains(&CallEventKind::Outcome));
     assert!(!kinds.contains(&CallEventKind::Ended));
     assert!(records.iter().all(|record| record.request_id == request_id));
     assert!(records.iter().all(|record| record.leg_id == leg_id));
@@ -233,6 +247,13 @@ async fn the_runner_streams_ordered_events_to_the_request() {
         verified.payload["reply"],
         "Yes, this is Priya from broadband technical. How can I help?"
     );
+
+    let outcome = records
+        .iter()
+        .find(|record| record.kind == CallEventKind::Outcome)
+        .expect("an outcome event");
+    assert_eq!(outcome.payload["outcome"]["complaint_id"], "AIRTEL-4821");
+    assert_eq!(outcome.payload["outcome"]["promised_at"], "2026-11-29");
 }
 
 #[tokio::test]

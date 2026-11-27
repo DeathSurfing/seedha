@@ -24,6 +24,7 @@ pub enum CallEventKind {
     HumanDetected,
     Verified,
     Bridged,
+    Outcome,
     Ended,
     AudioWindow,
     LegState,
@@ -33,7 +34,7 @@ impl CallEventKind {
     pub fn is_critical(self) -> bool {
         matches!(
             self,
-            Self::HumanDetected | Self::Verified | Self::Bridged | Self::Ended
+            Self::HumanDetected | Self::Verified | Self::Bridged | Self::Outcome | Self::Ended
         )
     }
 

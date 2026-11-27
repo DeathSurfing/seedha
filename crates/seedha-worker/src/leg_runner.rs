@@ -1,14 +1,14 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use seedha_adapters::model::ModelClient;
 use seedha_adapters::speech::{Speech, Voice};
 use seedha_adapters::telephony::{AudioChunk, LegHandle, Telephony, TelephonyEvent};
 use seedha_core::{
-    classify_department_reply, classify_turn, consent_gate, fast_path, parse_menu, AgentOutcome,
-    CallAgent, ConsentRecord, Decision, EndReason, EntryPoint, EscalationLevel, Goal, LegAction,
-    LegEvent, LegState, LegStateMachine, Menu, TurnKind, Verification,
+    classify_department_reply, classify_turn, consent_gate, extract_outcome, fast_path, parse_menu,
+    AgentOutcome, CallAgent, ConsentRecord, Decision, EndReason, EntryPoint, EscalationLevel, Goal,
+    LegAction, LegEvent, LegState, LegStateMachine, Menu, Outcome, TurnKind, Verification,
 };
 use serde_json::{json, Value};
 use tokio::sync::{broadcast, mpsc};
@@ -37,6 +37,7 @@ pub enum LegOutcome {
         leg: LegHandle,
         entry: EntryPoint,
         elapsed_s: u32,
+        outcome: Option<Outcome>,
     },
     Escalated {
         leg: LegHandle,
@@ -90,6 +91,7 @@ pub struct LegRunner {
     pub user_leg: Option<LegHandle>,
     pub consent: Option<ConsentRecord>,
     pub user_phone: String,
+    pub today: NaiveDate,
     pub events: Option<mpsc::UnboundedSender<CallEventRecord>>,
 }
 
@@ -114,6 +116,7 @@ impl LegRunner {
             user_leg: None,
             consent: None,
             user_phone: String::new(),
+            today: Utc::now().date_naive(),
             events: None,
         }
     }
@@ -133,6 +136,11 @@ impl LegRunner {
         self
     }
 
+    pub fn with_today(mut self, today: NaiveDate) -> Self {
+        self.today = today;
+        self
+    }
+
     pub fn with_events(mut self, events: mpsc::UnboundedSender<CallEventRecord>) -> Self {
         self.events = Some(events);
         self
@@ -149,6 +157,7 @@ impl LegRunner {
             cancel,
             user_leg,
             consent,
+            today,
             events: event_sink,
             ..
         } = self;
@@ -237,6 +246,9 @@ impl LegRunner {
             human_emitted: false,
             verification: VerificationState::AwaitingHuman,
             bridged_at_s: None,
+            today,
+            outcome: None,
+            outcome_transcript: String::new(),
         }
         .drive()
         .await;
@@ -276,6 +288,9 @@ struct ActiveLeg {
     human_emitted: bool,
     verification: VerificationState,
     bridged_at_s: Option<u32>,
+    today: NaiveDate,
+    outcome: Option<Outcome>,
+    outcome_transcript: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -440,7 +455,7 @@ impl ActiveLeg {
         self.last_at_ms = chunk.at_ms;
 
         if self.machine.state() == LegState::Bridged {
-            return None;
+            return self.on_bridged_media(&transcript.text);
         }
 
         let turn = classify_turn(&transcript.text, chunk.speech, chunk.music);
@@ -498,6 +513,29 @@ impl ActiveLeg {
             }
             other => self.handle_agent_turn(&transcript.text, &other).await,
         }
+    }
+
+    fn on_bridged_media(&mut self, text: &str) -> Option<LegOutcome> {
+        if !self.outcome_transcript.is_empty() {
+            self.outcome_transcript.push(' ');
+        }
+        self.outcome_transcript.push_str(text);
+
+        let outcome = extract_outcome(&self.outcome_transcript, self.today);
+        if outcome.complaint_id.is_none() && outcome.promised_at.is_none() {
+            return None;
+        }
+
+        self.outcome = Some(outcome.clone());
+        self.emit(
+            CallEventKind::Outcome,
+            json!({
+                "outcome": &outcome,
+                "state": self.machine.state(),
+            }),
+        );
+
+        Some(self.bridged_outcome())
     }
 
     async fn on_verification_reply(&mut self, reply: &str, repeats: u8) -> Option<LegOutcome> {
@@ -810,6 +848,7 @@ impl ActiveLeg {
             leg: self.handle,
             entry: self.entry.clone(),
             elapsed_s: self.elapsed_s(),
+            outcome: self.outcome.clone(),
         }
     }
 

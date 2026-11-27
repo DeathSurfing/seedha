@@ -31,6 +31,7 @@ const TRACE: &str = r#"
 {"leg":"airtel:bb-tech","at_ms":3000,"kind":"media","text":"Hello, this is Rahul. How can I help you?","speech":1.0,"music":0.0}
 {"leg":"airtel:bb-tech","at_ms":3200,"kind":"media","text":"Yes, speaking. How can I help?","speech":1.0,"music":0.0}
 {"leg":"airtel:bb-tech","at_ms":3300,"kind":"media","text":"Yes, this is Rahul from broadband technical. How can I help?","speech":1.0,"music":0.0}
+{"leg":"airtel:bb-tech","at_ms":3400,"kind":"media","text":"Your complaint id is AIRTEL-4821. We will fix it by 2026-11-29.","speech":1.0,"music":0.0}
 {"leg":"airtel:bb-tech","at_ms":3500,"kind":"ended","reason":"completed"}
 {"leg":"airtel:care","at_ms":200,"kind":"answered"}
 {"leg":"airtel:care","at_ms":300,"kind":"prompt","text":"For billing press 1. For broadband plans press 2. For general care press 0.","options":[{"digit":"1","label":"billing"},{"digit":"2","label":"broadband plans"},{"digit":"0","label":"general care"}]}
@@ -75,6 +76,10 @@ impl FakeStore {
 
     fn request_count(&self) -> usize {
         self.state.lock().expect("fake store").requests.len()
+    }
+
+    fn clear_outcome(&self, id: Uuid) {
+        self.state.lock().expect("fake store").outcomes.remove(&id);
     }
 }
 
@@ -499,7 +504,7 @@ async fn cancel_stops_every_leg() {
 #[tokio::test]
 async fn the_event_stream_is_ordered_and_resumes() {
     let store = FakeStore::with_entry_points(airtel_entries());
-    let app = app(store, 100.0);
+    let app = app(store.clone(), 100.0);
 
     let (status, created) = call(
         &app,
@@ -530,6 +535,17 @@ async fn the_event_stream_is_ordered_and_resumes() {
         assert_eq!(leg["state"], "ended");
         assert_eq!(leg["end_reason"], "cancelled");
     }
+
+    assert_eq!(finished["outcome"]["complaint_id"], "AIRTEL-4821");
+    assert_eq!(finished["outcome"]["promised_at"], "2026-11-29");
+
+    store.clear_outcome(Uuid::parse_str(&id).expect("the request id"));
+    let (status, view) = call(&app, Method::GET, &format!("/api/requests/{id}"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        view["outcome"]["complaint_id"], "AIRTEL-4821",
+        "the request view must fall back to the runtime outcome"
+    );
 
     let (status, body) = call(
         &app,
@@ -563,10 +579,18 @@ async fn the_event_stream_is_ordered_and_resumes() {
         "human_detected",
         "verified",
         "bridged",
+        "outcome",
         "ended",
     ] {
         assert!(kinds.contains(&kind), "missing {kind} in {kinds:?}");
     }
+
+    let outcome = events
+        .iter()
+        .find(|event| event["kind"] == "outcome")
+        .expect("an outcome event");
+    assert_eq!(outcome["data"]["outcome"]["complaint_id"], "AIRTEL-4821");
+    assert_eq!(outcome["data"]["outcome"]["promised_at"], "2026-11-29");
 
     let human = kinds
         .iter()

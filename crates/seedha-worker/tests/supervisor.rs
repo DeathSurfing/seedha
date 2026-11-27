@@ -94,14 +94,21 @@ async fn leg_b_wins_at_ninety_seconds_and_cancels_a_and_c() {
     assert_eq!(clips[0].bytes, disclosure().as_bytes());
 
     let LegOutcome::Bridged {
-        entry, elapsed_s, ..
+        entry,
+        elapsed_s,
+        outcome,
+        ..
     } = result.winner.clone().expect("a winner")
     else {
         panic!("the winner must be bridged");
     };
 
     assert_eq!(entry.channel, "b");
-    assert_eq!(elapsed_s, 91);
+    assert_eq!(elapsed_s, 92);
+    assert_eq!(
+        outcome.and_then(|outcome| outcome.complaint_id),
+        Some("AIRTEL-4821".into())
+    );
     assert_eq!(result.cancelled, 2);
 
     let mut cancelled: Vec<&str> = result

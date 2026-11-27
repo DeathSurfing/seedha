@@ -3,7 +3,7 @@ use std::sync::Arc;
 use seedha_adapters::model::ModelClient;
 use seedha_adapters::speech::{Speech, Voice};
 use seedha_adapters::telephony::Telephony;
-use seedha_core::{consent_gate, disclosure, ConsentRecord, EntryPoint};
+use seedha_core::{consent_gate, disclosure, ConsentRecord, EntryPoint, Outcome};
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
@@ -43,6 +43,16 @@ pub struct SupervisorResult {
 impl SupervisorResult {
     pub fn bridged(&self) -> bool {
         matches!(self.winner, Some(LegOutcome::Bridged { .. }))
+    }
+
+    pub fn outcome(&self) -> Option<&Outcome> {
+        match &self.winner {
+            Some(LegOutcome::Bridged {
+                outcome: Some(outcome),
+                ..
+            }) => Some(outcome),
+            _ => None,
+        }
     }
 }
 

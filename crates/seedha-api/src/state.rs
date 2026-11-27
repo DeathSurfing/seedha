@@ -7,7 +7,7 @@ use seedha_adapters::speech::{mock::MockSpeech, Speech};
 use seedha_adapters::store::{CallLeg, Store};
 use seedha_adapters::telephony::mock::MockTelephony;
 use seedha_adapters::telephony::trace::Trace;
-use seedha_core::{ConsentRecord, EntryPoint, LegState};
+use seedha_core::{ConsentRecord, EntryPoint, LegState, Outcome};
 use seedha_worker::supervisor::{supervise, CallContext, LegSpec};
 use seedha_worker::writer::{CallEventKind, CallEventRecord};
 use serde::Serialize;
@@ -145,6 +145,7 @@ pub struct RequestRuntime {
     pub cancel: CancellationToken,
     legs: Mutex<Vec<LegView>>,
     status: Mutex<RequestStatus>,
+    outcome: Mutex<Option<Outcome>>,
 }
 
 impl RequestRuntime {
@@ -171,11 +172,16 @@ impl RequestRuntime {
             cancel: CancellationToken::new(),
             legs: Mutex::new(legs),
             status: Mutex::new(RequestStatus::Queued),
+            outcome: Mutex::new(None),
         }
     }
 
     pub fn legs(&self) -> Vec<LegView> {
         self.legs.lock().expect("runtime legs").clone()
+    }
+
+    pub fn outcome(&self) -> Option<Outcome> {
+        self.outcome.lock().expect("runtime outcome").clone()
     }
 
     pub fn status(&self) -> RequestStatus {
@@ -191,39 +197,47 @@ impl RequestRuntime {
     }
 
     pub fn apply(&self, record: &CallEventRecord) {
-        let mut legs = self.legs.lock().expect("runtime legs");
-        let Some(leg) = legs.iter_mut().find(|leg| leg.leg_id == record.leg_id) else {
-            return;
-        };
-
-        if let Some(state) = record
-            .payload
-            .get("state")
-            .and_then(|value| serde_json::from_value::<LegState>(value.clone()).ok())
         {
-            leg.state = state;
+            let mut legs = self.legs.lock().expect("runtime legs");
+            if let Some(leg) = legs.iter_mut().find(|leg| leg.leg_id == record.leg_id) {
+                if let Some(state) = record
+                    .payload
+                    .get("state")
+                    .and_then(|value| serde_json::from_value::<LegState>(value.clone()).ok())
+                {
+                    leg.state = state;
+                }
+
+                match record.kind {
+                    CallEventKind::Answered => leg.started_at = Some(record.at),
+                    CallEventKind::HumanDetected => leg.human_at = Some(record.at),
+                    CallEventKind::Verified => {
+                        leg.verified = record
+                            .payload
+                            .get("ok")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false);
+                    }
+                    CallEventKind::Ended => {
+                        leg.state = LegState::Ended;
+                        leg.ended_at = Some(record.at);
+                        leg.end_reason = record
+                            .payload
+                            .get("reason")
+                            .and_then(Value::as_str)
+                            .map(str::to_string);
+                    }
+                    _ => {}
+                }
+            }
         }
 
-        match record.kind {
-            CallEventKind::Answered => leg.started_at = Some(record.at),
-            CallEventKind::HumanDetected => leg.human_at = Some(record.at),
-            CallEventKind::Verified => {
-                leg.verified = record
-                    .payload
-                    .get("ok")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
+        if record.kind == CallEventKind::Outcome {
+            if let Some(value) = record.payload.get("outcome") {
+                if let Ok(outcome) = serde_json::from_value::<Outcome>(value.clone()) {
+                    *self.outcome.lock().expect("runtime outcome") = Some(outcome);
+                }
             }
-            CallEventKind::Ended => {
-                leg.state = LegState::Ended;
-                leg.ended_at = Some(record.at);
-                leg.end_reason = record
-                    .payload
-                    .get("reason")
-                    .and_then(Value::as_str)
-                    .map(str::to_string);
-            }
-            _ => {}
         }
     }
 }
@@ -269,6 +283,16 @@ pub async fn run_request(
 
     if let Err(error) = pump.await {
         tracing::error!(error = %error, "the event pump task failed");
+    }
+
+    if let Some(outcome) = result.outcome() {
+        if let Err(error) = state.store.save_outcome(request_id, outcome).await {
+            tracing::error!(
+                request = %request_id,
+                error = %error,
+                "failed to persist the outcome"
+            );
+        }
     }
 
     let status = if result.bridged() {
