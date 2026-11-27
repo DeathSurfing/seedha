@@ -103,6 +103,22 @@ impl Clips {
     }
 }
 
+struct Turn {
+    text: String,
+    source: String,
+    latency_ms: u32,
+    audio: Option<tts::GeneratedAudio>,
+}
+
+impl Turn {
+    fn ms(&self) -> u64 {
+        self.audio
+            .as_ref()
+            .map(|audio| audio.ms)
+            .unwrap_or_else(|| tts::estimate_ms(&self.text))
+    }
+}
+
 struct OutcomeView {
     complaint_id: String,
     promised: String,
@@ -322,16 +338,18 @@ pub async fn run_demo(state: AppState, request: String) {
             note: "Recorded hold message and music. Waiting for a human.".into(),
         })
         .await;
-    speech(&state, "technical", clips.get("hold")).await;
+    let hold_at = Instant::now();
+    let hold_ms = play_clip(&state, "technical", clips.get("hold")).await;
+    let opening = prepare_care(&state, "", false, CareStage::Opening, "").await;
+    sleep_until(hold_at + Duration::from_millis(hold_ms) + GAP).await;
 
-    let mut priya_turns = 0;
-    let mut stage = CareStage::Opening;
-    let mut last_priya = String::new();
+    let mut priya_turns = 1;
+    let mut stage = CareStage::Opening.next();
+    let mut last_priya = opening.text.clone();
     let mut last_caller = String::new();
-    let mut priya_text = care_turn(&state, "", false, true, stage, &last_priya).await;
-    last_priya = priya_text.clone();
-    priya_turns += 1;
-    stage = stage.next();
+    let mut priya_text = opening.text.clone();
+    play_turn(&state, "human", &opening, true).await;
+    let mut turn_end = Instant::now() + Duration::from_millis(opening.ms());
 
     let mut asked_confirmation = false;
     let mut verified = false;
@@ -339,16 +357,18 @@ pub async fn run_demo(state: AppState, request: String) {
     let mut visit_agreed = false;
     let mut outcome_seen = false;
 
+    let mut caller = prepare_caller(
+        &state,
+        &priya_text,
+        verified,
+        &last_caller,
+        &request,
+        stage.caller_move(),
+    )
+    .await;
+
     while priya_turns < MAX_CARE_TURNS {
-        let caller_text = caller_turn(
-            &state,
-            &priya_text,
-            verified,
-            &last_caller,
-            &request,
-            stage.caller_move(),
-        )
-        .await;
+        let caller_text = caller.text.clone();
         last_caller = caller_text.clone();
 
         let caller_lower = caller_text.to_lowercase();
@@ -367,19 +387,45 @@ pub async fn run_demo(state: AppState, request: String) {
             stage = CareStage::Restart;
         }
 
-        let care_text = care_turn(
-            &state,
-            &caller_text,
-            visit_agreed,
-            false,
-            stage,
-            &last_priya,
-        )
-        .await;
+        sleep_until(turn_end + GAP).await;
+        play_turn(&state, "agent", &caller, false).await;
+        turn_end = Instant::now() + Duration::from_millis(caller.ms());
+
+        let care = prepare_care(&state, &caller_text, visit_agreed, stage, &last_priya).await;
+        let care_text = care.text.clone();
+
+        if is_visit_offer(&care_text) {
+            visit_offered = true;
+        }
         last_priya = care_text.clone();
         priya_turns += 1;
 
-        if !verified && asked_confirmation && is_care_confirmation(&care_text) {
+        let confirmed = !verified && asked_confirmation && is_care_confirmation(&care_text);
+        if confirmed {
+            verified = true;
+        }
+        let outcome = care_outcome(&care_text);
+
+        if outcome.is_none() && priya_turns < MAX_CARE_TURNS {
+            priya_text = care_text;
+            stage = stage.next();
+            caller = prepare_caller(
+                &state,
+                &priya_text,
+                verified,
+                &last_caller,
+                &request,
+                stage.caller_move(),
+            )
+            .await;
+        }
+
+        sleep_until(turn_end + GAP).await;
+        play_turn(&state, "human", &care, false).await;
+        turn_end = Instant::now() + Duration::from_millis(care.ms());
+        sleep_until(turn_end).await;
+
+        if confirmed {
             state
                 .emit(DemoEvent::Verified {
                     leg: "technical".into(),
@@ -393,14 +439,9 @@ pub async fn run_demo(state: AppState, request: String) {
                     brief: brief(&request),
                 })
                 .await;
-            verified = true;
         }
 
-        if is_visit_offer(&care_text) {
-            visit_offered = true;
-        }
-
-        if let Some(outcome) = care_outcome(&care_text) {
+        if let Some(outcome) = outcome {
             state
                 .emit(DemoEvent::Outcome {
                     complaint_id: outcome.complaint_id,
@@ -413,9 +454,6 @@ pub async fn run_demo(state: AppState, request: String) {
             outcome_seen = true;
             break;
         }
-
-        priya_text = care_text;
-        stage = stage.next();
     }
 
     if !outcome_seen {
@@ -450,14 +488,14 @@ fn brief(request: &str) -> String {
     )
 }
 
-async fn caller_turn(
+async fn prepare_caller(
     state: &AppState,
     priya_text: &str,
     department_confirmed: bool,
     assistant_previous: &str,
     request_text: &str,
     next_move: &'static str,
-) -> String {
+) -> Turn {
     state
         .emit(DemoEvent::Thinking {
             leg: "technical".into(),
@@ -491,18 +529,22 @@ async fn caller_turn(
         }
     };
 
-    speak_generated(state, "agent", &text, &source, latency_ms).await;
-    text
+    let audio = tts::synthesize(&text, Voice::Danny).await;
+    Turn {
+        text,
+        source,
+        latency_ms,
+        audio,
+    }
 }
 
-async fn care_turn(
+async fn prepare_care(
     state: &AppState,
     caller_text: &str,
     visit_agreed: bool,
-    announce_human: bool,
     stage: CareStage,
     priya_previous: &str,
-) -> String {
+) -> Turn {
     state
         .emit(DemoEvent::Thinking {
             leg: "technical".into(),
@@ -532,49 +574,44 @@ async fn care_turn(
         }
     };
 
+    let audio = tts::synthesize(&text, Voice::Kathleen).await;
+    Turn {
+        text,
+        source,
+        latency_ms,
+        audio,
+    }
+}
+
+async fn play_turn(state: &AppState, speaker: &str, turn: &Turn, announce_human: bool) {
     if announce_human {
         state
             .emit(DemoEvent::Human {
                 leg: "technical".into(),
-                text: text.clone(),
+                text: turn.text.clone(),
             })
             .await;
     }
 
-    speak_generated(state, "human", &text, &source, latency_ms).await;
-    text
-}
-
-async fn speak_generated(
-    state: &AppState,
-    speaker: &str,
-    text: &str,
-    source: &str,
-    latency_ms: u32,
-) {
-    let voice = if speaker == "human" {
-        Voice::Kathleen
-    } else {
-        Voice::Danny
-    };
-    let (url, ms) = match tts::synthesize(text, voice).await {
-        Some(audio) => (Some(audio.url), audio.ms),
-        None => (None, tts::estimate_ms(text)),
-    };
-
+    let ms = turn.ms();
     state
         .emit(DemoEvent::Speech {
             leg: "technical".into(),
             speaker: speaker.into(),
-            text: text.into(),
-            url,
+            text: turn.text.clone(),
+            url: turn.audio.as_ref().map(|audio| audio.url.clone()),
             ms,
-            source: source.into(),
-            latency_ms,
+            source: turn.source.clone(),
+            latency_ms: turn.latency_ms,
         })
         .await;
+}
 
-    sleep(Duration::from_millis(ms) + GAP).await;
+async fn sleep_until(deadline: Instant) {
+    let now = Instant::now();
+    if deadline > now {
+        sleep(deadline - now).await;
+    }
 }
 
 fn caller_agrees(text: &str) -> bool {
@@ -1091,7 +1128,7 @@ async fn emit_prompt(
         .await;
 }
 
-async fn speech(state: &AppState, leg: &str, clip: &Clip) {
+async fn play_clip(state: &AppState, leg: &str, clip: &Clip) -> u64 {
     state
         .emit(DemoEvent::Speech {
             leg: leg.into(),
@@ -1103,7 +1140,12 @@ async fn speech(state: &AppState, leg: &str, clip: &Clip) {
             latency_ms: 0,
         })
         .await;
-    clip_gap(clip).await;
+    clip.ms
+}
+
+async fn speech(state: &AppState, leg: &str, clip: &Clip) {
+    let ms = play_clip(state, leg, clip).await;
+    sleep(Duration::from_millis(ms) + GAP).await;
 }
 
 async fn scripted_decision(state: &AppState, leg: &str, digit: &str, label: &str) {
