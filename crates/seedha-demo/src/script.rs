@@ -37,10 +37,7 @@ const CLIPS_JSON: &str = include_str!(concat!(
 
 const FACTS: &[(&str, &str)] = &[
     ("registered mobile", REGISTERED_MOBILE),
-    (
-        "issue",
-        "Airtel broadband has been down for three days, no internet since Tuesday",
-    ),
+    ("issue", "Airtel broadband has been down for three days"),
     ("symptom", "the router shows a red light"),
     (
         "tried",
@@ -151,11 +148,11 @@ impl CareStage {
     fn caller_move(self) -> &'static str {
         match self {
             Self::Opening | Self::Confirm => {
-                "Open the call in the first person. Two short sentences, about 25 words. In the first, say a customer's Airtel broadband is down, use the request's own words for when it stopped working, and mention the red light. In the second, ask her to confirm she is with the broadband technical team. Do not mention the line test, the credit note, the mobile number, or the restart."
+                "Open the call in the first person. Start the first sentence with \"I'm calling on behalf of a customer\". Two short sentences, about 25 words. In the first, say the Airtel broadband is down, use the request's own words for the duration, and mention the red light. In the second, ask her to confirm she is with the broadband technical team. Do not mention the line test, the credit note, the mobile number, or the restart."
             }
             Self::Mobile => "Give the registered mobile number. Say nothing else.",
             Self::Issue => {
-                "Describe the outage since Tuesday and the red light. Do not mention the restart, the line test, or the credit note."
+                "Describe only the outage and the red light in the customer's own words. Say nothing about the restart. Use the request's own duration words. Do not mention the line test or the credit note."
             }
             Self::Restart => {
                 "Say you restarted the router twice and the red light stays on. Do not add the line test or the credit note."
@@ -1202,11 +1199,26 @@ mod tests {
 
         assert_eq!(opening, CareStage::Confirm.caller_move());
         assert!(opening.contains("first person"));
+        assert!(opening.contains("I'm calling on behalf of a customer"));
         assert!(opening.contains("Two short sentences"));
         assert!(opening.contains("confirm"));
         assert!(opening.contains("broadband technical team"));
         assert!(opening.contains("Do not mention the line test"));
         assert!(!opening.contains("naming the outage and the line test"));
+    }
+
+    #[test]
+    fn the_issue_fact_and_move_leave_the_duration_to_the_request() {
+        let issue = facts()
+            .into_iter()
+            .find(|(key, _)| key == "issue")
+            .map(|(_, value)| value)
+            .expect("issue fact");
+        assert_eq!(issue, "Airtel broadband has been down for three days");
+
+        let issue_move = CareStage::Issue.caller_move();
+        assert!(issue_move.contains("request's own duration words"));
+        assert!(!issue_move.contains("Tuesday"));
     }
 
     #[test]
