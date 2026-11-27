@@ -6,7 +6,9 @@ pub mod routing;
 pub mod turn;
 
 pub use agent::belief::{Budget, CallBelief, Goal, IvrPosition, Phase, Turn};
-pub use agent::decision::{Action, Decision, Field, TurnKind};
+pub use agent::decision::{
+    parse_decision, parse_decision_str, Action, Decision, DecisionError, Field, TurnKind,
+};
 pub use agent::guard::{guard, Guarded};
 pub use agent::plan::{CallPlan, Subgoal, SubgoalStatus};
 pub use agent::prompt::strategist_prompt;
