@@ -72,6 +72,7 @@ fn telephony() -> (TwilioTelephony, Arc<FakeTwilioHttp>) {
             auth_token: "test_token".into(),
             from_number: "+911800000000".into(),
             webhook_base_url: "https://seedha.example/".into(),
+            numbers: std::collections::HashMap::new(),
         },
         http.clone(),
     );
@@ -116,6 +117,48 @@ async fn dial_posts_the_call_and_the_webhooks() {
             "CA0001".into(),
         )]
     );
+}
+
+#[tokio::test]
+async fn dial_resolves_a_logical_channel_to_an_e164_number() {
+    let http = Arc::new(FakeTwilioHttp::default());
+    let telephony = TwilioTelephony::with_http(
+        TwilioConfig {
+            account_sid: "AC_test".into(),
+            auth_token: "test_token".into(),
+            from_number: "+911800000000".into(),
+            webhook_base_url: "https://seedha.example/".into(),
+            numbers: std::collections::HashMap::from([(
+                "airtel:bb-tech".into(),
+                "+911800123456".into(),
+            )]),
+        },
+        http.clone(),
+    );
+
+    let handle = telephony
+        .dial(Uuid::new_v4(), &entry("airtel:bb-tech"))
+        .await
+        .expect("dial");
+
+    assert_eq!(
+        http.created()[0].0.to,
+        "+911800123456",
+        "the logical channel must resolve to a dialable number"
+    );
+    assert!(handle.to_string().contains('-'));
+}
+
+#[tokio::test]
+async fn dial_refuses_an_unmapped_logical_channel() {
+    let (telephony, _) = telephony();
+
+    let error = telephony
+        .dial(Uuid::new_v4(), &entry("airtel:bb-tech"))
+        .await
+        .expect_err("no number is mapped");
+
+    assert!(error.to_string().contains("no number mapped"));
 }
 
 #[tokio::test]

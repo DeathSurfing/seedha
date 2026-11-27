@@ -20,6 +20,9 @@ pub struct TwilioConfig {
     pub auth_token: String,
     pub from_number: String,
     pub webhook_base_url: String,
+    /// Maps the opaque graph channel to an E.164 number. A channel that is
+    /// already an E.164 number is accepted without a mapping.
+    pub numbers: HashMap<String, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +44,7 @@ pub struct TwilioTelephony {
     http: Arc<dyn TwilioHttp>,
     from_number: String,
     webhook_base_url: String,
+    numbers: HashMap<String, String>,
     sender: broadcast::Sender<TelephonyEvent>,
     legs: Mutex<HashMap<LegHandle, String>>,
 }
@@ -52,20 +56,27 @@ impl TwilioTelephony {
             auth_token,
             from_number,
             webhook_base_url,
+            numbers,
         } = config;
         let http = ReqwestTwilioHttp::new(account_sid, auth_token);
 
-        Self::from_parts(Arc::new(http), from_number, webhook_base_url)
+        Self::from_parts(Arc::new(http), from_number, webhook_base_url, numbers)
     }
 
     pub fn with_http(config: TwilioConfig, http: Arc<dyn TwilioHttp>) -> Self {
-        Self::from_parts(http, config.from_number, config.webhook_base_url)
+        Self::from_parts(
+            http,
+            config.from_number,
+            config.webhook_base_url,
+            config.numbers,
+        )
     }
 
     fn from_parts(
         http: Arc<dyn TwilioHttp>,
         from_number: String,
         webhook_base_url: String,
+        numbers: HashMap<String, String>,
     ) -> Self {
         let (sender, _) = broadcast::channel(CHANNEL_CAPACITY);
 
@@ -73,9 +84,20 @@ impl TwilioTelephony {
             http,
             from_number,
             webhook_base_url: webhook_base_url.trim_end_matches('/').to_string(),
+            numbers,
             sender,
             legs: Mutex::new(HashMap::new()),
         }
+    }
+
+    fn number_for(&self, channel: &str) -> Result<String, TelephonyError> {
+        self.numbers
+            .get(channel)
+            .cloned()
+            .or_else(|| channel.starts_with('+').then(|| channel.to_string()))
+            .ok_or_else(|| {
+                TelephonyError::Message(format!("twilio: no number mapped for channel {channel}"))
+            })
     }
 
     pub fn handle_webhook(&self, payload: &str) -> Result<(), TelephonyError> {
@@ -118,7 +140,7 @@ impl Telephony for TwilioTelephony {
     ) -> Result<LegHandle, TelephonyError> {
         let handle = LegHandle::new(Uuid::new_v4());
         let call = CreateCall {
-            to: entry.channel.clone(),
+            to: self.number_for(&entry.channel)?,
             from: self.from_number.clone(),
             url: format!("{}/twilio/voice?leg={handle}", self.webhook_base_url),
             status_callback: format!("{}/twilio/status?leg={handle}", self.webhook_base_url),
