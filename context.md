@@ -255,6 +255,7 @@ seedha/
 ## Git history
 
 ```text
+fd50bb8 docs: record the first-person openings and the local evidence folder
 70d7568 fix: open the call in the first person and take the duration from the request
 584d495 docs: describe the 390x667 timing as about 101 s
 35f778f docs: state the demo limits and evidence
@@ -283,7 +284,7 @@ e26b065 feat: add the care agent conversation
 b6df8d4 feat: play the recorded call in the demo view
 ```
 
-The branch sits on `feat/verification` at `7c5078a`. The history block is current to `70d7568`. The stack merges #1 through #9.
+The branch sits on `feat/verification` at `7c5078a`. The history block is current to `fd50bb8`. The stack merges #1 through #9.
 
 ## The demo script, in one paragraph
 
