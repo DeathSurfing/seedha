@@ -10,7 +10,7 @@
     --bg: #04070c;
     --ink: #e9f1f5;
     --muted: #8292a3;
-    --dim: #556575;
+    --dim: #6f8294;
     --line: rgba(158, 190, 210, 0.14);
     --cyan: #56e0cf;
     --amber: #ffb26b;
@@ -280,7 +280,7 @@
     font-family: var(--mono); font-size: 12.5px;
     transition: background 160ms cubic-bezier(0.32, 0.72, 0, 1), border-color 160ms cubic-bezier(0.32, 0.72, 0, 1), color 160ms cubic-bezier(0.32, 0.72, 0, 1), transform 160ms cubic-bezier(0.32, 0.72, 0, 1), box-shadow 160ms cubic-bezier(0.32, 0.72, 0, 1);
   }
-  .keypad-key.valid { color: var(--ink); border-color: rgba(86, 224, 207, 0.3); }
+  .keypad-key.valid { color: var(--ink); border-color: rgba(86, 224, 207, 0.3); cursor: pointer; }
   .keypad-key.valid:hover { border-color: rgba(86, 224, 207, 0.55); }
   .keypad-key.pressed {
     color: #04110f; background: var(--cyan); border-color: var(--cyan);
@@ -405,7 +405,6 @@
   .history {
     display: flex; align-items: center; justify-content: flex-end; gap: 7px;
     min-height: 30px; overflow: hidden;
-    mask-image: linear-gradient(to right, transparent, #000 4%, #000 96%, transparent);
     transition: opacity 400ms ease, visibility 400ms ease;
   }
   body.result-open .caption, body.result-open .history { opacity: 0; visibility: hidden; }
@@ -414,11 +413,12 @@
     border: 1px solid var(--line); border-radius: 999px;
     padding: 5px 9px; background: rgba(7, 13, 20, 0.5);
     font-family: var(--mono); font-size: 9px; color: var(--muted);
-    white-space: nowrap; max-width: 280px; overflow: hidden; text-overflow: ellipsis;
-    flex: none; animation: line-in 240ms ease both;
+    white-space: nowrap; max-width: 280px; overflow: hidden;
+    flex: 0 1 auto; min-width: 0; animation: line-in 240ms ease both;
   }
   .history-item:nth-last-child(n + 5) { display: none; }
-  .history-item .who { font-size: 8px; letter-spacing: 0.12em; font-weight: 700; }
+  .history-item .who { font-size: 8px; letter-spacing: 0.12em; font-weight: 700; flex: none; }
+  .history-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .history-item.agent .who { color: var(--cyan); }
   .history-item.human .who { color: var(--amber); }
   .history-item.ivr .who { color: #8fa4b5; }
@@ -492,6 +492,8 @@
   .meta-chip {
     font-family: var(--mono); font-size: 8.5px; color: var(--muted);
     border: 1px solid var(--line); border-radius: 999px; padding: 4px 8px;
+    max-width: 100%; min-width: 0;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   .drawer-path { border-top: 1px solid var(--line); padding-top: 12px; }
   .drawer-label { display: block; font-family: var(--mono); font-size: 8px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--dim); margin-bottom: 7px; }
@@ -499,6 +501,7 @@
   .crumb { border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; color: var(--ink); background: rgba(12, 20, 30, 0.7); }
   .crumb + .crumb::before { content: "›"; color: var(--dim); margin-right: 6px; }
   .drawer-turns { list-style: none; margin: 0; padding: 0 4px 20px 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; flex: 1; }
+  .drawer-turns.scrolled { mask-image: linear-gradient(to bottom, transparent 0, #000 18px); }
   .drawer-turn { display: grid; grid-template-columns: 48px 1fr; gap: 8px; }
   .drawer-who { font-family: var(--mono); font-size: 8px; letter-spacing: 0.1em; font-weight: 700; padding-top: 2px; }
   .drawer-turn.agent .drawer-who { color: var(--cyan); }
@@ -551,7 +554,7 @@
     .orb-role { font-size: 7.5px; max-width: 150px; }
     .caption { width: 100%; padding: 12px 4px 8px; }
     #caption-text { font-size: clamp(17px, 5vw, 22px); }
-    .history { justify-content: flex-start; }
+    .history { justify-content: flex-end; }
     .history-item { max-width: 190px; font-size: 8px; }
     .footer { grid-template-columns: 1fr auto; }
     .footer-note { grid-column: 1 / -1; grid-row: 2; text-align: left; justify-self: start; max-width: none; }
@@ -561,16 +564,19 @@
     .result-actions .ghost, .result-actions .primary { flex: 1; }
     .drawer { padding: 18px 16px; }
   }
+  @media (max-width: 560px) {
+    .history-item { max-width: 175px; }
+    .history-item:nth-last-child(n + 3) { display: none; }
+  }
   @media (max-width: 420px) {
     .orb-field { gap: 14px; }
     .orb { --orb-size: clamp(118px, 33vw, 148px); }
     .keypad-key { width: 38px; height: 32px; }
-    .history-item:nth-last-child(n + 4) { display: none; }
     .result-grid { grid-template-columns: 1fr 1fr; }
   }
   @media (prefers-reduced-motion: reduce) {
     .orb-wrap, .arc.flowing path, .ivr-pill.pulsing .ivr-wave i, .history-item { animation: none; }
-    .orb, .result, .drawer, .caption::before, .intake-card { transition: none; animation: none; }
+    .orb, .result, .drawer, .caption::before, .intake-card, .keypad { transition: none; animation: none; }
   }
 </style>
 </head>
@@ -586,9 +592,9 @@
       <p class="intake-sub">Describe the issue in your own words. Your agent dials Airtel broadband, presses through the IVR, and hands you to a person who can fix it.</p>
       <div class="intake-field-head">
         <label class="intake-label" for="request">Your request</label>
-        <span class="intake-hint">280 max</span>
+        <span class="intake-hint" id="request-count">0 / 280</span>
       </div>
-      <textarea id="request" maxlength="280" rows="3" spellcheck="false">My Airtel broadband has been down for three days, and the router shows a red light. I have restarted it twice. Please get me a line test and a credit note for the three days.</textarea>
+      <textarea id="request" maxlength="280" rows="3" spellcheck="false" aria-describedby="request-count">My Airtel broadband has been down for three days, and the router shows a red light. I have restarted it twice. Please get me a line test and a credit note for the three days.</textarea>
       <div class="intake-foot">
         <span class="intake-note">Test IVR · no live call is placed</span>
         <div class="intake-actions">
@@ -643,7 +649,7 @@
       <div class="orb-meta"><span class="orb-name">PRIYA</span><span class="orb-role">Airtel broadband technical</span></div>
     </div>
 
-    <div class="keypad" id="keypad" aria-label="IVR keypad" aria-hidden="true">
+    <div class="keypad" id="keypad" role="group" aria-label="IVR keypad" aria-hidden="true">
       <div class="keypad-head"><span>IVR KEYPAD</span><span id="keypad-status">WAITING</span></div>
       <div class="keypad-grid" id="keypad-grid"></div>
     </div>
@@ -741,6 +747,7 @@
   let currentRequest = "";
   let keypadOptions = new Set();
   let pressedTimer = null;
+  let intakeTrigger = null;
 
   function setStatus(text, tone) {
     $("status-text").textContent = text;
@@ -797,7 +804,9 @@
   function showKeypad(options) {
     keypadOptions = new Set((options || []).map((option) => option.digit));
     document.querySelectorAll(".keypad-key").forEach((key) => {
-      key.classList.toggle("valid", keypadOptions.has(key.dataset.key));
+      const valid = keypadOptions.has(key.dataset.key);
+      key.classList.toggle("valid", valid);
+      key.disabled = !valid;
     });
     $("keypad-status").textContent = "AGENT CHOOSING";
     $("keypad").classList.add("show");
@@ -893,13 +902,16 @@
     if (list.querySelector(".drawer-empty")) list.innerHTML = "";
     list.append(item);
     list.scrollTop = list.scrollHeight;
+    list.classList.toggle("scrolled", list.scrollTop > 4);
 
     const chip = document.createElement("span");
     chip.className = "history-item " + kind;
+    chip.title = text;
     const chipWho = document.createElement("span");
     chipWho.className = "who";
     chipWho.textContent = SPEAKER_SHORT[kind];
     const chipText = document.createElement("span");
+    chipText.className = "history-text";
     chipText.textContent = text.length > 64 ? text.slice(0, 61).trimEnd() + "..." : text;
     chip.append(chipWho, chipText);
     const history = $("history");
@@ -1066,9 +1078,12 @@
     $("caption-text").textContent = "Describe the request, then connect the agent. The IVR and hold are recorded; the care agent and the assistant are generated locally.";
     $("history").innerHTML = "";
     $("drawer-turns").innerHTML = '<li class="drawer-empty">Press Start to open the call.</li>';
+    $("drawer-turns").classList.remove("scrolled");
     $("brief-chip").textContent = "brief: waiting";
     $("request-chip").textContent = "request: waiting";
+    $("request-chip").removeAttribute("title");
     $("request-strip-text").textContent = "waiting for your request";
+    $("request-strip-text").removeAttribute("title");
     $("result").classList.remove("show");
     $("result").setAttribute("aria-hidden", "true");
     $("start").hidden = false;
@@ -1094,7 +1109,9 @@
   }
 
   function openIntake() {
+    intakeTrigger = document.activeElement;
     if (currentRequest) $("request").value = currentRequest;
+    syncRequestCount();
     $("intake").classList.add("open");
     $("intake").setAttribute("aria-hidden", "false");
     document.body.classList.add("intake-open");
@@ -1103,17 +1120,29 @@
     $("request").setSelectionRange($("request").value.length, $("request").value.length);
   }
 
-  function closeIntake() {
+  function closeIntake(restoreFocus) {
     $("intake").classList.remove("open");
     $("intake").setAttribute("aria-hidden", "true");
     document.body.classList.remove("intake-open");
     setBackgroundInert(false);
+    if (!restoreFocus) return;
+    const inResult = intakeTrigger && intakeTrigger.closest("#result");
+    const resultShowing = $("result").classList.contains("show");
+    const canRestore = intakeTrigger && intakeTrigger !== document.body && !intakeTrigger.closest("[inert]") && !(inResult && !resultShowing) && intakeTrigger.getClientRects().length > 0 && getComputedStyle(intakeTrigger).visibility !== "hidden";
+    const target = canRestore ? intakeTrigger : $("start");
+    if (!target || target.hidden) return;
+    requestAnimationFrame(() => {
+      if (!target.hidden && !target.closest("[inert]")) target.focus();
+    });
   }
 
   function setBackgroundInert(inert) {
     document.querySelector(".stage").inert = inert;
     $("result").inert = inert;
-    $("drawer").inert = inert;
+  }
+
+  function syncRequestCount() {
+    $("request-count").textContent = $("request").value.length + " / 280";
   }
 
   async function startDemo() {
@@ -1152,18 +1181,22 @@
   function openDrawer() {
     $("drawer").classList.add("open");
     $("drawer").setAttribute("aria-hidden", "false");
+    $("drawer").inert = false;
     $("transcript-button").setAttribute("aria-expanded", "true");
     $("scrim").hidden = false;
     document.body.classList.add("drawer-open");
+    setBackgroundInert(true);
     $("drawer-close").focus();
   }
 
   function closeDrawer() {
     $("drawer").classList.remove("open");
     $("drawer").setAttribute("aria-hidden", "true");
+    $("drawer").inert = true;
     $("transcript-button").setAttribute("aria-expanded", "false");
     $("scrim").hidden = true;
     document.body.classList.remove("drawer-open");
+    setBackgroundInert(false);
     $("transcript-button").focus();
   }
 
@@ -1175,7 +1208,9 @@
         $("start").hidden = true;
         currentRequest = event.issue || currentRequest;
         $("request-chip").textContent = "request: " + currentRequest;
+        $("request-chip").title = currentRequest;
         $("request-strip-text").textContent = currentRequest;
+        $("request-strip-text").title = currentRequest;
         setStatus("DIALING", "live");
         if (event.model) $("model-chip").textContent = "model: " + event.model;
         break;
@@ -1187,6 +1222,7 @@
 
       case "prompt":
         optionsByLeg[event.leg] = event.options || [];
+        if (event.leg !== "technical") break;
         showKeypad(event.options || []);
         setStatus("IVR", "live");
         setIvr(true);
@@ -1203,8 +1239,9 @@
         break;
 
       case "decision": {
+        if (event.leg !== "technical") break;
         if (event.digit) pressKey(event.digit);
-        if (event.leg === "technical" && event.digit) pushPath(event.digit);
+        if (event.digit) pushPath(event.digit);
         break;
       }
 
@@ -1260,12 +1297,13 @@
 
   $("start").addEventListener("click", openIntake);
   $("connect").addEventListener("click", startDemo);
-  $("intake-close").addEventListener("click", closeIntake);
+  $("intake-close").addEventListener("click", () => closeIntake(true));
   $("result-replay").addEventListener("click", replayDemo);
   $("result-new").addEventListener("click", () => {
     resetUi();
     openIntake();
   });
+  $("request").addEventListener("input", syncRequestCount);
   $("request").addEventListener("keydown", (event) => {
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) startDemo();
   });
@@ -1279,11 +1317,17 @@
   $("transcript-button").addEventListener("click", openDrawer);
   $("drawer-close").addEventListener("click", closeDrawer);
   $("scrim").addEventListener("click", closeDrawer);
+  $("drawer-turns").addEventListener("scroll", () => {
+    $("drawer-turns").classList.toggle("scrolled", $("drawer-turns").scrollTop > 4);
+  }, { passive: true });
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
     if ($("drawer").classList.contains("open")) closeDrawer();
-    else if ($("intake").classList.contains("open")) closeIntake();
+    else if ($("intake").classList.contains("open")) closeIntake(true);
   });
+
+  syncRequestCount();
+  $("request").focus({ preventScroll: true });
 
   voice.addEventListener("play", startAnalyser);
   voice.addEventListener("pause", stopAnalyser);
