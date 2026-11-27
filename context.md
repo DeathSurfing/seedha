@@ -16,7 +16,7 @@ The business is per-call routing, not a cut of a refund. Start with Airtel broad
 
 ### Works
 
-- `seedha-core` has 39 tests across routing, menu parsing, the human detector, the call belief, the plan, and the action guard.
+- `seedha-core` has 145 tests across routing, menu parsing, the turn classifier, the leg state machine, the human detector, the call belief, the plan, the guard, the fast path, the ask registry, the brief, outcome extraction, consent, and the navigation eval.
 - `seedha-demo` has 8 tests, serves a live view at `http://localhost:8080`, runs the whole Airtel call, and streams events over SSE.
 - The demo was verified end to end on this PC with a live llama.cpp server and `Qwen3.5-4B-Q4_K_M`: 32 events, two strategist decisions (544 ms and 819 ms), a human, a verification, a bridge, and an outcome.
 - The model client speaks the OpenAI-compatible API at `/v1/chat/completions`, reads the loaded model from `/v1/models`, constrains the digit with a JSON schema, and falls back to the scripted model when llama.cpp is unreachable.
@@ -170,7 +170,7 @@ seedha/
   Cargo.toml                      workspace
   justfile                        llama, test, fmt, clippy, compose
   crates/
-    seedha-core/                  domain, routing, menu, belief, guard (39 tests)
+    seedha-core/                  domain, routing, menu, leg machine, agent (145 tests)
     seedha-adapters/              telephony, speech, model, store traits
     seedha-api/                   axum health stub
     seedha-worker/                routing preview
