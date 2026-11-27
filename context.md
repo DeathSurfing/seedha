@@ -17,11 +17,12 @@ The business is per-call routing, not a cut of a refund. Start with Airtel broad
 ### Works
 
 - `seedha-core` has 154 tests across routing, menu parsing, the turn classifier, the leg state machine, the human detector, the call belief, the plan, the guard, the fast path, the ask registry, the brief, outcome extraction, consent, and the navigation eval.
-- `seedha-adapters` and `seedha-worker` have 20 tests across the mock telephony and speech contracts, the leg runner, the supervisor, the event writer, and the replay. The Airtel trace replays to 3 legs, 2 humans, first human at 90 s, one transfer, and zero wrong departments.
+- `seedha-adapters` and `seedha-worker` have 36 tests across the mock telephony and speech contracts, the Twilio and Sarvam adapters, the leg runner, the supervisor, the event writer, and the replay. The Airtel trace replays to 3 legs, 2 humans, first human at 90 s, one transfer, and zero wrong departments.
 - `seedha-demo` has 8 tests, serves a live view at `http://localhost:8080`, runs the whole Airtel call, and streams events over SSE.
 - `seedha-api` serves request intake, the live request view, SSE with `Last-Event-ID` resume, and the graph routes. It owns Postgres, the supervisor, the event bus, and the in-memory runtime. It has 9 integration tests and 3 unit tests; the integration tests use a fake store.
 - The live view is one offline HTML page served by the API. It has the request form with consent, the plan, three leg cards fed by SSE, the human panel with verification pending, the event log, and the graph admin. A request deep link survives a refresh.
-- Postgres has the seven-table schema, the Airtel seed with five broadband outage entry points, and a `PostgresStore` that ranks by the observed p50 wait. Six integration tests run with `just test-db`.
+- Postgres has the seven-table schema, the Airtel seed with five broadband outage entry points, a `PostgresStore` that ranks by the observed p50 wait, and the consent fields from migration 0003. Seven integration tests run with `just test-db`.
+- The Twilio and Sarvam adapters are behind transport traits with fakes and a recorded Sarvam cassette. The tests never touch the network. The Twilio adapter resolves the opaque graph channel to an E.164 number through its config.
 - The demo was verified end to end on this PC with a live llama.cpp server and `Qwen3.5-4B-Q4_K_M`: 32 events, two strategist decisions (544 ms and 819 ms), a human, a verification, a bridge, and an outcome.
 - The model client speaks the OpenAI-compatible API at `/v1/chat/completions`, reads the loaded model from `/v1/models`, constrains the digit with a JSON schema, and falls back to the scripted model when llama.cpp is unreachable.
 - llama.cpp build `b12814` (Windows CUDA 12.4) is installed at `C:\Users\vikk\llama.cpp\b12814` and detects the 4080 with 15,061 MiB free.
@@ -34,10 +35,11 @@ The business is per-call routing, not a cut of a refund. Start with Airtel broad
 - The demo has not been run inside the container against the native llama.cpp server. That is the first container test.
 - The IVR is scripted text, not real audio. The browser speaks the prompts with local speech synthesis. Generated WAVs are planned.
 - The model's digit is used for the narrative, but the simulator branch is fixed by the script. If the model picks the wrong digit, the guard corrects it and the demo continues.
-- The live view has no outcome card and no verified department. It shows the human detection and "Verification pending". Outcome capture and verification are phase 5 and 6.
+- The live view has no outcome card and no verified department. It shows the human detection and "Verification pending". Outcome capture and verification are phase 6.
 - The offline demo still does not use Postgres. Its events stay in memory. The API is the Postgres path.
 - The API does not persist call legs or call events in phase 4A. Live legs and the event history stay in memory; the writer is wired to the runner but not to Postgres.
-- The API emits `human_detected` only. It does not emit or claim `verified`; department verification is phase 5 and 6.
+- The API emits `human_detected` only. It does not emit or claim `verified`; department verification is phase 6.
+- The Twilio and Sarvam adapters are not wired into the worker. The disclosure playback and the dial gate are phase 6. Twilio audio playback needs a public clip URL or Media Streams; the adapter currently plays text clips through `<Say>` and maps the channel to an E.164 number through its config.
 - The full agent loop in `seedha-core` is not wired into `seedha-demo`. The demo calls the model directly and has its own scripted narrative.
 - The SSE endpoint replays history on every connection. A page refresh mid-demo can duplicate log lines. The visual state is still correct because `started` resets the UI.
 
@@ -72,10 +74,10 @@ The persistence layer is Postgres 16. The compose file runs it with a `pgdata` v
 ```powershell
 just db        # start only the postgres service
 just migrate   # apply migrations/0001_init.sql and 0002_seed_airtel.sql
-just test-db   # the five ignored store integration tests
+just test-db   # the seven ignored store integration tests
 ```
 
-`just test-db` sets `DATABASE_URL` from `TEST_DATABASE_URL`, then `DATABASE_URL`, then `postgres://seedha:seedha@localhost:5433/seedha`. Use `localhost`; Podman's Windows port forward does not answer on `127.0.0.1`. The tests use `#[sqlx::test]`, so each one gets an isolated database and the migrations run first. The default `cargo test --workspace` does not touch the database; it reports the five store tests as ignored.
+`just test-db` sets `DATABASE_URL` from `TEST_DATABASE_URL`, then `DATABASE_URL`, then `postgres://seedha:seedha@localhost:5433/seedha`. Use `localhost`; Podman's Windows port forward does not answer on `127.0.0.1`. The tests use `#[sqlx::test]`, so each one gets an isolated database and the migrations run first. The default `cargo test --workspace` does not touch the database; it reports the seven store tests as ignored.
 
 The seed inserts Airtel and five `broadband_outage` entry points:
 
@@ -150,7 +152,8 @@ The agreed scope is the full architecture plan, delivered as stacked phase PRs, 
 2. **Phase 2 is done.** Postgres has the schema migrations, the Airtel seed data, and the `PostgresStore`. Ranking uses observations when they exist and falls back to `expected_wait_s` when they do not.
 3. **Phase 3 is done.** The mock telephony and speech adapters, the leg runner, the supervisor, the event writer, and the replay harness are in `seedha-adapters` and `seedha-worker`.
 4. **Phase 4 is done.** The API has request creation, the live request view, SSE with resume, cancellation, the graph routes, and the one-process `ROLE=all` wiring. The live view is one offline HTML page with the request form, the plan, the leg cards, the human panel, and the graph admin.
-5. **Phase 5 and 6, offline only.** Add the Twilio and Sarvam adapters behind the traits with recorded cassettes and contract tests. Do not place live calls. Add the consent gate, the conference bridge abstraction, outcome capture, and the brief generator against the mock.
+5. **Phase 5 is done.** The Twilio and Sarvam adapters are behind transport traits with fakes and a recorded cassette. Consent is persisted in migration 0003. No live calls or cloud transcriptions are placed.
+6. **Phase 6.** Wire verification, the conference bridge, outcome capture, and the brief into the runner and the live view.
 6. **Phase 7.** Add the metrics, the eval report, and the rate limits.
 7. **Phase 8, local only.** Add the Caddy container if it is useful locally. Do not deploy to a public domain. Generate local IVR WAVs and record the fallback video.
 
@@ -204,9 +207,10 @@ seedha/
   migrations/
     0001_init.sql                 seven tables and the indexes
     0002_seed_airtel.sql          Airtel and five broadband outage entry points
+    0003_consent.sql              consent grant, recording flag, and grant time
   crates/
     seedha-core/                  domain, routing, menu, leg machine, agent (154 tests)
-    seedha-adapters/              telephony, speech, model, store, mock adapters, PostgresStore (5 DB tests)
+    seedha-adapters/              telephony, speech, Twilio, Sarvam, store, mocks, PostgresStore (7 DB tests)
     seedha-api/                   request API, SSE, graph routes, runtime, live view (12 tests)
     seedha-worker/                leg runner, supervisor, writer, replay, migrate (20 adapter and worker tests)
     seedha-demo/                  the offline demo (8 tests)
