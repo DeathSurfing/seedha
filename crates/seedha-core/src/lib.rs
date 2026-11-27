@@ -1,4 +1,5 @@
 pub mod agent;
+pub mod brief;
 pub mod human;
 pub mod leg;
 pub mod menu;
@@ -15,6 +16,7 @@ pub use agent::guard::{guard, guard_decision, operator_or_wait, Guarded};
 pub use agent::plan::{CallPlan, Subgoal, SubgoalStatus};
 pub use agent::prompt::strategist_prompt;
 pub use agent::{AgentOutcome, CallAgent};
+pub use brief::generate_brief;
 pub use human::HumanDetector;
 pub use leg::{EndReason, LegAction, LegEvent, LegState, LegStateMachine};
 pub use menu::{parse as parse_menu, Menu, MenuItem};
