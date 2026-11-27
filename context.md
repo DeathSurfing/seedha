@@ -1,6 +1,6 @@
 # Handover context
 
-Last updated: 27 November 2026, from the Windows PC with the RTX 4080 Super.
+Last updated: 27 November 2026, from the Windows PC with the RTX 4080 Super. The recorded demo is on `feat/recorded-demo`, rebased onto the verification branch.
 
 This is the first file to read on the Windows PC. It covers what exists, what does not, how to run the offline demo, and what to build next.
 
@@ -18,12 +18,14 @@ The business is per-call routing, not a cut of a refund. Start with Airtel broad
 
 - `seedha-core` has 160 tests across routing, menu parsing, the turn classifier, the leg state machine, the human detector, the call belief, the plan, the guard, the fast path, the ask registry, the brief, outcome extraction, consent, department verification, and the navigation eval.
 - `seedha-adapters` and `seedha-worker` have 40 tests across the mock telephony and speech contracts, the Twilio and Sarvam adapters, the leg runner, the supervisor, the event writer, and the replay. The Airtel trace replays to 3 legs, 2 humans, first human at 90 s, one transfer, and zero wrong departments.
-- `seedha-demo` has 8 tests, serves a live view at `http://localhost:8080`, runs the whole Airtel call, and streams events over SSE.
+- `seedha-demo` has 12 tests, serves the recorded call view at `http://localhost:8080`, runs the whole Airtel scenario, and streams events over SSE. It also serves `GET /audio/{file}` for flat `.wav` names.
+- The technical leg plays ten Piper-generated WAV clips from `assets/audio/`. `clips.json` holds the transcript and the per-clip durations; the browser plays the clips through one `<audio>` element. The IVR menu lines were transcribed with `Qwen3-ASR-0.6B` on llama.cpp; `assets/audio/asr.json` holds that output. The retention and care legs are visual only. No live call is placed.
 - `seedha-api` serves request intake, the live request view, SSE with `Last-Event-ID` resume, and the graph routes. It owns Postgres, the supervisor, the event bus, and the in-memory runtime. It has 9 integration tests and 3 unit tests; the integration tests use a fake store.
 - The live view is one offline HTML page served by the API. It has the request form with consent, the plan, three leg cards fed by SSE, the human panel that changes from verification pending to verified, the brief, the outcome card, the event log, and the graph admin. A request deep link survives a refresh.
+- The API verifies the department in a real exchange, bridges the user only after confirmation, plays the brief, and captures the complaint id and promise date. A wrong department gets one transfer, then an escalation.
 - Postgres has the seven-table schema, the Airtel seed with five broadband outage entry points, a `PostgresStore` that ranks by the observed p50 wait, and the consent fields from migration 0003. Seven integration tests run with `just test-db`.
 - The Twilio and Sarvam adapters are behind transport traits with fakes and a recorded Sarvam cassette. The tests never touch the network. The Twilio adapter resolves the opaque graph channel to an E.164 number through its config.
-- The demo was verified end to end on this PC with a live llama.cpp server and `Qwen3.5-4B-Q4_K_M`: 32 events, two strategist decisions (544 ms and 819 ms), a human, a verification, a bridge, and an outcome.
+- The recorded demo was verified end to end on this PC with llama.cpp and `qwen3.5-9b`: 40 events, the model on the root menu (under a second, 0.95), the fast path on the technical menu (0 ms, 1.0), ten transcript turns, a human, a verification, a brief, an outcome, and two cancellations. The page was checked in Chromium at 1280x800 and 390px wide with no horizontal overflow and no console errors.
 - The model client speaks the OpenAI-compatible API at `/v1/chat/completions`, reads the loaded model from `/v1/models`, constrains the digit with a JSON schema, and falls back to the scripted model when llama.cpp is unreachable.
 - llama.cpp build `b12814` (Windows CUDA 12.4) is installed at `C:\Users\vikk\llama.cpp\b12814` and detects the 4080 with 15,061 MiB free.
 - The compose file and the `Containerfile` exist and the YAML validates. The compose file no longer has an Ollama service.
@@ -33,15 +35,15 @@ The business is per-call routing, not a cut of a refund. Start with Airtel broad
 
 - The compose stack has not been run on this PC. The Podman machine is stopped and has only 2 GB of RAM. Run `podman machine set --memory 8192` before the first `podman compose up`.
 - The demo has not been run inside the container against the native llama.cpp server. That is the first container test.
-- The IVR is scripted text, not real audio. The browser speaks the prompts with local speech synthesis. Generated WAVs are planned.
-- The model's digit is used for the narrative, but the simulator branch is fixed by the script. If the model picks the wrong digit, the guard corrects it and the demo continues.
-- The ask-user channel is not wired into the API. A data request from the IVR still needs the answer route and a question panel.
+- The recorded IVR is a Piper-generated test line, not Airtel's own prompts. The technical leg has real audio; retention and care remain text-only visual legs. The menu lines were transcribed with Qwen3-ASR 0.6B.
+- The technical leg runs the real parser, fast path, model, and guard. The retention and care legs are scripted for the showcase.
+- The API live view shows the verified department, the brief, the bridge, and the outcome. The ask-user channel is still not wired.
 - The offline demo still does not use Postgres. Its events stay in memory. The API is the Postgres path.
 - The API does not persist call legs or call events in phase 4A. Live legs and the event history stay in memory; the writer is wired to the runner but not to Postgres.
-- The API emits `human_detected`, then `verified` only after the department reply. The live view shows the verified department, the brief, the bridge, and the outcome. A wrong department gets one transfer, then an escalation.
+- The API emits `human_detected`, then `verified` only after the department reply. A wrong department gets one transfer, then an escalation.
 - The API still uses the mock telephony and speech adapters. The Twilio and Sarvam adapters are library code with cassettes; the disclosure and dial gate are in the runner. Twilio audio playback needs a public clip URL or Media Streams; the adapter currently plays text clips through `<Say>` and maps the channel to an E.164 number through its config.
 - The full agent loop in `seedha-core` is not wired into `seedha-demo`. The demo calls the model directly and has its own scripted narrative.
-- The SSE endpoint replays history on every connection. A page refresh mid-demo can duplicate log lines. The visual state is still correct because `started` resets the UI.
+- The SSE endpoint replays history on every connection. A refresh mid-demo rebuilds the transcript and cards from the `started` reset. Audio stays silent until Replay is pressed, because the browser needs a gesture.
 
 ## The one command
 
@@ -57,7 +59,7 @@ podman machine start
 podman compose -f deploy/podman-compose.yml up --build -d
 ```
 
-Open `http://localhost:8080` and press **Start demo**.
+Open `http://localhost:8080` and press **Start demo**. The technical leg plays the recorded test IVR. The page says "Recorded test IVR. No live call is placed."
 
 If llama.cpp is not running, the app prints `llama.cpp not reachable ... using the scripted model` and the UI badge shows `scripted`. The demo still runs.
 
@@ -119,7 +121,7 @@ The reliable path is native llama.cpp on Windows. Podman on Windows runs inside 
 
 ### Why this model
 
-`Qwen3.5-4B-Q4_K_M` is 2.7 GB. It leaves room on a 16 GB card for 8K context and the compute buffers, and it answered the demo's two strategist turns in 544 ms and 819 ms. `Qwen3.5-9B-Q4_K_M` is 5.7 GB and answered in 1046 ms and 1468 ms. Use the 9B only if the Hinglish fixture set shows a quality gap. `just llama-9b` starts it.
+`Qwen3.5-4B-Q4_K_M` is 2.7 GB. It leaves room on a 16 GB card for 8K context and the compute buffers, and it answered short strategist turns in 544 ms and 819 ms in an earlier two-turn run. `Qwen3.5-9B-Q4_K_M` is 5.7 GB and answered in 1046 ms and 1468 ms. Use the 9B only if the Hinglish fixture set shows a quality gap. `just llama-9b` starts it.
 
 Do not use a 26B to 35B MoE at Q4 on this card. The weights alone are 16 GB to 22 GB and the model spills to CPU. The same applies to a 24B dense model.
 
@@ -138,11 +140,11 @@ The demo must run with the network disconnected.
 - [ ] The GGUF is present locally: `C:\Users\vikk\models\Qwen3.5-4B-Q4_K_M.gguf`.
 - [ ] The server stays up: `just llama`.
 - [ ] The page loads from `localhost`, no CDN.
-- [ ] Speech synthesis uses installed Windows voices.
+- [ ] The recorded WAVs are present under `assets/audio/`.
 - [ ] The demo completes with the network cable pulled.
 - [ ] The fallback scripted model works if llama.cpp is stopped.
 
-The browser speech synthesis is local on Windows. If a Hindi voice is not installed, the prompts still play in English. The demo does not need the Hindi voice to be complete.
+The recorded clips are served by the demo binary from `assets/audio/`. The first clip starts on the Start click, which gives the browser its playback gesture. A refresh mid-demo replays state silently until Replay is pressed. No live call is placed.
 
 ## What to build next
 
@@ -155,7 +157,7 @@ The agreed scope is the full architecture plan, delivered as stacked phase PRs, 
 5. **Phase 5 is done.** The Twilio and Sarvam adapters are behind transport traits with fakes and a recorded cassette. Consent is persisted in migration 0003. No live calls or cloud transcriptions are placed.
 6. **Phase 6A is done.** The runner verifies the department, plays the disclosure, bridges the user, plays the brief, and captures the outcome. The live view shows verified, brief, bridged, and outcome. Phase 6B is the ask-user channel.
 7. **Phase 7.** Add the metrics, the eval report, and the rate limits.
-7. **Phase 8, local only.** Add the Caddy container if it is useful locally. Do not deploy to a public domain. Generate local IVR WAVs and record the fallback video.
+7. **Phase 8, local only.** Add the Caddy container if it is useful locally. Do not deploy to a public domain. The technical-leg IVR WAVs are generated. Record the fallback video.
 
 Do not add GitHub Actions. The repo is private, the user chose local gates, and `just test`, `just clippy`, and `just fmt` are the checks.
 
@@ -177,6 +179,8 @@ Do not add GitHub Actions. The repo is private, the user chose local gates, and 
 
 **No cloud.** No Twilio, no Sarvam, no hosted LLM. The offline promise is real, and it is also the best demo insurance. Venue wifi cannot break it. The real adapters are built behind traits with cassettes, not called live.
 
+**The recorded test IVR is ours.** The technical leg uses ten WAVs generated with Piper. The transcript comes from `clips.json`, and the menu lines were transcribed with `Qwen3-ASR-0.6B` on llama.cpp. The page labels the audio "Recorded test IVR. No live call is placed." It never claims a real Airtel call.
+
 ## Known risks
 
 - **llama.cpp reachability from the container.** `host.containers.internal` may not resolve on the Podman Windows machine. The fallback is the Windows LAN IP and a firewall rule. Test this before touching the demo narrative.
@@ -185,8 +189,8 @@ Do not add GitHub Actions. The repo is private, the user chose local gates, and 
 - **Model latency.** The 4B answers a short structured prompt in about 0.5 s to 0.8 s on this card. The 9B is about 1.0 s to 1.5 s. The demo's `Thinking` event covers the wait.
 - **Model quality on Hinglish.** Qwen3.5 is strong on Hindi and English. The eval fixture set is the real test. If it fails, switch to the 9B or Gemma 4 12B.
 - **Port conflicts.** 8080 and 11434 must be free.
-- **Browser speech synthesis.** It needs a user gesture. The Start button provides it.
-- **The scenario is scripted.** The demo is a showcase, not a general IVR navigator. Say that plainly if a judge asks.
+- **Recorded audio playback.** It needs a user gesture. The Start button provides it; Replay re-arms it after a refresh. The clips are local, so no network is involved.
+- **The scenario is scripted.** The demo is a showcase, not a general IVR navigator. The voice is a synthetic test IVR, not a carrier recording. Say both plainly if a judge asks.
 
 ## Open questions
 
@@ -212,14 +216,19 @@ seedha/
     seedha-core/                  domain, routing, menu, leg machine, agent (160 tests)
     seedha-adapters/              telephony, speech, Twilio, Sarvam, store, mocks, PostgresStore (29 tests, 7 DB tests)
     seedha-api/                   request API, SSE, graph routes, runtime, live view (12 tests)
-    seedha-worker/                leg runner, supervisor, writer, replay, migrate (20 adapter and worker tests)
-    seedha-demo/                  the offline demo (8 tests)
-      src/main.rs                 axum server, SSE, start and reset
+    seedha-worker/                leg runner, supervisor, writer, replay, migrate (11 tests)
+    seedha-demo/                  the recorded demo (12 tests)
+      src/main.rs                 axum server, SSE, the audio route, start and reset
       src/state.rs                in-memory event bus
       src/events.rs               the event schema
       src/model.rs                llama.cpp client and scripted fallback
-      src/script.rs               the Airtel call narrative
-      src/ui.html                 the live view
+      src/script.rs               the recorded call narrative and clip registry
+      src/ui.html                 the recorded call view
+  assets/
+    audio/                        one Piper-generated test IVR
+      clips.json                  clip ids, files, speakers, text, durations
+      asr.json                    the Qwen3-ASR 0.6B transcript used for the check
+      *.wav                       ten recorded clips
   deploy/
     podman-compose.yml            app and Postgres, native llama.cpp on the host
     Containerfile                 multi-stage Rust build
@@ -254,4 +263,4 @@ The llama.cpp switch follows this file.
 
 ## The demo script, in one paragraph
 
-Open the page. Press Start. Three legs appear. Retention and general care navigate and stall in hold music. The technical leg asks the strategist twice, and the belief panel shows the assessment, the plan, the confidence, and the latency. A recorded message is ignored. A human is detected. The department is verified. The two losing legs are cancelled. The user's phone rings with the brief. The outcome card shows the complaint ID, the promise date, zero wait, and zero transfers. Say the line: "An hour of your life, back. Forty-nine rupees."
+Open the page. Press Start. Three legs appear. The technical leg plays the agent disclosure, the recorded root menu, and the recorded technical menu. The root goes to the strategist; the technical menu is a fast-path hit. Retention and general care navigate with text prompts and stall in hold. The belief panel shows the assessment, the plan, the confidence, the source, and the latency. The hold message and music play. A human answers. The department is verified. The losing legs are cancelled. The brief is read, and the transcript fills from `clips.json`. The outcome card shows the complaint ID, the promise date, zero wait, and zero transfers. Say the line: "An hour of your life, back. Forty-nine rupees."
