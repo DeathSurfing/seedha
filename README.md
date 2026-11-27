@@ -6,22 +6,22 @@ The promise is not that the queue disappears. It is that you never sit in it, an
 
 ## Status
 
-The offline recorded demo runs end to end with a local llama.cpp model, and falls back to a scripted model when llama.cpp is not running. 240 tests pass without a database. Seven more Postgres integration tests run against a real database with `just test-db`.
+The offline recorded demo runs end to end with a local llama.cpp model, and falls back to a scripted model when llama.cpp is not running. 244 tests pass without a database. Seven more Postgres integration tests run against a real database with `just test-db`. Clippy with `-D warnings` and `cargo fmt --all -- --check` are clean.
 
-- `seedha-core` has 160 passing tests across routing, menu parsing, the turn classifier, the leg state machine, the human detector, the call belief, the plan, the guard, the fast path, the ask registry, the brief, outcome extraction, consent, and department verification.
+- `seedha-core` has 161 passing tests across routing, menu parsing, the turn classifier, the leg state machine, the human detector, the call belief, the plan, the guard, the fast path, the ask registry, the brief, outcome extraction, consent, and department verification.
 - `seedha-adapters` and `seedha-worker` have 40 passing tests across the telephony and speech contracts, the Twilio and Sarvam adapters, the leg runner, the supervisor, the event writer, and the trace replay. The replay reports 3 legs, 2 humans, first human at 90 s, one transfer, and zero wrong departments.
 - `seedha-api` has 12 passing tests. Nine are route integration tests: consent gating, request creation, the live request view, SSE resume, cancel, and graph list and update.
 - The live view is one offline HTML page served by the API. It has the request form with consent, the plan, three leg cards fed by SSE, the human panel that changes from verification pending to verified, the brief, the outcome card, the event log, and the graph admin.
 - The API flow verifies the department in a real exchange, bridges the user only after confirmation, plays the brief, and captures the complaint id and promise date. A wrong department gets one transfer, then an escalation.
 - The core agent is pure. It owns the belief and returns a decision, a question, or done. The async model call stays in the worker.
-- `seedha-demo` has 27 passing tests. The model client speaks the OpenAI-compatible API, constrains the menu digit with a JSON schema, and checks it against the menu. It also runs a two-agent care conversation, one model call per turn. The demo serves four fixed clips from `GET /audio/{file}` and generated replies from `GET /audio/generated/{file}`, with flat `.wav` checks on both.
-- The technical leg has four fixed Piper clips: the disclosure, the root IVR, the technical IVR, and the hold. Priya and the caller are both generated locally with `qwen3.5-9b` and spoken with Piper, Kathleen for Priya and Danny for the caller. Each call sees only its own last line and the other side's last line; neither prompt receives the transcript or the other side's instructions. Priya's policy is a short ordered rule table, not hidden orchestrator state. The first run under that policy produced 11 conversation turns with all 11 from the model and no guard fallback.
+- `seedha-demo` has 31 passing tests. The model client speaks the OpenAI-compatible API, constrains the menu digit with a JSON schema, and checks it against the menu. It also runs a two-agent care conversation, one model call per turn. The demo serves four fixed clips from `GET /audio/{file}` and generated replies from `GET /audio/generated/{file}`, with flat `.wav` checks on both. The view opens on a request intake, shows the request in a strip, draws the IVR keypad with the current menu digits, and keeps the full call plus the IVR path in a transcript drawer.
+- The technical leg has four fixed Piper clips: the disclosure, the root IVR, the technical IVR, and the hold. Priya and the caller are both generated locally with `qwen3.5-9b` and spoken with Piper, Kathleen for Priya and Danny for the caller. The orchestrator advances a seven-step care stage and gives each side its next move. Each agent sees its own previous line, the other side's last line, and that move. The caller also gets the request and its static facts. Neither prompt receives the transcript or the other side's instructions. The final run produced all 11 conversation turns from the model with no guard fallback.
 - Both agents are turn-guarded. The caller guard rejects invented numbers, OTPs, promises, carrier actions, department repeats, and complaint IDs before Priya gives one. The care guard rejects early complaint IDs or dates, OTP requests, refunds, claims that the caller is human, invented complaint IDs, and off-sequence turns. A rejected turn speaks the safe fallback and is labelled `guard`.
 - Piper speaks long digit runs digit by digit through `spoken_form`, so `98123 45678` and `AIRTEL-4821` are read as separate digits while dates and times stay natural. The transcript keeps the normal form.
 - The fast path fires on 38 of the 50 menu fixtures and never picks the wrong digit. The full model-backed eval lands with the worker.
-- The two-agent demo was verified on the RTX 4080 Super with `qwen3.5-9b`: 56 events and 11 generated conversation turns, all from `llama.cpp:qwen3.5-9b` at 0.4 s to 0.7 s, with no guard fallback. Priya opened, confirmed the department, took the mobile, the issue, and the restart answer, offered the visit, and gave `AIRTEL-4821` and 29 November only after the caller agreed. The outcome was `AIRTEL-4821`, 29 Nov 6 pm, 30 Nov 11 am, zero wait, zero transfers.
-- The orb stage was checked in Chromium at 1280x800 and 390px wide. The active orb peaked at analyser level 0.52 on the first clip, Priya lit at `human`, the status reached BRIDGED and CALL ENDED, the result card appeared, and there was no horizontal overflow or console error.
-- If llama.cpp is down, the badge shows `scripted` and both agents use canned replies. If Piper is missing or fails, the page speaks the generated text through the browser's local speech synthesis.
+- The two-agent demo was verified on the RTX 4080 Super with `qwen3.5-9b`. A full call takes about 102 s (101.7 s measured). The transcript has 15 turns: four recorded and 11 generated, all 11 from `llama.cpp:qwen3.5-9b` at 0.3 s to 0.7 s, with zero `guard` badges. Priya opened, confirmed the department, took the mobile, the issue, and the restart answer, offered the visit, and gave `AIRTEL-4821` and 29 November only after the caller agreed. The outcome was `AIRTEL-4821`, 29 Nov 6 pm, 30 Nov 11 am, zero wait, zero transfers. The median gap between generated lines is 0.38 s to 0.39 s, and the range is 0.35 s to 0.43 s across the final runs.
+- Chromium via Playwright at 1280x800 and 390x844 ran the full call with the intake, keypad, drawer, and result. The keypad showed the current menu digits and pressed 2 at the root and technical menus, then hid at hold. The active orb pulsed on the first clip, Priya lit at `human`, the status reached BRIDGED and CALL ENDED, the result card showed `AIRTEL-4821`, and there was no horizontal overflow or console error. Screenshots: `final-intake-1280.png`, `final-ivr-root-1280.png`, `final-ivr-technical-1280.png`, `final-stage-1280.png`, `final-result-1280.png`, `final-drawer-1280.png`, and the matching `-390` files in the session temp folder.
+- If llama.cpp is down, the badge shows `scripted` and both agents use canned replies. The final model-down run produced 15 turns, 11 scripted, zero `guard` badges, and `AIRTEL-4821` in 95 s. If Piper is missing or fails, the page speaks the generated text through the browser's local speech synthesis. The final Piper-down run produced 15 turns, 11 spoken by the browser, zero `guard` badges, and `AIRTEL-4821` in 114 s. Screenshots: `final-scripted-1280.png`, `final-scripted-drawer-1280.png`, `final-nopiper-1280.png`, and `final-nopiper-drawer-1280.png` in the session temp folder.
 
 ## Run the offline demo
 
@@ -57,7 +57,7 @@ C:\Users\vikk\llama.cpp\b12814\llama-server.exe `
 cargo run -p seedha-demo
 ```
 
-Open <http://localhost:8080> and press **Start**. The IVR, hold, and disclosure are recorded. Priya and the caller are both generated through the local model and spoken with Piper. No live call is placed; the retention and care legs are visual only.
+Open <http://localhost:8080>. The page opens on the request intake with a sample Airtel broadband prompt. Edit it or keep it, then press **Connect the agent**. The IVR, hold, and disclosure are recorded. Priya and the caller are both generated through the local model and spoken with Piper. The request strip keeps the prompt visible, and the IVR keypad shows the digits the technical leg presses. No live call is placed; the retention and care legs are visual only.
 
 The generated conversation needs Piper:
 
@@ -143,14 +143,15 @@ The API emits `human_detected`, then `verified` only after the department reply 
 
 ## What the demo shows
 
-1. A request for Airtel broadband, three days down.
+1. The page opens on the request intake. The sample prompt is an Airtel broadband outage, three days down. Connect the agent, and the request strip keeps the prompt visible for the call.
 2. Three entry points opened in parallel. Retention, broadband technical, general care.
 3. The technical leg plays four fixed clips: the disclosure, the root IVR, the technical IVR, and the hold. Priya and the caller are both generated turn by turn, with Kathleen and Danny voices.
-4. The root menu goes to the local strategist. The technical menu is a fast-path hit. Every chosen digit is checked against the parsed menu.
-5. The two-agent conversation is turn-based. Each call sees only its own last line and the other side's last line; neither sees the transcript. Priya's model gets the caller's line, her own previous line, and an ordered policy table. The caller's model gets Priya's line, its own previous line, and the static caller facts.
-6. Both sides are guarded. The caller guard rejects invented numbers, OTPs, promises, carrier actions, department repeats, and premature complaint IDs. The care guard rejects early complaint IDs or dates, OTP requests, refunds, human claims, invented IDs, and off-sequence turns. Rejected turns use the safe fallback and show `guard` in the transcript.
-7. Priya confirms the department, takes the mobile, the issue, and the restart answer, offers the visit, and only then gives `AIRTEL-4821` and 29 November. The outcome is built from `extract_outcome` on her final line.
-8. The orb stage shows the active speaker's amplitude, the IVR pill during IVR and hold, Priya lighting up at `human`, the arc flowing at `bridged`, and the result card at `OUTCOME`.
+4. The IVR keypad shows the current menu digits and presses 2 at the root and technical menus while the recorded IVR plays, then hides when the call reaches hold.
+5. The root menu goes to the local strategist. The technical menu is a fast-path hit. Every chosen digit is checked against the parsed menu.
+6. The two-agent conversation is turn-based. The orchestrator advances a seven-step care stage and gives each side its next move. Each agent sees its own previous line, the other side's last line, and that move. The caller also gets the request and its static facts. Neither sees the transcript or the other side's instructions.
+7. Both sides are guarded. The caller guard rejects invented numbers, OTPs, promises, carrier actions, department repeats, and premature complaint IDs. The care guard rejects early complaint IDs or dates, OTP requests, refunds, human claims, invented IDs, and off-sequence turns. Rejected turns use the safe fallback and show `guard` in the transcript.
+8. Priya confirms the department, takes the mobile, the issue, and the restart answer, offers the visit, and only then gives `AIRTEL-4821` and 29 November. The outcome is built from `extract_outcome` on her final line.
+9. The orb stage shows the active speaker's amplitude, the IVR pill during IVR and hold, Priya lighting up at `human`, the arc flowing at `bridged`, and the result card at `OUTCOME`.
 
 The demo footer says "Recorded IVR and hold. Generated care agent and assistant. No live call is placed." The fixed audio is our own Piper test line, not a real Airtel call. The two conversation agents are generated at runtime; only the offline fallback is canned.
 
@@ -178,14 +179,14 @@ The demo footer says "Recorded IVR and hold. Generated care agent and assistant.
 - The agent is two layers. A reflex parses one menu and picks a digit. A strategist keeps a belief, a plan, and a budget, and decides when to press, wait, go back, ask the user, or escalate.
 - The model chooses only among digits that exist in the parsed menu, and a pure guard rejects anything outside it.
 - The assistant's conversation is model-generated from a fixed fact set. A guard rejects invented numbers, promises, OTPs, and premature complaint IDs, and the safe fallback is spoken if a reply fails.
-- Priya is a second model agent with her own policy. She sees only the caller's last line and her own last line, never the transcript, and a stage-aware guard keeps the care sequence safe and on-policy.
+- Priya is a second model agent with her own policy. The orchestrator advances the care stage and tells her the next move. She gets the caller's last line, her own last line, and that move, never the transcript. A stage-aware guard keeps the care sequence safe and on-policy.
 - Telephony and speech are traits with mock implementations, so the demo never depends on a live network.
 - The routing graph is a database table, not a hardcoded tree, because menus rot.
 
 ## Commands
 
 ```bash
-cargo test --workspace          # 238 tests, 7 database tests ignored
+cargo test --workspace          # 244 tests, 7 database tests ignored
 cargo run -p seedha-demo        # two-agent orb demo on http://localhost:8080
 cargo run -p seedha-worker      # routing preview
 just db                         # Postgres 16 on localhost:5433

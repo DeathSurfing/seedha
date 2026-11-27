@@ -16,11 +16,11 @@ The business is per-call routing, not a cut of a refund. Start with Airtel broad
 
 ### Works
 
-- `seedha-core` has 160 tests across routing, menu parsing, the turn classifier, the leg state machine, the human detector, the call belief, the plan, the guard, the fast path, the ask registry, the brief, outcome extraction, consent, department verification, and the navigation eval.
+- `seedha-core` has 161 tests across routing, menu parsing, the turn classifier, the leg state machine, the human detector, the call belief, the plan, the guard, the fast path, the ask registry, the brief, outcome extraction, consent, department verification, and the navigation eval.
 - `seedha-adapters` and `seedha-worker` have 40 tests across the mock telephony and speech contracts, the Twilio and Sarvam adapters, the leg runner, the supervisor, the event writer, and the replay. The Airtel trace replays to 3 legs, 2 humans, first human at 90 s, one transfer, and zero wrong departments.
-- `seedha-demo` has 27 tests, serves the two-agent orb view at `http://localhost:8080`, runs the whole Airtel scenario, and streams events over SSE. It serves four fixed clips from `GET /audio/{file}` and generated replies from `GET /audio/generated/{file}`, with flat `.wav` name checks on both.
+- `seedha-demo` has 31 tests, serves the two-agent orb view at `http://localhost:8080`, runs the whole Airtel scenario, and streams events over SSE. It serves four fixed clips from `GET /audio/{file}` and generated replies from `GET /audio/generated/{file}`, with flat `.wav` name checks on both. The view opens on the request intake, shows the request in a strip, draws the IVR keypad with the current menu digits, and keeps the full call plus the IVR path in a transcript drawer.
 - The technical leg plays four fixed Piper WAV clips from `assets/audio/`: the disclosure, the root IVR, the technical IVR, and the hold. `clips.json` holds their transcript and durations; the browser plays them through one `<audio>` element. The fixed menu lines were transcribed with `Qwen3-ASR-0.6B` on llama.cpp; `assets/audio/asr.json` holds that output.
-- Priya and the caller are both generated at runtime with `qwen3.5-9b`, one call per turn, and synthesized with Piper into `reply-<uuid>.wav`. Priya uses Kathleen, the caller uses Danny. Each call sees only its own last line and the other side's last line; neither prompt receives the transcript or the other side's instructions. Priya's policy is an ordered rule table in her prompt, not hidden orchestrator state. The first run on that design produced all 11 conversation turns from the model with no guard fallback.
+- Priya and the caller are both generated at runtime with `qwen3.5-9b`, one call per turn, and synthesized with Piper into `reply-<uuid>.wav`. Priya uses Kathleen, the caller uses Danny. The orchestrator advances a seven-step care stage and gives each side its next move. Each agent sees its own previous line, the other side's last line, and that move. The caller also gets the request and its static facts. Neither prompt receives the transcript or the other side's instructions. The final run produced all 11 conversation turns from the model with no guard fallback.
 - The caller guard rejects invented long numbers, promises, OTPs, carrier actions, department repeats, and complaint IDs before Priya gives one. The care guard rejects early complaint IDs or visit dates, OTP requests, refunds, human claims, invented complaint IDs, and off-sequence turns. A rejected turn speaks the safe fallback and the transcript shows `guard`.
 - `spoken_form` makes Piper read long digit runs one digit at a time. The phone and complaint ID are digit-by-digit; dates and times stay natural. The transcript keeps the normal form.
 - The orb stage uses a Web Audio analyser only while a clip plays. The active orb pulses, the IVR pill pulses during the recorded IVR and hold, Priya lights at `human`, the arc flows at `bridged`, and the result card rises at `outcome`. The page is one offline HTML file with no CDN or React.
@@ -29,12 +29,12 @@ The business is per-call routing, not a cut of a refund. Start with Airtel broad
 - The API verifies the department in a real exchange, bridges the user only after confirmation, plays the brief, and captures the complaint id and promise date. A wrong department gets one transfer, then an escalation.
 - Postgres has the seven-table schema, the Airtel seed with five broadband outage entry points, a `PostgresStore` that ranks by the observed p50 wait, and the consent fields from migration 0003. Seven integration tests run with `just test-db`.
 - The Twilio and Sarvam adapters are behind transport traits with fakes and a recorded Sarvam cassette. The tests never touch the network. The Twilio adapter resolves the opaque graph channel to an E.164 number through its config.
-- The two-agent demo was verified end to end on this PC with llama.cpp and `qwen3.5-9b`: 56 events and 11 generated conversation turns, all from `llama.cpp:qwen3.5-9b` at 0.4 s to 0.7 s, with no guard fallback. Priya and the caller alternated, the complaint ID was not given before the visit agreement, and the outcome was AIRTEL-4821, 29 Nov 6 pm, 30 Nov 11 am, zero wait, zero transfers.
-- The orb page was checked in Chromium at 1280x800 and 390px with no horizontal overflow and no console errors. The first clip played with the assistant orb at analyser level 0.52, Priya lit at `human`, the status reached every phase through BRIDGED and CALL ENDED, and the result card appeared. Screenshots are in the session temp folder.
+- The two-agent demo was verified end to end on this PC with llama.cpp and `qwen3.5-9b`. A full call takes about 102 s (101.7 s measured). The transcript has 15 turns: four recorded and 11 generated, all from `llama.cpp:qwen3.5-9b` at 0.3 s to 0.7 s, with zero `guard` badges. Priya and the caller alternated, the complaint ID was not given before the visit agreement, and the outcome was AIRTEL-4821, 29 Nov 6 pm, 30 Nov 11 am, zero wait, zero transfers. The median gap between generated lines is 0.38 s to 0.39 s, and the range is 0.35 s to 0.43 s across the final runs.
+- The orb page was checked in Chromium at 1280x800 and 390x844 with no horizontal overflow and no console errors. The keypad showed the current menu digits and pressed 2 at the root and technical menus, then hid at hold. The active orb pulsed on the first clip, Priya lit at `human`, the status reached BRIDGED and CALL ENDED, and the result card showed `AIRTEL-4821`. Screenshots: `final-intake-1280.png`, `final-ivr-root-1280.png`, `final-ivr-technical-1280.png`, `final-stage-1280.png`, `final-result-1280.png`, `final-drawer-1280.png`, and the matching `-390` files in the session temp folder.
 - The model client speaks the OpenAI-compatible API at `/v1/chat/completions`, reads the loaded model from `/v1/models`, constrains the menu digit with a JSON schema, and constrains both conversation replies and Priya's replies to `{"reply": string}`. It falls back to the scripted model when llama.cpp is unreachable.
 - llama.cpp build `b12814` (Windows CUDA 12.4) is installed at `C:\Users\vikk\llama.cpp\b12814` and detects the 4080 with 15,061 MiB free.
 - The compose file and the `Containerfile` exist and the YAML validates. The compose file no longer has an Ollama service.
-- The entire workspace compiles with `cargo check --workspace`.
+- The entire workspace compiles with `cargo check --workspace`. All 244 tests pass, and clippy with `-D warnings` and `cargo fmt --all -- --check` are clean.
 
 ### Not done yet
 
@@ -48,7 +48,7 @@ The business is per-call routing, not a cut of a refund. Start with Airtel broad
 - The API emits `human_detected`, then `verified` only after the department reply. A wrong department gets one transfer, then an escalation.
 - The API still uses the mock telephony and speech adapters. The Twilio and Sarvam adapters are library code with cassettes; the disclosure and dial gate are in the runner. Twilio audio playback needs a public clip URL or Media Streams; the adapter currently plays text clips through `<Say>` and maps the channel to an E.164 number through its config.
 - The full agent loop in `seedha-core` is not wired into `seedha-demo`. The demo calls the two model endpoints directly, and its call sequence is fixed even though both agents' turns are generated.
-- The SSE endpoint replays history on every connection. A refresh mid-demo rebuilds the orbs, captions, history, and result from the `started` reset. Audio stays silent until Replay is pressed, because the browser needs a gesture.
+- The SSE endpoint replays history only while a call is running. A refresh mid-demo rebuilds the orbs, captions, history, and result from the `started` reset. Audio stays silent until Replay is pressed, because the browser needs a gesture. A refresh after the call ends shows the intake and does not rebuild the last result.
 
 ## The one command
 
@@ -64,9 +64,9 @@ podman machine start
 podman compose -f deploy/podman-compose.yml up --build -d
 ```
 
-Open `http://localhost:8080` and press **Start**. The technical leg plays the fixed disclosure, IVR, and hold. Priya and the caller are both generated by llama.cpp and spoken with Piper. The footer says "Recorded IVR and hold. Generated care agent and assistant. No live call is placed."
+Open `http://localhost:8080`. The page opens on the request intake with a sample Airtel broadband prompt. Edit it or keep it, then press **Connect the agent**. The technical leg plays the fixed disclosure, IVR, and hold. Priya and the caller are both generated by llama.cpp and spoken with Piper. The request strip keeps the prompt visible, and the IVR keypad shows the digits the technical leg presses. The footer says "Recorded IVR and hold. Generated care agent and assistant. No live call is placed."
 
-If llama.cpp is not running, the app prints `llama.cpp not reachable ... using the scripted model` and the UI badge shows `scripted`. The demo still runs.
+If llama.cpp is not running, the app prints `llama.cpp not reachable ... using the scripted model` and the UI badge shows `scripted`. The demo still runs. The final model-down run produced 15 turns, 11 scripted, zero `guard` badges, and `AIRTEL-4821` in 95 s. If Piper is missing or fails, the page speaks the generated text with browser speech synthesis. The final Piper-down run produced 15 turns, 11 spoken by the browser, zero `guard` badges, and `AIRTEL-4821` in 114 s. Screenshots: `final-scripted-1280.png`, `final-scripted-drawer-1280.png`, `final-nopiper-1280.png`, and `final-nopiper-drawer-1280.png` in the session temp folder.
 
 Stop it with:
 
@@ -150,7 +150,7 @@ The demo must run with the network disconnected.
 - [ ] The demo completes with the network cable pulled.
 - [ ] The fallback scripted model works if llama.cpp is stopped.
 
-The fixed clips are served by the demo binary from `assets/audio/`. Both conversation agents are synthesized locally by Piper, Priya with Kathleen and the caller with Danny, and served from `/audio/generated/`. `spoken_form` reads long digit runs one digit at a time. If Piper is missing or fails, the page speaks the text with browser speech synthesis. The first clip starts on the Start click, which gives the browser its playback gesture. A refresh mid-demo replays state silently until Replay is pressed. No live call is placed.
+The fixed clips are served by the demo binary from `assets/audio/`. Both conversation agents are synthesized locally by Piper, Priya with Kathleen and the caller with Danny, and served from `/audio/generated/`. `spoken_form` reads long digit runs one digit at a time. If Piper is missing or fails, the page speaks the text with browser speech synthesis. The first clip starts on the Connect click, which gives the browser its playback gesture. A refresh mid-demo replays state silently until Replay is pressed. No live call is placed.
 
 ## What to build next
 
@@ -163,7 +163,7 @@ The agreed scope is the full architecture plan, delivered as stacked phase PRs, 
 5. **Phase 5 is done.** The Twilio and Sarvam adapters are behind transport traits with fakes and a recorded cassette. Consent is persisted in migration 0003. No live calls or cloud transcriptions are placed.
 6. **Phase 6A is done.** The runner verifies the department, plays the disclosure, bridges the user, plays the brief, and captures the outcome. The live view shows verified, brief, bridged, and outcome. Phase 6B is the ask-user channel.
 7. **Phase 7.** Add the metrics, the eval report, and the rate limits.
-7. **Phase 8, local only.** Add the Caddy container if it is useful locally. Do not deploy to a public domain. The technical-leg IVR WAVs are generated. Record the fallback video.
+8. **Phase 8, local only.** Add the Caddy container if it is useful locally. Do not deploy to a public domain. The technical-leg IVR WAVs are generated. Record the fallback video.
 
 Do not add GitHub Actions. The repo is private, the user chose local gates, and `just test`, `just clippy`, and `just fmt` are the checks.
 
@@ -187,7 +187,7 @@ Do not add GitHub Actions. The repo is private, the user chose local gates, and 
 
 **The fixed test IVR is ours.** The technical leg uses four WAVs generated with Piper: the disclosure, the root IVR, the technical IVR, and the hold. The fixed transcript comes from `clips.json`, and the menu lines were transcribed with `Qwen3-ASR-0.6B` on llama.cpp. The footer says "Recorded IVR and hold. Generated care agent and assistant. No live call is placed." It never claims a real Airtel call.
 
-**Both conversation agents are generated, not recorded.** The demo runs a turn-based loop with a caller model and a care model. Each call gets only the other side's last line plus its own static persona and facts. The caller gets the mobile, issue, symptom, restart, ask, and role. Priya gets her own policy. Neither sees the transcript or the other side's instructions. Both replies are constrained to `{"reply": string}`, guarded, and spoken with Piper. Rejected turns speak the safe fallback and show `guard`. A stage-aware care guard keeps the sequence on policy when the 9B repeats a question.
+**Both conversation agents are generated, not recorded.** The demo runs a turn-based loop with a caller model and a care model. The orchestrator advances a seven-step care stage and gives each side its next move. Each agent sees its own previous line, the other side's last line, and that move. The caller also gets the request and its static facts. Neither sees the transcript or the other side's instructions. Both replies are constrained to `{"reply": string}`, guarded, and spoken with Piper. Rejected turns speak the safe fallback and show `guard`. A stage-aware care guard keeps the sequence on policy when the 9B repeats a question.
 
 **Long numbers are spelled for speech.** `spoken_form` splits digit runs of four or more, so the mobile and complaint ID are digit-by-digit. Dates, times, and short numbers stay natural. The transcript keeps the normal form.
 
@@ -224,20 +224,20 @@ seedha/
     0002_seed_airtel.sql          Airtel and five broadband outage entry points
     0003_consent.sql              consent grant, recording flag, and grant time
   crates/
-    seedha-core/                  domain, routing, menu, leg machine, agent (160 tests)
+    seedha-core/                  domain, routing, menu, leg machine, agent (161 tests)
     seedha-adapters/              telephony, speech, Twilio, Sarvam, store, mocks, PostgresStore (29 tests, 7 DB tests)
     seedha-api/                   request API, SSE, graph routes, runtime, live view (12 tests)
     seedha-worker/                leg runner, supervisor, writer, replay, migrate (11 tests)
-    seedha-demo/                  the two-agent orb demo (26 tests)
+    seedha-demo/                  the two-agent orb demo (31 tests)
       src/main.rs                 axum server, SSE, fixed and generated audio routes, orb page test
       src/state.rs                in-memory event bus
       src/events.rs               the event schema
       src/model.rs                llama.cpp client, caller and care conversations, scripted fallback
       src/script.rs               the fixed call sequence, two-agent loop, guards, stage policy
       src/tts.rs                  Piper synthesis, voice selection, spoken_form, WAV duration parsing
-      src/ui.html                 the two-orb stage and transcript drawer
+      src/ui.html                 the request intake, two-orb stage, IVR keypad, and transcript drawer
   assets/
-    audio/                        one Piper-generated test IVR
+    audio/                        four fixed Piper clips and the generated-reply route
       clips.json                  four fixed clip ids, files, speakers, text, durations
       asr.json                    the Qwen3-ASR 0.6B transcript used for the check
       *.wav                       four fixed clips
@@ -255,24 +255,30 @@ seedha/
 ## Git history
 
 ```text
-8fa80fa fix: pin the demo trace legs to the seeded channels
-ee00c4f feat: add graph admin
-602bd13 feat: add the sse stream
-e161546 feat: add request creation and runtime
-1ceb01b feat: stream call events from the leg runner
-595af0d feat: add store reads for the api
-6d577b8 docs: record the orchestrator status
-e21ac26 fix: reset the menu dedupe on press and widen the model timeout
-f4d7fcf feat: add trace replay
-dacf747 feat: add event writer
-47f3333 feat: add request supervisor
-0d442ac feat: add leg runner
-06f2387 feat: add mock speech
-b6b3c65 feat: add mock telephony
+42bf80b fix: keep the running call visible and hidden panels unfocusable
+c1e1357 fix: prepare the next voice turn while the current line plays
+5cdae97 fix: open the call as a short first-person request
+67c5815 chore: remove demo slop
+563583f fix: drive both agents from the request and their call stage
+e1adb1a feat: stage the request intake, call strip, and IVR keypad
+cc42a33 docs: record the all-model two-agent run
+02060b9 feat: make the bridge arc and history strip legible
+335faed fix: keep each agent on its own last line
+2e16981 fix: extract a complaint id after a raised complaint
+9f5f8f9 docs: record the two-agent stage
+8132f79 feat: add the two-orb call stage
+f93a302 feat: run the conversation turn by turn
+e26b065 feat: add the care agent conversation
+1e8f273 docs: record the generated conversation
+294f427 feat: generate and speak the care replies
+9ad76d4 feat: add the assistant conversation model
+54cee06 fix: use the qwen3-asr transcript and label the losing legs
+3c40bee docs: record the recorded demo
+b6df8d4 feat: play the recorded call in the demo view
 ```
 
-The llama.cpp switch follows this file.
+The branch sits on `feat/verification` at `7c5078a`. The stack merges #1 through #9.
 
 ## The demo script, in one paragraph
 
-Open the page. Press Start. Two orbs float on a dark stage. The technical leg plays the fixed disclosure, root menu, technical menu, and hold; the IVR pill pulses during the recorded audio. The root goes to the strategist; the technical menu is a fast-path hit. Retention and general care navigate with text prompts and stall in hold. Priya lights up at `human`. Priya and the caller alternate, one model call per turn, each seeing only the other side's last line plus its own static persona and facts. Their replies are guarded, spoken with Piper, and shown with source and latency badges. Long digits are spelled for speech. The status moves through VERIFIED, BRIDGED, and OUTCOME. The losing legs are cancelled. `extract_outcome` reads Priya's final line, and the result card shows the complaint ID, the engineer date, zero wait, and zero transfers. Say the line: "An hour of your life, back. Forty-nine rupees."
+Open the page. Press Start and connect the sample request, or edit it first. Two orbs float on a dark stage. The request strip keeps the prompt visible. The technical leg plays the fixed disclosure, root menu, technical menu, and hold; the IVR pill pulses during the recorded audio, and the keypad presses 2 at the root and technical menus. The root goes to the strategist; the technical menu is a fast-path hit. Retention and general care navigate with text prompts and stall in hold. Priya lights up at `human`. The orchestrator advances a seven-step care stage and gives each side its next move. Priya and the caller alternate, one model call per turn, each seeing its own previous line, the other side's last line, and that move. Their replies are guarded, spoken with Piper, and shown with source and latency badges. Long digits are spelled for speech. The status moves through VERIFIED, BRIDGED, and OUTCOME. The losing legs are cancelled. `extract_outcome` reads Priya's final line, and the result card shows the complaint ID, the engineer date, zero wait, and zero transfers. Say the line: "An hour of your life, back. Forty-nine rupees."
