@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 pub mod mock;
 pub mod trace;
+pub mod twilio;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]

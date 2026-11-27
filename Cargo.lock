@@ -1487,6 +1487,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "chrono",
+ "reqwest",
  "seedha-core",
  "serde",
  "serde_json",
