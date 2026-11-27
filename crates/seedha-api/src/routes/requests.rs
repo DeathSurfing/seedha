@@ -42,6 +42,7 @@ pub struct RequestView {
     pub request: Request,
     pub plan: RoutePlan,
     pub legs: Vec<LegView>,
+    pub brief: Option<String>,
     pub outcome: Option<Outcome>,
 }
 
@@ -155,6 +156,7 @@ pub async fn get_one(
 
     let runtime = state.runtimes.get(id);
     let outcome = outcome.or_else(|| runtime.as_ref().and_then(|runtime| runtime.outcome()));
+    let brief = runtime.as_ref().and_then(|runtime| runtime.brief());
 
     let (plan, legs) = match runtime {
         Some(runtime) => (
@@ -195,6 +197,7 @@ pub async fn get_one(
         request,
         plan,
         legs,
+        brief,
         outcome,
     }))
 }

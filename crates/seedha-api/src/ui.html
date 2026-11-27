@@ -163,6 +163,8 @@
   .sub { font-family: var(--mono); font-size: 10px; color: var(--dim); overflow-wrap: anywhere; }
 
   .log-panel { margin-top: 14px; }
+  .brief-panel { margin-top: 14px; }
+  .brief-text { margin: 0; font-size: 15px; line-height: 1.5; color: var(--text); }
   .outcome-panel { margin-top: 14px; border-color: rgba(63,185,80,0.35); }
   .outcome-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; }
   .outcome-grid .label { display: block; margin-bottom: 5px; }
@@ -278,6 +280,14 @@
           <div class="note" id="request-note" hidden></div>
         </section>
       </div>
+
+      <section class="panel brief-panel" id="brief-panel" hidden aria-labelledby="brief-title">
+        <div class="panel-head">
+          <h2 id="brief-title">Call brief</h2>
+          <span class="pill" data-tone="human">played before the bridge</span>
+        </div>
+        <p class="brief-text" id="brief-text"></p>
+      </section>
 
       <section class="panel outcome-panel" id="outcome-panel" hidden aria-labelledby="outcome-title">
         <div class="panel-head">
@@ -736,6 +746,16 @@
       hint.textContent = state.plan.length + " entry points ranked. " + dialed + " dialed in parallel.";
     }
 
+    function renderBrief(text) {
+      const panel = $("brief-panel");
+      if (!text) {
+        panel.hidden = true;
+        return;
+      }
+      $("brief-text").textContent = text;
+      panel.hidden = false;
+    }
+
     function renderOutcome(outcome) {
       const panel = $("outcome-panel");
       if (!outcome) {
@@ -872,6 +892,11 @@
           record.detail = "Bridged. You are with " + (data.department || record.department) + ".";
           break;
         }
+        case "brief": {
+          renderBrief(data.text);
+          record.detail = "Brief played to you before the bridge.";
+          break;
+        }
         case "outcome": {
           renderOutcome(data.outcome || data);
           record.detail = "Outcome captured. The complaint id and promise date are on the card.";
@@ -903,6 +928,7 @@
       $("request-id").textContent = view.request.id;
       renderPlan(view.plan ? view.plan.entries : []);
       renderLegs(legs, false);
+      renderBrief(view.brief);
       renderOutcome(view.outcome);
       setStatus(view.request.status);
 
@@ -1050,6 +1076,8 @@
       setStatus(null);
       hide($("request-error"));
       hide($("request-note"));
+      hide($("brief-panel"));
+      $("brief-text").textContent = "";
       hide($("outcome-panel"));
       $("outcome-id").textContent = "unknown";
       $("outcome-date").textContent = "unknown";

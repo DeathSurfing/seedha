@@ -90,12 +90,18 @@ async fn leg_b_wins_at_ninety_seconds_and_cancels_a_and_c() {
     assert_eq!(users.len(), 1);
     assert_eq!(users[0].1, "+919812345678");
     let clips = telephony.spoken_clips(&users[0].0);
-    assert_eq!(clips.len(), 1);
+    assert_eq!(clips.len(), 2);
     assert_eq!(clips[0].bytes, disclosure().as_bytes());
+    assert_eq!(
+        clips[1].bytes,
+        b"Airtel broadband outage. Broadband technical. Ask for a line test and a credit note."
+            .to_vec()
+    );
 
     let LegOutcome::Bridged {
         entry,
         elapsed_s,
+        brief,
         outcome,
         ..
     } = result.winner.clone().expect("a winner")
@@ -105,6 +111,12 @@ async fn leg_b_wins_at_ninety_seconds_and_cancels_a_and_c() {
 
     assert_eq!(entry.channel, "b");
     assert_eq!(elapsed_s, 92);
+    assert_eq!(
+        brief.as_deref(),
+        Some(
+            "Airtel broadband outage. Broadband technical. Ask for a line test and a credit note."
+        )
+    );
     assert_eq!(
         outcome.and_then(|outcome| outcome.complaint_id),
         Some("AIRTEL-4821".into())

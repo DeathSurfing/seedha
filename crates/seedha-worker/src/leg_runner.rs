@@ -6,9 +6,10 @@ use seedha_adapters::model::ModelClient;
 use seedha_adapters::speech::{Speech, Voice};
 use seedha_adapters::telephony::{AudioChunk, LegHandle, Telephony, TelephonyEvent};
 use seedha_core::{
-    classify_department_reply, classify_turn, consent_gate, extract_outcome, fast_path, parse_menu,
-    AgentOutcome, CallAgent, ConsentRecord, Decision, EndReason, EntryPoint, EscalationLevel, Goal,
-    LegAction, LegEvent, LegState, LegStateMachine, Menu, Outcome, TurnKind, Verification,
+    classify_department_reply, classify_turn, consent_gate, extract_outcome, fast_path,
+    generate_brief, parse_menu, AgentOutcome, CallAgent, ConsentRecord, Decision, EndReason,
+    EntryPoint, EscalationLevel, Field, Goal, LegAction, LegEvent, LegState, LegStateMachine, Menu,
+    Outcome, TurnKind, Verification,
 };
 use serde_json::{json, Value};
 use tokio::sync::{broadcast, mpsc};
@@ -37,6 +38,7 @@ pub enum LegOutcome {
         leg: LegHandle,
         entry: EntryPoint,
         elapsed_s: u32,
+        brief: Option<String>,
         outcome: Option<Outcome>,
     },
     Escalated {
@@ -247,6 +249,7 @@ impl LegRunner {
             verification: VerificationState::AwaitingHuman,
             bridged_at_s: None,
             today,
+            brief: None,
             outcome: None,
             outcome_transcript: String::new(),
         }
@@ -289,6 +292,7 @@ struct ActiveLeg {
     verification: VerificationState,
     bridged_at_s: Option<u32>,
     today: NaiveDate,
+    brief: Option<String>,
     outcome: Option<Outcome>,
     outcome_transcript: String,
 }
@@ -777,6 +781,32 @@ impl ActiveLeg {
                     return Some(self.failed("bridge action without a user leg"));
                 };
 
+                let complaint_id = self
+                    .agent
+                    .belief()
+                    .fact(&Field::ComplaintId)
+                    .map(str::to_string);
+                let brief = generate_brief(
+                    &self.agent.belief().goal,
+                    &self.entry.department,
+                    complaint_id.as_deref(),
+                    &self.entry.ask_template,
+                );
+                self.brief = Some(brief.clone());
+                self.emit(
+                    CallEventKind::Brief,
+                    json!({
+                        "text": &brief,
+                        "department": &self.entry.department,
+                        "complaint_id": complaint_id,
+                        "state": self.machine.state(),
+                    }),
+                );
+
+                if let Err(error) = self.speak_to(&user_leg, &brief).await {
+                    return Some(self.failed(error));
+                }
+
                 if let Err(error) = self.telephony.bridge(&self.handle, &user_leg).await {
                     return Some(self.failed(error.to_string()));
                 }
@@ -812,6 +842,10 @@ impl ActiveLeg {
     }
 
     async fn speak(&self, text: &str) -> Result<(), String> {
+        self.speak_to(&self.handle, text).await
+    }
+
+    async fn speak_to(&self, handle: &LegHandle, text: &str) -> Result<(), String> {
         let clip = self
             .speech
             .synthesize(text, Voice::default())
@@ -819,7 +853,7 @@ impl ActiveLeg {
             .map_err(|error| error.to_string())?;
 
         self.telephony
-            .speak(&self.handle, clip)
+            .speak(handle, clip)
             .await
             .map_err(|error| error.to_string())
     }
@@ -848,6 +882,7 @@ impl ActiveLeg {
             leg: self.handle,
             entry: self.entry.clone(),
             elapsed_s: self.elapsed_s(),
+            brief: self.brief.clone(),
             outcome: self.outcome.clone(),
         }
     }

@@ -127,12 +127,18 @@ async fn the_runner_verifies_the_department_and_bridges() {
         leg,
         entry,
         elapsed_s,
+        brief,
         outcome,
     } = outcome
     else {
         panic!("expected a bridge, got {outcome:?}");
     };
 
+    let brief = brief.expect("a generated brief");
+    assert_eq!(
+        brief,
+        "Airtel broadband outage. Broadband technical. Ask for a line test and a credit note."
+    );
     assert_eq!(elapsed_s, 92);
     assert_eq!(entry.channel, "b");
     assert_eq!(entry.department, "broadband technical");
@@ -145,6 +151,11 @@ async fn the_runner_verifies_the_department_and_bridges() {
     assert_eq!(
         telephony.spoken_clips(&leg)[0].bytes,
         b"Am I through to the broadband technical team?".to_vec()
+    );
+    assert_eq!(
+        telephony.spoken_clips(&user)[0].bytes,
+        brief.as_bytes(),
+        "the user hears the brief before joining"
     );
 }
 
@@ -221,6 +232,7 @@ async fn the_runner_streams_ordered_events_to_the_request() {
     );
     assert!(kinds.contains(&CallEventKind::HumanDetected));
     assert!(kinds.contains(&CallEventKind::Verified));
+    assert!(kinds.contains(&CallEventKind::Brief));
     assert!(kinds.contains(&CallEventKind::Bridged));
     assert!(kinds.contains(&CallEventKind::Outcome));
     assert!(!kinds.contains(&CallEventKind::Ended));
@@ -246,6 +258,15 @@ async fn the_runner_streams_ordered_events_to_the_request() {
     assert_eq!(
         verified.payload["reply"],
         "Yes, this is Priya from broadband technical. How can I help?"
+    );
+
+    let brief = records
+        .iter()
+        .find(|record| record.kind == CallEventKind::Brief)
+        .expect("a brief event");
+    assert_eq!(
+        brief.payload["text"],
+        "Airtel broadband outage. Broadband technical. Ask for a line test and a credit note."
     );
 
     let outcome = records

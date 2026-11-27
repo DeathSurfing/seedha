@@ -538,6 +538,10 @@ async fn the_event_stream_is_ordered_and_resumes() {
 
     assert_eq!(finished["outcome"]["complaint_id"], "AIRTEL-4821");
     assert_eq!(finished["outcome"]["promised_at"], "2026-11-29");
+    assert_eq!(
+        finished["brief"],
+        "Airtel broadband outage. Broadband technical. Ask for a line test and a credit note."
+    );
 
     store.clear_outcome(Uuid::parse_str(&id).expect("the request id"));
     let (status, view) = call(&app, Method::GET, &format!("/api/requests/{id}"), None).await;
@@ -545,6 +549,10 @@ async fn the_event_stream_is_ordered_and_resumes() {
     assert_eq!(
         view["outcome"]["complaint_id"], "AIRTEL-4821",
         "the request view must fall back to the runtime outcome"
+    );
+    assert_eq!(
+        view["brief"],
+        "Airtel broadband outage. Broadband technical. Ask for a line test and a credit note."
     );
 
     let (status, body) = call(
@@ -578,12 +586,22 @@ async fn the_event_stream_is_ordered_and_resumes() {
         "hold",
         "human_detected",
         "verified",
+        "brief",
         "bridged",
         "outcome",
         "ended",
     ] {
         assert!(kinds.contains(&kind), "missing {kind} in {kinds:?}");
     }
+
+    let brief = events
+        .iter()
+        .find(|event| event["kind"] == "brief")
+        .expect("a brief event");
+    assert_eq!(
+        brief["data"]["text"],
+        "Airtel broadband outage. Broadband technical. Ask for a line test and a credit note."
+    );
 
     let outcome = events
         .iter()

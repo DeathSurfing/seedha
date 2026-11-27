@@ -145,6 +145,7 @@ pub struct RequestRuntime {
     pub cancel: CancellationToken,
     legs: Mutex<Vec<LegView>>,
     status: Mutex<RequestStatus>,
+    brief: Mutex<Option<String>>,
     outcome: Mutex<Option<Outcome>>,
 }
 
@@ -172,12 +173,17 @@ impl RequestRuntime {
             cancel: CancellationToken::new(),
             legs: Mutex::new(legs),
             status: Mutex::new(RequestStatus::Queued),
+            brief: Mutex::new(None),
             outcome: Mutex::new(None),
         }
     }
 
     pub fn legs(&self) -> Vec<LegView> {
         self.legs.lock().expect("runtime legs").clone()
+    }
+
+    pub fn brief(&self) -> Option<String> {
+        self.brief.lock().expect("runtime brief").clone()
     }
 
     pub fn outcome(&self) -> Option<Outcome> {
@@ -229,6 +235,12 @@ impl RequestRuntime {
                     }
                     _ => {}
                 }
+            }
+        }
+
+        if record.kind == CallEventKind::Brief {
+            if let Some(text) = record.payload.get("text").and_then(Value::as_str) {
+                *self.brief.lock().expect("runtime brief") = Some(text.to_string());
             }
         }
 
