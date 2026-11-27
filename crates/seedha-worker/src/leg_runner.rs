@@ -1,4 +1,3 @@
-use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -16,7 +15,9 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 const DIAL_TIMEOUT: Duration = Duration::from_secs(30);
-const MODEL_TIMEOUT: Duration = Duration::from_millis(800);
+// The measured 4B p95 is 814 ms and the 9B p95 is 1468 ms. 1500 ms leaves
+// room for the slower model without stretching the IVR's five-second window.
+const MODEL_TIMEOUT: Duration = Duration::from_millis(1500);
 const TICK: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, PartialEq)]
@@ -165,7 +166,6 @@ impl LegRunner {
             machine,
             agent: CallAgent::new(goal),
             events,
-            seen_menus: BTreeSet::new(),
             last_menu_prompt: None,
             last_at_ms: 0,
             started: time::Instant::now(),
@@ -186,7 +186,6 @@ struct ActiveLeg {
     machine: LegStateMachine,
     agent: CallAgent,
     events: broadcast::Receiver<TelephonyEvent>,
-    seen_menus: BTreeSet<String>,
     last_menu_prompt: Option<String>,
     last_at_ms: u64,
     started: time::Instant,
@@ -219,6 +218,7 @@ impl ActiveLeg {
                 }
                 Wake::Tick => {
                     let elapsed_s = self.elapsed_s();
+                    self.agent.tick(1);
                     let actions = self.machine.on_event(LegEvent::Tick { elapsed_s });
                     if let Some(outcome) = self.execute_actions(actions).await {
                         return outcome;
@@ -337,18 +337,16 @@ impl ActiveLeg {
         let fingerprint = menu.fingerprint();
         let mut proposed = None;
 
-        if !self.seen_menus.contains(&fingerprint) {
+        if !self.agent.seen_menus().contains(&fingerprint) {
             proposed = fast_path(
                 &goal_text(&self.agent.belief().goal),
                 menu,
-                &self.seen_menus,
+                self.agent.seen_menus(),
             );
 
             if proposed.is_none() {
                 proposed = self.ask_model(menu).await;
             }
-
-            self.seen_menus.insert(fingerprint);
         }
 
         let outcome = self
@@ -357,7 +355,9 @@ impl ActiveLeg {
         self.apply_agent_outcome(outcome, &TurnKind::Menu).await
     }
 
-    async fn ask_model(&self, menu: &Menu) -> Option<Decision> {
+    async fn ask_model(&mut self, menu: &Menu) -> Option<Decision> {
+        self.agent.note_model_call();
+
         match time::timeout(
             MODEL_TIMEOUT,
             self.model.decide(self.agent.belief(), Some(menu)),
@@ -450,6 +450,7 @@ impl ActiveLeg {
                 if let Err(error) = self.press(digit).await {
                     return Some(self.failed(error));
                 }
+                self.last_menu_prompt = None;
                 None
             }
             LegAction::PressSequence { digits, gap_ms } => {
@@ -463,6 +464,7 @@ impl ActiveLeg {
                         time::sleep(Duration::from_millis(u64::from(gap_ms))).await;
                     }
                 }
+                self.last_menu_prompt = None;
                 None
             }
             LegAction::Speak(text) => {

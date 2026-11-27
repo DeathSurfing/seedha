@@ -7,7 +7,7 @@ use seedha_worker::replay::replay;
 #[tokio::main]
 async fn main() -> ExitCode {
     let Some(path) = std::env::args().nth(1) else {
-        eprintln!("usage: replay <trace.jsonl> [speed]");
+        eprintln!("usage: replay <trace.jsonl> [speed, default 1000]");
         return ExitCode::from(2);
     };
 
@@ -19,7 +19,7 @@ async fn main() -> ExitCode {
                 return ExitCode::from(2);
             }
         },
-        None => 1.0,
+        None => 1000.0,
     };
 
     let jsonl = match std::fs::read_to_string(&path) {

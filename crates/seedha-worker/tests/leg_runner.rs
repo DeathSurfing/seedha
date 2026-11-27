@@ -96,3 +96,32 @@ async fn the_runner_navigates_one_leg_to_a_human() {
     assert_eq!(telephony.pressed_digits(&leg), vec!['2']);
     assert_eq!(model.prompts(), vec![MENU_PROMPT]);
 }
+
+const REPEAT_TRACE: &str = r#"{"leg":"a","at_ms":500,"kind":"answered"}
+{"leg":"a","at_ms":1000,"kind":"prompt","text":"For billing press 1. For broadband plans press 2. For an agent press 0.","options":[{"digit":"1","label":"billing"},{"digit":"2","label":"broadband plans"},{"digit":"0","label":"an agent"}]}
+{"leg":"a","at_ms":2000,"kind":"media","text":"For billing press 1. For broadband plans press 2. For an agent press 0.","speech":1.0,"music":0.0}
+{"leg":"a","at_ms":3000,"kind":"ended","reason":"completed"}
+"#;
+
+#[tokio::test]
+async fn a_repeated_menu_after_a_press_is_not_ignored() {
+    let telephony =
+        Arc::new(MockTelephony::from_jsonl("repeat", REPEAT_TRACE, 1_000.0).expect("valid trace"));
+    let model = Arc::new(ScriptedModel::default());
+
+    let outcome = LegRunner::new(
+        Uuid::new_v4(),
+        entry("a", "broadband technical"),
+        telephony.clone(),
+        Arc::new(MockSpeech::new()),
+        model.clone(),
+        CancellationToken::new(),
+    )
+    .run()
+    .await;
+
+    let leg = outcome.leg().expect("a leg");
+
+    assert_eq!(telephony.pressed_digits(&leg), vec!['2', '0']);
+    assert_eq!(model.prompts().len(), 1);
+}
