@@ -6,12 +6,13 @@ The promise is not that the queue disappears. It is that you never sit in it, an
 
 ## Status
 
-The offline demo runs end to end with a live llama.cpp model, and falls back to a scripted model when llama.cpp is not running. 210 tests pass without a database. Seven more Postgres integration tests run against a real database with `just test-db`.
+The offline demo runs end to end with a live llama.cpp model, and falls back to a scripted model when llama.cpp is not running. 220 tests pass without a database. Seven more Postgres integration tests run against a real database with `just test-db`.
 
-- `seedha-core` has 154 passing tests across routing, menu parsing, the turn classifier, the leg state machine, the human detector, the call belief, the plan, the guard, the fast path, the ask registry, the brief, outcome extraction, and consent.
-- `seedha-adapters` and `seedha-worker` have 36 passing tests across the telephony and speech contracts, the Twilio and Sarvam adapters, the leg runner, the supervisor, the event writer, and the trace replay. The replay reports 3 legs, 2 humans, first human at 90 s, one transfer, and zero wrong departments.
+- `seedha-core` has 160 passing tests across routing, menu parsing, the turn classifier, the leg state machine, the human detector, the call belief, the plan, the guard, the fast path, the ask registry, the brief, outcome extraction, consent, and department verification.
+- `seedha-adapters` and `seedha-worker` have 40 passing tests across the telephony and speech contracts, the Twilio and Sarvam adapters, the leg runner, the supervisor, the event writer, and the trace replay. The replay reports 3 legs, 2 humans, first human at 90 s, one transfer, and zero wrong departments.
 - `seedha-api` has 12 passing tests. Nine are route integration tests: consent gating, request creation, the live request view, SSE resume, cancel, and graph list and update.
-- The live view is one offline HTML page served by the API. It has the request form with consent, the plan, three leg cards fed by SSE, the human panel with verification pending, the event log, and the graph admin.
+- The live view is one offline HTML page served by the API. It has the request form with consent, the plan, three leg cards fed by SSE, the human panel that changes from verification pending to verified, the brief, the outcome card, the event log, and the graph admin.
+- The request flow now verifies the department in a real exchange, bridges the user only after confirmation, plays the brief, and captures the complaint id and promise date.
 - The core agent is pure. It owns the belief and returns a decision, a question, or done. The async model call stays in the worker.
 - `seedha-demo` has 8 passing tests. The model client speaks the OpenAI-compatible API, constrains the digit with a JSON schema, and still checks the digit against the menu before it acts.
 - The fast path fires on 38 of the 50 menu fixtures and never picks the wrong digit. The full model-backed eval lands with the worker.
@@ -123,7 +124,7 @@ cargo run -p seedha-api
 
 Open <http://localhost:8080>. The form creates a request, the page opens the SSE stream, and the graph tab lists and edits the entry points. The mock trace is pinned to the three seeded front-line channels. The SSE stream supports `Last-Event-ID`, so a refresh keeps the plan and the event log.
 
-The API emits `human_detected` with the target department. It does not claim the department is verified; that check is phase 5 and 6. The live view says "Verification pending".
+The API emits `human_detected`, then `verified` only after the department reply is classified. The live view shows the verified department, the brief, the bridge, and the outcome. A wrong department gets one transfer, then an escalation.
 
 ## What the demo shows
 
