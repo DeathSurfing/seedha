@@ -5,6 +5,7 @@ pub mod menu;
 pub mod routing;
 pub mod turn;
 
+pub use agent::ask::{AskRegistry, InputType, UserQuestion};
 pub use agent::belief::{Budget, CallBelief, Goal, IvrPosition, Phase, Turn};
 pub use agent::decision::{
     parse_decision, parse_decision_str, Action, Decision, DecisionError, Field, TurnKind,
