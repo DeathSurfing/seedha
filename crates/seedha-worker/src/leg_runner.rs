@@ -1,0 +1,590 @@
+use std::collections::BTreeSet;
+use std::sync::Arc;
+use std::time::Duration;
+
+use chrono::{DateTime, Utc};
+use seedha_adapters::model::ModelClient;
+use seedha_adapters::speech::{Speech, Voice};
+use seedha_adapters::telephony::{AudioChunk, LegHandle, Telephony, TelephonyEvent};
+use seedha_core::{
+    classify_turn, fast_path, parse_menu, AgentOutcome, CallAgent, Decision, EndReason, EntryPoint,
+    EscalationLevel, Goal, LegAction, LegEvent, LegState, LegStateMachine, Menu, TurnKind,
+};
+use tokio::sync::broadcast;
+use tokio::time;
+use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
+
+const DIAL_TIMEOUT: Duration = Duration::from_secs(30);
+const MODEL_TIMEOUT: Duration = Duration::from_millis(800);
+const TICK: Duration = Duration::from_secs(1);
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum LegOutcome {
+    Human {
+        leg: LegHandle,
+        entry: EntryPoint,
+        at: DateTime<Utc>,
+        elapsed_s: u32,
+    },
+    Bridged {
+        leg: LegHandle,
+        entry: EntryPoint,
+        elapsed_s: u32,
+    },
+    Escalated {
+        leg: LegHandle,
+        level: EscalationLevel,
+        elapsed_s: u32,
+    },
+    Ended {
+        leg: LegHandle,
+        reason: EndReason,
+        elapsed_s: u32,
+    },
+    Cancelled {
+        leg: Option<LegHandle>,
+    },
+    Failed {
+        leg: Option<LegHandle>,
+        error: String,
+    },
+}
+
+impl LegOutcome {
+    pub fn leg(&self) -> Option<LegHandle> {
+        match self {
+            Self::Human { leg, .. }
+            | Self::Bridged { leg, .. }
+            | Self::Escalated { leg, .. }
+            | Self::Ended { leg, .. } => Some(*leg),
+            Self::Cancelled { leg } | Self::Failed { leg, .. } => *leg,
+        }
+    }
+
+    pub fn is_human(&self) -> bool {
+        matches!(self, Self::Human { .. })
+    }
+}
+
+pub struct LegRunner {
+    pub request_id: Uuid,
+    pub entry: EntryPoint,
+    pub telephony: Arc<dyn Telephony>,
+    pub speech: Arc<dyn Speech>,
+    pub model: Arc<dyn ModelClient>,
+    pub cancel: CancellationToken,
+    pub user_leg: Option<LegHandle>,
+}
+
+impl LegRunner {
+    pub fn new(
+        request_id: Uuid,
+        entry: EntryPoint,
+        telephony: Arc<dyn Telephony>,
+        speech: Arc<dyn Speech>,
+        model: Arc<dyn ModelClient>,
+        cancel: CancellationToken,
+    ) -> Self {
+        Self {
+            request_id,
+            entry,
+            telephony,
+            speech,
+            model,
+            cancel,
+            user_leg: None,
+        }
+    }
+
+    pub fn with_user_leg(mut self, user_leg: LegHandle) -> Self {
+        self.user_leg = Some(user_leg);
+        self
+    }
+
+    pub async fn run(self) -> LegOutcome {
+        let LegRunner {
+            request_id,
+            entry,
+            telephony,
+            speech,
+            model,
+            cancel,
+            user_leg,
+        } = self;
+
+        let events = telephony.subscribe();
+
+        let dial = tokio::select! {
+            _ = cancel.cancelled() => return LegOutcome::Cancelled { leg: None },
+            result = time::timeout(DIAL_TIMEOUT, telephony.dial(request_id, &entry)) => result,
+        };
+
+        let handle = match dial {
+            Ok(Ok(handle)) => handle,
+            Ok(Err(error)) => {
+                return LegOutcome::Failed {
+                    leg: None,
+                    error: error.to_string(),
+                }
+            }
+            Err(_) => {
+                return LegOutcome::Failed {
+                    leg: None,
+                    error: "dial timed out".into(),
+                }
+            }
+        };
+
+        let machine = LegStateMachine::new()
+            .with_department(entry.department.clone())
+            .with_level(entry.level);
+        let goal = Goal {
+            company: entry.company.clone(),
+            issue: entry.issue_kind.clone(),
+            target_department: entry.department.clone(),
+            desired_outcome: entry.ask_template.clone(),
+        };
+
+        ActiveLeg {
+            entry,
+            telephony,
+            speech,
+            model,
+            cancel,
+            user_leg,
+            handle,
+            machine,
+            agent: CallAgent::new(goal),
+            events,
+            seen_menus: BTreeSet::new(),
+            last_menu_prompt: None,
+            last_at_ms: 0,
+            started: time::Instant::now(),
+        }
+        .drive()
+        .await
+    }
+}
+
+struct ActiveLeg {
+    entry: EntryPoint,
+    telephony: Arc<dyn Telephony>,
+    speech: Arc<dyn Speech>,
+    model: Arc<dyn ModelClient>,
+    cancel: CancellationToken,
+    user_leg: Option<LegHandle>,
+    handle: LegHandle,
+    machine: LegStateMachine,
+    agent: CallAgent,
+    events: broadcast::Receiver<TelephonyEvent>,
+    seen_menus: BTreeSet<String>,
+    last_menu_prompt: Option<String>,
+    last_at_ms: u64,
+    started: time::Instant,
+}
+
+enum Wake {
+    Cancel,
+    Tick,
+    Telephony(Result<TelephonyEvent, broadcast::error::RecvError>),
+}
+
+impl ActiveLeg {
+    async fn drive(mut self) -> LegOutcome {
+        let mut ticker = time::interval_at(time::Instant::now() + TICK, TICK);
+
+        loop {
+            let wake = tokio::select! {
+                _ = self.cancel.cancelled() => Wake::Cancel,
+                _ = ticker.tick() => Wake::Tick,
+                received = self.events.recv() => Wake::Telephony(received),
+            };
+
+            match wake {
+                Wake::Cancel => {
+                    self.telephony.hangup(&self.handle).await.ok();
+                    return LegOutcome::Cancelled {
+                        leg: Some(self.handle),
+                    };
+                }
+                Wake::Tick => {
+                    let elapsed_s = self.elapsed_s();
+                    let actions = self.machine.on_event(LegEvent::Tick { elapsed_s });
+                    if let Some(outcome) = self.execute_actions(actions).await {
+                        return outcome;
+                    }
+
+                    if self.agent.belief().exhausted() {
+                        let actions = self.machine.on_event(LegEvent::BudgetExhausted);
+                        if let Some(outcome) = self.execute_actions(actions).await {
+                            return outcome;
+                        }
+                    }
+                }
+                Wake::Telephony(Ok(event)) => {
+                    if event.leg() != self.handle {
+                        continue;
+                    }
+                    if let Some(outcome) = self.on_event(event).await {
+                        return outcome;
+                    }
+                }
+                Wake::Telephony(Err(broadcast::error::RecvError::Lagged(skipped))) => {
+                    tracing::warn!(
+                        leg = %self.handle,
+                        skipped,
+                        "telephony stream lagged; continuing with the state machine"
+                    );
+                }
+                Wake::Telephony(Err(broadcast::error::RecvError::Closed)) => {
+                    return LegOutcome::Ended {
+                        leg: self.handle,
+                        reason: EndReason::Dropped,
+                        elapsed_s: self.elapsed_s(),
+                    };
+                }
+            }
+        }
+    }
+
+    async fn on_event(&mut self, event: TelephonyEvent) -> Option<LegOutcome> {
+        match event {
+            TelephonyEvent::Answered { at, .. } => {
+                self.machine.on_event(LegEvent::Answered { at });
+                None
+            }
+            TelephonyEvent::Prompt { text, options, .. } => {
+                let actions = self.machine.on_event(LegEvent::Prompt {
+                    text: text.clone(),
+                    options: options.clone(),
+                });
+                if let Some(outcome) = self.execute_actions(actions).await {
+                    return Some(outcome);
+                }
+
+                self.last_menu_prompt = Some(text.clone());
+                let menu = Menu {
+                    prompt: text.clone(),
+                    items: options,
+                };
+                self.handle_menu_turn(&text, &menu).await
+            }
+            TelephonyEvent::HoldStarted { .. } => {
+                self.machine.on_event(LegEvent::HoldStarted);
+                None
+            }
+            TelephonyEvent::Media { chunk, .. } => self.on_media(chunk).await,
+            TelephonyEvent::Ended { reason, .. } => {
+                self.machine.on_event(LegEvent::Ended { reason });
+                Some(LegOutcome::Ended {
+                    leg: self.handle,
+                    reason,
+                    elapsed_s: self.elapsed_s(),
+                })
+            }
+        }
+    }
+
+    async fn on_media(&mut self, chunk: AudioChunk) -> Option<LegOutcome> {
+        let transcript = match self.speech.transcribe(chunk.clone()).await {
+            Ok(transcript) => transcript,
+            Err(error) => return Some(self.failed(error.to_string())),
+        };
+
+        self.last_at_ms = chunk.at_ms;
+        let turn = classify_turn(&transcript.text, chunk.speech, chunk.music);
+
+        let actions = self.machine.on_event(LegEvent::AudioWindow {
+            speech: chunk.speech,
+            music: chunk.music,
+            transcript: transcript.text.clone(),
+        });
+        if let Some(outcome) = self.execute_actions(actions).await {
+            return Some(outcome);
+        }
+
+        if self.human_reached() {
+            return Some(self.human_outcome());
+        }
+
+        match turn {
+            TurnKind::Menu => {
+                if self.last_menu_prompt.as_deref() == Some(transcript.text.trim()) {
+                    return None;
+                }
+
+                let menu = match self.machine.menu() {
+                    Some(menu) if menu.prompt == transcript.text => menu.clone(),
+                    _ => parse_menu(&transcript.text),
+                };
+                self.handle_menu_turn(&transcript.text, &menu).await
+            }
+            other => self.handle_agent_turn(&transcript.text, &other).await,
+        }
+    }
+
+    async fn handle_menu_turn(&mut self, text: &str, menu: &Menu) -> Option<LegOutcome> {
+        let fingerprint = menu.fingerprint();
+        let mut proposed = None;
+
+        if !self.seen_menus.contains(&fingerprint) {
+            proposed = fast_path(
+                &goal_text(&self.agent.belief().goal),
+                menu,
+                &self.seen_menus,
+            );
+
+            if proposed.is_none() {
+                proposed = self.ask_model(menu).await;
+            }
+
+            self.seen_menus.insert(fingerprint);
+        }
+
+        let outcome = self
+            .agent
+            .on_turn(text, &TurnKind::Menu, Some(menu), proposed);
+        self.apply_agent_outcome(outcome, &TurnKind::Menu).await
+    }
+
+    async fn ask_model(&self, menu: &Menu) -> Option<Decision> {
+        match time::timeout(
+            MODEL_TIMEOUT,
+            self.model.decide(self.agent.belief(), Some(menu)),
+        )
+        .await
+        {
+            Ok(Ok(decision)) => Some(decision),
+            Ok(Err(error)) => {
+                tracing::warn!(
+                    leg = %self.handle,
+                    error = %error,
+                    "model decision failed; falling back to the agent"
+                );
+                None
+            }
+            Err(_) => {
+                tracing::warn!(
+                    leg = %self.handle,
+                    "model decision timed out; falling back to the agent"
+                );
+                None
+            }
+        }
+    }
+
+    async fn handle_agent_turn(&mut self, text: &str, turn: &TurnKind) -> Option<LegOutcome> {
+        let menu = self.machine.menu().cloned();
+        let outcome = self.agent.on_turn(text, turn, menu.as_ref(), None);
+        self.apply_agent_outcome(outcome, turn).await
+    }
+
+    async fn apply_agent_outcome(
+        &mut self,
+        outcome: AgentOutcome,
+        turn: &TurnKind,
+    ) -> Option<LegOutcome> {
+        match outcome {
+            AgentOutcome::Act(decision) => {
+                let actions = self.machine.on_event(LegEvent::Decision { decision });
+                if let Some(outcome) = self.execute_actions(actions).await {
+                    return Some(outcome);
+                }
+
+                if self.human_reached() {
+                    return Some(self.human_outcome());
+                }
+
+                None
+            }
+            AgentOutcome::Ask(question) => {
+                let actions = self.machine.on_event(LegEvent::Decision {
+                    decision: Decision::AskUser {
+                        field: question.field,
+                        prompt: question.prompt,
+                    },
+                });
+                self.execute_actions(actions).await
+            }
+            AgentOutcome::Done => {
+                let reason = if matches!(turn, TurnKind::Voicemail) {
+                    EndReason::Voicemail
+                } else {
+                    EndReason::Abandoned
+                };
+
+                self.telephony.hangup(&self.handle).await.ok();
+
+                Some(LegOutcome::Ended {
+                    leg: self.handle,
+                    reason,
+                    elapsed_s: self.elapsed_s(),
+                })
+            }
+        }
+    }
+
+    async fn execute_actions(&mut self, actions: Vec<LegAction>) -> Option<LegOutcome> {
+        for action in actions {
+            if let Some(outcome) = self.execute(action).await {
+                return Some(outcome);
+            }
+        }
+
+        None
+    }
+
+    async fn execute(&mut self, action: LegAction) -> Option<LegOutcome> {
+        match action {
+            LegAction::Press(digit) => {
+                if let Err(error) = self.press(digit).await {
+                    return Some(self.failed(error));
+                }
+                None
+            }
+            LegAction::PressSequence { digits, gap_ms } => {
+                let mut digits = digits.chars().peekable();
+                while let Some(digit) = digits.next() {
+                    if let Err(error) = self.press(digit).await {
+                        return Some(self.failed(error));
+                    }
+
+                    if digits.peek().is_some() {
+                        time::sleep(Duration::from_millis(u64::from(gap_ms))).await;
+                    }
+                }
+                None
+            }
+            LegAction::Speak(text) => {
+                if let Err(error) = self.speak(&text).await {
+                    return Some(self.failed(error));
+                }
+                None
+            }
+            // Waiting is what the select loop already does. Sleeping here would
+            // hold the leg's event stream and drop prompts that arrive sooner.
+            LegAction::Wait(_) => None,
+            LegAction::RequestTransfer { department } => {
+                let text = format!("Could you transfer me to the {department} team, please?");
+                if let Err(error) = self.speak(&text).await {
+                    return Some(self.failed(error));
+                }
+                None
+            }
+            LegAction::Escalate(level) => {
+                let text = format!(
+                    "I need to escalate this call to the {} desk.",
+                    level_name(level)
+                );
+                if let Err(error) = self.speak(&text).await {
+                    return Some(self.failed(error));
+                }
+
+                self.telephony.hangup(&self.handle).await.ok();
+
+                Some(LegOutcome::Escalated {
+                    leg: self.handle,
+                    level,
+                    elapsed_s: self.elapsed_s(),
+                })
+            }
+            LegAction::Bridge => {
+                let Some(user_leg) = self.user_leg else {
+                    return Some(self.failed("bridge action without a user leg"));
+                };
+
+                if let Err(error) = self.telephony.bridge(&self.handle, &user_leg).await {
+                    return Some(self.failed(error.to_string()));
+                }
+
+                self.machine.on_event(LegEvent::Bridged);
+
+                Some(LegOutcome::Bridged {
+                    leg: self.handle,
+                    entry: self.entry.clone(),
+                    elapsed_s: self.elapsed_s(),
+                })
+            }
+            LegAction::End(reason) => {
+                self.telephony.hangup(&self.handle).await.ok();
+                Some(LegOutcome::Ended {
+                    leg: self.handle,
+                    reason,
+                    elapsed_s: self.elapsed_s(),
+                })
+            }
+        }
+    }
+
+    async fn press(&self, digit: char) -> Result<(), String> {
+        self.telephony
+            .press(&self.handle, digit)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    async fn speak(&self, text: &str) -> Result<(), String> {
+        let clip = self
+            .speech
+            .synthesize(text, Voice::default())
+            .await
+            .map_err(|error| error.to_string())?;
+
+        self.telephony
+            .speak(&self.handle, clip)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    fn human_reached(&self) -> bool {
+        matches!(
+            self.machine.state(),
+            LegState::HumanDetected
+                | LegState::VerifyingDepartment
+                | LegState::Bridging
+                | LegState::Bridged
+        )
+    }
+
+    fn human_outcome(&self) -> LegOutcome {
+        LegOutcome::Human {
+            leg: self.handle,
+            entry: self.entry.clone(),
+            at: Utc::now(),
+            elapsed_s: self.elapsed_s(),
+        }
+    }
+
+    fn failed(&self, error: impl Into<String>) -> LegOutcome {
+        LegOutcome::Failed {
+            leg: Some(self.handle),
+            error: error.into(),
+        }
+    }
+
+    fn elapsed_s(&self) -> u32 {
+        if self.last_at_ms > 0 {
+            u32::try_from(self.last_at_ms / 1_000).unwrap_or(u32::MAX)
+        } else {
+            u32::try_from(self.started.elapsed().as_secs()).unwrap_or(u32::MAX)
+        }
+    }
+}
+
+fn goal_text(goal: &Goal) -> String {
+    format!(
+        "{} {} {}",
+        goal.issue.as_str(),
+        goal.target_department,
+        goal.desired_outcome
+    )
+}
+
+fn level_name(level: EscalationLevel) -> &'static str {
+    match level {
+        EscalationLevel::FrontLine => "front line",
+        EscalationLevel::Nodal => "nodal",
+        EscalationLevel::Appellate => "appellate",
+    }
+}
