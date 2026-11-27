@@ -4,6 +4,9 @@ default: check
 #   just compose="podman-compose" up
 compose := "podman compose"
 
+# Host-side Postgres for `just migrate` and `just test-db`.
+test_db_url := env_var_or_default("TEST_DATABASE_URL", env_var_or_default("DATABASE_URL", "postgres://seedha:seedha@127.0.0.1:5433/seedha"))
+
 check:
     cargo check --workspace
 
@@ -30,6 +33,14 @@ down:
 
 db:
     {{compose}} -f deploy/podman-compose.yml up -d postgres
+
+migrate:
+    cargo run -p seedha-worker --bin migrate
+
+# Postgres integration tests. Set TEST_DATABASE_URL or DATABASE_URL to override.
+[env('DATABASE_URL', test_db_url)]
+test-db:
+    cargo test -p seedha-adapters --test store_ranking -- --ignored
 
 logs:
     {{compose}} -f deploy/podman-compose.yml logs -f
