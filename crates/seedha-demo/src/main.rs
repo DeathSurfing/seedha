@@ -244,5 +244,7 @@ mod tests {
         assert!(body.contains("createAnalyser"));
         assert!(body.contains("AudioContext"));
         assert!(body.contains("id=\"start\""));
+        assert!(body.contains("DEMO OUTCOME"));
+        assert!(body.contains("body.result-open .orb-meta"));
     }
 }
