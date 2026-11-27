@@ -18,25 +18,25 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 const TRACE: &str = r#"
-{"leg":"a","at_ms":200,"kind":"answered"}
-{"leg":"a","at_ms":300,"kind":"prompt","text":"For billing press 1. For broadband plans press 2. For general care press 0.","options":[{"digit":"1","label":"billing"},{"digit":"2","label":"broadband plans"},{"digit":"0","label":"general care"}]}
-{"leg":"a","at_ms":1000,"kind":"hold"}
-{"leg":"a","at_ms":2000,"kind":"media","text":"Your call is important to us. Please continue to hold.","speech":0.9,"music":0.1}
-{"leg":"a","at_ms":5000,"kind":"media","text":"Hello, this is Priya. How can I help you?","speech":1.0,"music":0.0}
-{"leg":"a","at_ms":5200,"kind":"media","text":"Yes, speaking. How can I help?","speech":1.0,"music":0.0}
-{"leg":"a","at_ms":6000,"kind":"ended","reason":"completed"}
-{"leg":"b","at_ms":200,"kind":"answered"}
-{"leg":"b","at_ms":300,"kind":"prompt","text":"For billing press 1. For broadband plans press 2. For general care press 0.","options":[{"digit":"1","label":"billing"},{"digit":"2","label":"broadband plans"},{"digit":"0","label":"general care"}]}
-{"leg":"b","at_ms":1000,"kind":"hold"}
-{"leg":"b","at_ms":1500,"kind":"media","text":"All our agents are busy. Please stay on the line.","speech":0.9,"music":0.1}
-{"leg":"b","at_ms":3000,"kind":"media","text":"Hello, this is Rahul. How can I help you?","speech":1.0,"music":0.0}
-{"leg":"b","at_ms":3200,"kind":"media","text":"Yes, speaking. How can I help?","speech":1.0,"music":0.0}
-{"leg":"b","at_ms":3500,"kind":"ended","reason":"completed"}
-{"leg":"c","at_ms":200,"kind":"answered"}
-{"leg":"c","at_ms":300,"kind":"prompt","text":"For billing press 1. For broadband plans press 2. For general care press 0.","options":[{"digit":"1","label":"billing"},{"digit":"2","label":"broadband plans"},{"digit":"0","label":"general care"}]}
-{"leg":"c","at_ms":1000,"kind":"hold"}
-{"leg":"c","at_ms":2000,"kind":"media","text":"Your call is important to us. Please continue to hold.","speech":0.9,"music":0.1}
-{"leg":"c","at_ms":20000,"kind":"ended","reason":"no_human"}
+{"leg":"airtel:retention","at_ms":200,"kind":"answered"}
+{"leg":"airtel:retention","at_ms":300,"kind":"prompt","text":"For billing press 1. For broadband plans press 2. For general care press 0.","options":[{"digit":"1","label":"billing"},{"digit":"2","label":"broadband plans"},{"digit":"0","label":"general care"}]}
+{"leg":"airtel:retention","at_ms":1000,"kind":"hold"}
+{"leg":"airtel:retention","at_ms":2000,"kind":"media","text":"Your call is important to us. Please continue to hold.","speech":0.9,"music":0.1}
+{"leg":"airtel:retention","at_ms":5000,"kind":"media","text":"Hello, this is Priya. How can I help you?","speech":1.0,"music":0.0}
+{"leg":"airtel:retention","at_ms":5200,"kind":"media","text":"Yes, speaking. How can I help?","speech":1.0,"music":0.0}
+{"leg":"airtel:retention","at_ms":6000,"kind":"ended","reason":"completed"}
+{"leg":"airtel:bb-tech","at_ms":200,"kind":"answered"}
+{"leg":"airtel:bb-tech","at_ms":300,"kind":"prompt","text":"For billing press 1. For broadband plans press 2. For general care press 0.","options":[{"digit":"1","label":"billing"},{"digit":"2","label":"broadband plans"},{"digit":"0","label":"general care"}]}
+{"leg":"airtel:bb-tech","at_ms":1000,"kind":"hold"}
+{"leg":"airtel:bb-tech","at_ms":1500,"kind":"media","text":"All our agents are busy. Please stay on the line.","speech":0.9,"music":0.1}
+{"leg":"airtel:bb-tech","at_ms":3000,"kind":"media","text":"Hello, this is Rahul. How can I help you?","speech":1.0,"music":0.0}
+{"leg":"airtel:bb-tech","at_ms":3200,"kind":"media","text":"Yes, speaking. How can I help?","speech":1.0,"music":0.0}
+{"leg":"airtel:bb-tech","at_ms":3500,"kind":"ended","reason":"completed"}
+{"leg":"airtel:care","at_ms":200,"kind":"answered"}
+{"leg":"airtel:care","at_ms":300,"kind":"prompt","text":"For billing press 1. For broadband plans press 2. For general care press 0.","options":[{"digit":"1","label":"billing"},{"digit":"2","label":"broadband plans"},{"digit":"0","label":"general care"}]}
+{"leg":"airtel:care","at_ms":1000,"kind":"hold"}
+{"leg":"airtel:care","at_ms":2000,"kind":"media","text":"Your call is important to us. Please continue to hold.","speech":0.9,"music":0.1}
+{"leg":"airtel:care","at_ms":20000,"kind":"ended","reason":"no_human"}
 "#;
 
 #[derive(Default)]
@@ -495,6 +495,18 @@ async fn the_event_stream_is_ordered_and_resumes() {
 
     let finished = wait_for_terminal(&app, &id).await;
     assert_eq!(finished["request"]["status"], "human_reached");
+
+    let legs = finished["legs"].as_array().expect("legs");
+    let winner = legs
+        .iter()
+        .find(|leg| leg["channel"] == "airtel:bb-tech")
+        .expect("the technical leg");
+    assert_eq!(winner["department"], "broadband technical");
+    assert!(winner["human_at"].is_string());
+    for leg in legs.iter().filter(|leg| leg["channel"] != "airtel:bb-tech") {
+        assert_eq!(leg["state"], "ended");
+        assert_eq!(leg["end_reason"], "cancelled");
+    }
 
     let (status, body) = call(
         &app,

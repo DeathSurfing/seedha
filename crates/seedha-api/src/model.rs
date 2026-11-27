@@ -21,7 +21,7 @@ impl ModelClient for ScriptedModel {
 
         Ok(Decision::Press {
             digit: choice.digit,
-            confidence: 0.5,
+            confidence: 0.9,
             reason: format!("scripted: {}", choice.label),
         })
     }
@@ -77,7 +77,7 @@ mod tests {
             decision,
             Decision::Press {
                 digit: '2',
-                confidence: 0.5,
+                confidence: 0.9,
                 reason: "scripted: broadband plans".into(),
             }
         );

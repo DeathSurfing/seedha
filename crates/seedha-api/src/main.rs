@@ -19,11 +19,6 @@ async fn main() {
         .await
         .expect("connect to postgres");
 
-    match store.migrate().await {
-        Ok(applied) => tracing::info!(applied, "postgres migrations are up to date"),
-        Err(error) => tracing::error!(error = %error, "postgres migrations failed"),
-    }
-
     let role = std::env::var("ROLE").unwrap_or_else(|_| "all".into());
     if role != "all" {
         tracing::warn!(%role, "phase 4a serves every role from one process");
@@ -39,6 +34,10 @@ async fn main() {
         Err(_) => DEFAULT_TRACE.to_string(),
     };
     let trace = Trace::parse("airtel-broadband-01", &trace_text).expect("parse the seedha trace");
+    // The shared trace names its legs a, b, and c. Pin them to the seeded
+    // Airtel channels so the broadband technical leg is the one that reaches a
+    // human first, and no dial-order race decides the winner.
+    let trace = trace.rename_legs(&["airtel:retention", "airtel:bb-tech", "airtel:care"]);
 
     let mock_speed = std::env::var("MOCK_SPEED")
         .ok()
