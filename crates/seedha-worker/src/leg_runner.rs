@@ -44,9 +44,11 @@ pub enum LegOutcome {
     },
     Cancelled {
         leg: Option<LegHandle>,
+        entry: EntryPoint,
     },
     Failed {
         leg: Option<LegHandle>,
+        entry: EntryPoint,
         error: String,
     },
 }
@@ -58,7 +60,7 @@ impl LegOutcome {
             | Self::Bridged { leg, .. }
             | Self::Escalated { leg, .. }
             | Self::Ended { leg, .. } => Some(*leg),
-            Self::Cancelled { leg } | Self::Failed { leg, .. } => *leg,
+            Self::Cancelled { leg, .. } | Self::Failed { leg, .. } => *leg,
         }
     }
 
@@ -114,9 +116,13 @@ impl LegRunner {
         } = self;
 
         let events = telephony.subscribe();
+        let entry_for_outcome = entry.clone();
 
         let dial = tokio::select! {
-            _ = cancel.cancelled() => return LegOutcome::Cancelled { leg: None },
+            _ = cancel.cancelled() => return LegOutcome::Cancelled {
+                leg: None,
+                entry: entry_for_outcome,
+            },
             result = time::timeout(DIAL_TIMEOUT, telephony.dial(request_id, &entry)) => result,
         };
 
@@ -125,12 +131,14 @@ impl LegRunner {
             Ok(Err(error)) => {
                 return LegOutcome::Failed {
                     leg: None,
+                    entry: entry_for_outcome,
                     error: error.to_string(),
                 }
             }
             Err(_) => {
                 return LegOutcome::Failed {
                     leg: None,
+                    entry: entry_for_outcome,
                     error: "dial timed out".into(),
                 }
             }
@@ -206,6 +214,7 @@ impl ActiveLeg {
                     self.telephony.hangup(&self.handle).await.ok();
                     return LegOutcome::Cancelled {
                         leg: Some(self.handle),
+                        entry: self.entry.clone(),
                     };
                 }
                 Wake::Tick => {
@@ -559,6 +568,7 @@ impl ActiveLeg {
     fn failed(&self, error: impl Into<String>) -> LegOutcome {
         LegOutcome::Failed {
             leg: Some(self.handle),
+            entry: self.entry.clone(),
             error: error.into(),
         }
     }
