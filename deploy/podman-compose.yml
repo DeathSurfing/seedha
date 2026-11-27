@@ -1,12 +1,12 @@
 services:
   postgres:
-    image: postgres:16-alpine
+    image: docker.io/library/postgres:16-alpine
     environment:
       POSTGRES_DB: seedha
       POSTGRES_USER: seedha
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-seedha}
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - pgdata:/var/lib/postgresql/data:Z
     ports:
       - "5432:5432"
     healthcheck:
@@ -14,26 +14,29 @@ services:
       interval: 2s
       timeout: 2s
       retries: 20
+    restart: unless-stopped
 
   api:
     build:
       context: ..
-      dockerfile: deploy/Dockerfile
+      dockerfile: deploy/Containerfile
       args:
         BIN: seedha-api
     environment:
       DATABASE_URL: postgres://seedha:${POSTGRES_PASSWORD:-seedha}@postgres:5432/seedha
       RUST_LOG: info
+    # Podman Compose honors start order, not health conditions on every version.
+    # The API retries the database connection on start.
     depends_on:
-      postgres:
-        condition: service_healthy
+      - postgres
     ports:
       - "8080:8080"
+    restart: unless-stopped
 
   worker:
     build:
       context: ..
-      dockerfile: deploy/Dockerfile
+      dockerfile: deploy/Containerfile
       args:
         BIN: seedha-worker
     environment:
@@ -41,8 +44,8 @@ services:
       RUST_LOG: info
       TELEPHONY: ${TELEPHONY:-mock}
     depends_on:
-      postgres:
-        condition: service_healthy
+      - postgres
+    restart: unless-stopped
 
 volumes:
   pgdata:

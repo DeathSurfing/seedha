@@ -35,8 +35,26 @@ cargo run -p seedha-api     # serves http://127.0.0.1:8080/api/health
 - Postgres 16
 - Twilio Programmable Voice and Media Streams
 - Sarvam Saaras v4 and Bulbul
-- Docker Compose
+- Podman Compose
 - Vite and React for the live view
+
+## Run it with Podman
+
+The compose file is `deploy/podman-compose.yml` and the image file is `deploy/Containerfile`.
+
+```bash
+podman compose -f deploy/podman-compose.yml up -d
+curl http://127.0.0.1:8080/api/health
+podman compose -f deploy/podman-compose.yml down
+```
+
+If `podman compose` is not available, install the standalone `podman-compose` and use the same file.
+
+```bash
+podman-compose -f deploy/podman-compose.yml up -d
+```
+
+Rootless Podman can bind 8080 and 5432 without extra privileges. The Postgres volume uses the `:Z` label for SELinux hosts. Images are fully qualified so Podman never prompts for a registry short name.
 
 ## Why it is structured this way
 

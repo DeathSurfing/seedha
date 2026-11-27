@@ -6,7 +6,7 @@
 
 **Architecture:** A Rust workspace with a pure domain core, thin adapters for telephony and speech, and a Postgres-backed routing graph. The call state machine is synchronous and I/O-free, so every trace is replayable in tests. Real telephony is one adapter behind a trait, and a scripted mock telephony adapter is a first-class citizen so the demo never depends on a live phone network.
 
-**Tech Stack:** Rust 1.85+, axum 0.8, tokio 1.x, sqlx 0.8, Postgres 16, askama-free JSON API, Vite and React for the demo UI, Caddy for TLS, Docker Compose, Twilio Programmable Voice and Media Streams, Sarvam Saaras v4 and Bulbul, and a small structured-output model for menu decisions.
+**Tech Stack:** Rust 1.85+, axum 0.8, tokio 1.x, sqlx 0.8, Postgres 16, askama-free JSON API, Vite and React for the demo UI, Caddy for TLS, Podman Compose, Twilio Programmable Voice and Media Streams, Sarvam Saaras v4 and Bulbul, and a small structured-output model for menu decisions.
 
 ---
 
@@ -325,8 +325,8 @@ seedha/
       LiveCall.tsx
       GraphAdmin.tsx
   deploy/
-    Dockerfile
-    docker-compose.yml
+    Containerfile
+    podman-compose.yml
     Caddyfile
     .env.example
   tests/
@@ -692,16 +692,16 @@ This harness is the lever. It runs in CI, on every recorded call, and in the dem
 ## 11. Container and deployment topology
 
 ```yaml
-# deploy/docker-compose.yml
+# deploy/podman-compose.yml
 services:
   postgres:
-    image: postgres:16-alpine
+    image: docker.io/library/postgres:16-alpine
     environment:
       POSTGRES_DB: seedha
       POSTGRES_USER: seedha
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - pgdata:/var/lib/postgresql/data:Z
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U seedha"]
       interval: 2s
@@ -710,22 +710,22 @@ services:
   api:
     build:
       context: ..
-      dockerfile: deploy/Dockerfile
+      dockerfile: deploy/Containerfile
       args:
         BIN: seedha-api
     environment:
       DATABASE_URL: postgres://seedha:${POSTGRES_PASSWORD}@postgres:5432/seedha
       ROLE: api
+    # Podman Compose honors start order, not health conditions on every version.
     depends_on:
-      postgres:
-        condition: service_healthy
+      - postgres
     ports:
       - "8080:8080"
 
   worker:
     build:
       context: ..
-      dockerfile: deploy/Dockerfile
+      dockerfile: deploy/Containerfile
       args:
         BIN: seedha-worker
     environment:
@@ -733,9 +733,9 @@ services:
       ROLE: worker
       TELEPHONY: ${TELEPHONY:-mock}
       SARVAM_API_KEY: ${SARVAM_API_KEY}
+    # Podman Compose honors start order, not health conditions on every version.
     depends_on:
-      postgres:
-        condition: service_healthy
+      - postgres
 
   caddy:
     image: caddy:2-alpine
@@ -753,10 +753,10 @@ volumes:
   caddy_data:
 ```
 
-### Dockerfile
+### Containerfile
 
 ```dockerfile
-# deploy/Dockerfile
+# deploy/Containerfile
 FROM rust:1.85-slim AS chef
 RUN cargo install cargo-chef
 WORKDIR /app
@@ -785,7 +785,7 @@ ENTRYPOINT ["/usr/local/bin/app"]
 ### Local developer loop
 
 ```bash
-just up        # docker compose up -d postgres
+just up        # podman compose up -d postgres
 just migrate   # sqlx migrate run
 just dev       # cargo run -p seedha-api with ROLE=all
 just test      # cargo test
@@ -823,27 +823,27 @@ Each task is one commit. Run the verification command before the commit.
 **Objective:** One command starts the database.
 
 **Files:**
-- Create: `deploy/docker-compose.yml`
+- Create: `deploy/podman-compose.yml`
 - Create: `deploy/.env.example`
 
 **Steps:**
 1. Add the Postgres service with a healthcheck.
-2. Run `docker compose -f deploy/docker-compose.yml up -d postgres`.
+2. Run `podman compose -f deploy/podman-compose.yml up -d postgres`.
 3. Run `pg_isready -h localhost -p 5432`.
 4. Commit `chore: add postgres compose service`.
 
-#### Task 3: Add the Rust Dockerfile
+#### Task 3: Add the Rust Containerfile
 
 **Objective:** Build one binary into a small runtime image.
 
 **Files:**
-- Create: `deploy/Dockerfile`
-- Create: `.dockerignore`
+- Create: `deploy/Containerfile`
+- Create: `.containerignore`
 
 **Steps:**
 1. Add the cargo-chef multi-stage build.
-2. Run `docker build -f deploy/Dockerfile --build-arg BIN=seedha-api -t seedha-api:dev .`.
-3. Run `docker run --rm seedha-api:dev --help`.
+2. Run `podman build -f deploy/Containerfile --build-arg BIN=seedha-api -t seedha-api:dev .`.
+3. Run `podman run --rm seedha-api:dev --help`.
 4. Commit `chore: add multi-stage rust image`.
 
 #### Task 4: Add CI
@@ -1538,7 +1538,7 @@ Do not start Task 29 until this spike passes. Outbound DTMF is the largest unkno
 ### End to end
 
 - `tests/e2e.sh` creates a request, runs the mock call, and asserts the outcome.
-- The same test runs in CI with `docker compose`.
+- The same test runs in CI with `podman compose`.
 
 ### Trace replay
 
@@ -1635,7 +1635,7 @@ Phone numbers and account ids are sensitive. Redact them in logs, encrypt them a
 ## 17. Definition of done
 
 - `cargo test --workspace` passes.
-- `docker compose up` starts Postgres, the API, the worker, and Caddy.
+- `podman compose up` starts Postgres, the API, the worker, and Caddy.
 - `tests/e2e.sh` passes against the mock telephony.
 - Three recorded traces replay with zero false transfers.
 - The navigation eval reports above 90% action accuracy and zero unguarded presses.

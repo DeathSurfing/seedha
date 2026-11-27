@@ -1,0 +1,8 @@
+target
+.git
+.github
+docs
+web
+tests
+node_modules
+*.md
