@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Seedha offline demo</title>
+<link rel="icon" href="data:," />
+<title>Seedha recorded call demo</title>
 <style>
   :root {
     --bg: #0a0c10;
@@ -17,10 +18,11 @@
     --amber: #d29922;
     --red: #f85149;
     --blue: #58a6ff;
+    --priya: #d2a8ff;
     --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   }
   * { box-sizing: border-box; }
-  html, body { height: 100%; }
+  html, body { min-height: 100%; }
   body {
     margin: 0;
     background:
@@ -31,20 +33,20 @@
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
     -webkit-font-smoothing: antialiased;
   }
-  .app { max-width: 1280px; margin: 0 auto; padding: 22px 24px 40px; min-height: 100vh; }
+  .app { max-width: 1280px; margin: 0 auto; padding: 18px 22px 34px; min-height: 100vh; }
 
-  header { display: flex; align-items: center; gap: 14px; padding-bottom: 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  header { display: flex; align-items: center; gap: 14px; padding-bottom: 14px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
   .brand { font-weight: 800; letter-spacing: 0.22em; font-size: 14px; }
   .brand span { color: var(--green); }
   .brand small { font-family: var(--mono); font-size: 9px; letter-spacing: 0.1em; color: var(--dim); margin-left: 8px; }
-  .request { display: flex; flex-direction: column; gap: 2px; }
+  .request { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .request .company { font-weight: 650; font-size: 15px; }
   .request .issue { color: var(--muted); font-size: 12px; }
   .spacer { flex: 1; }
   .badge-model {
     font-family: var(--mono); font-size: 10px; color: var(--muted);
     border: 1px solid var(--line); padding: 6px 9px; border-radius: 8px;
-    background: var(--panel); max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    background: var(--panel); max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   .clock { font-family: var(--mono); font-size: 13px; color: var(--muted); border: 1px solid var(--line); padding: 6px 10px; border-radius: 8px; background: var(--panel); }
   button {
@@ -52,64 +54,99 @@
     padding: 9px 16px; border-radius: 9px; cursor: pointer;
   }
   button:hover { filter: brightness(1.08); }
+  button:disabled { opacity: 0.45; cursor: default; filter: none; }
   button.ghost { background: transparent; color: var(--muted); border: 1px solid var(--line); }
-  button.ghost:hover { color: var(--text); }
+  button.ghost:hover:not(:disabled) { color: var(--text); }
+  button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 
-  .legs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 20px; }
+  .audio-bar {
+    display: grid; grid-template-columns: minmax(220px, 1.1fr) minmax(240px, 1fr) auto;
+    align-items: center; gap: 18px; margin-top: 14px; padding: 12px 16px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+  }
+  .recording { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .rec-badge {
+    align-self: flex-start; font-family: var(--mono); font-size: 10px; font-weight: 700;
+    letter-spacing: 0.12em; text-transform: uppercase; color: var(--amber);
+    border: 1px solid rgba(210,153,34,0.5); background: rgba(210,153,34,0.08);
+    padding: 4px 8px; border-radius: 999px;
+  }
+  .rec-note { font-size: 11px; line-height: 1.35; color: var(--muted); }
+  .now { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .now-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+  .now-label { font-family: var(--mono); font-size: 11px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .now-state { font-family: var(--mono); font-size: 9px; letter-spacing: 0.06em; color: var(--dim); white-space: nowrap; }
+  .track { height: 4px; background: var(--line); border-radius: 999px; overflow: hidden; }
+  .bar { height: 100%; width: 0; background: linear-gradient(90deg, var(--blue), var(--green)); }
+  .audio-actions { display: flex; gap: 8px; }
+  .audio-actions button { padding: 7px 10px; font-size: 11px; }
+
+  .ivr-path {
+    display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+    margin-top: 14px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 10px;
+    background: rgba(18,22,28,0.6); font-family: var(--mono); font-size: 11px; color: var(--muted);
+  }
+  .path-label { font-size: 9px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--dim); }
+  .crumbs { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; min-width: 0; }
+  .crumb { color: var(--text); background: var(--panel-2); border: 1px solid var(--line); padding: 2px 7px; border-radius: 6px; overflow-wrap: anywhere; }
+  .sep { color: var(--dim); }
+
+  .legs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 14px; }
   .leg {
     background: linear-gradient(180deg, var(--panel-2), var(--panel));
-    border: 1px solid var(--line); border-radius: 14px; padding: 16px; min-height: 178px;
-    display: flex; flex-direction: column; gap: 10px;
+    border: 1px solid var(--line); border-radius: 14px; padding: 14px; min-height: 158px; min-width: 0;
+    display: flex; flex-direction: column; gap: 8px;
     transition: border-color 220ms ease, transform 220ms ease, opacity 220ms ease;
   }
-  .leg .top { display: flex; align-items: center; gap: 8px; }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); box-shadow: 0 0 0 4px rgba(92,102,114,0.12); }
+  .leg .top { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); box-shadow: 0 0 0 4px rgba(92,102,114,0.12); flex: none; }
   .leg[data-state="navigating"] .dot { background: var(--blue); box-shadow: 0 0 0 4px rgba(88,166,255,0.15); }
   .leg[data-state="holding"] .dot { background: var(--amber); box-shadow: 0 0 0 4px rgba(210,153,34,0.15); }
   .leg[data-state="human"] .dot { background: var(--green); box-shadow: 0 0 0 4px rgba(63,185,80,0.18); }
   .leg[data-state="cancelled"] { opacity: 0.38; }
   .leg[data-state="human"] { border-color: rgba(63,185,80,0.55); transform: translateY(-2px); }
   .leg .dept { font-weight: 650; font-size: 14px; }
-  .badge { margin-left: auto; font-family: var(--mono); font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); border: 1px solid var(--line); padding: 3px 7px; border-radius: 999px; }
-  .detail { font-size: 13px; color: var(--muted); line-height: 1.45; min-height: 38px; }
-  .timer { margin-top: auto; font-family: var(--mono); font-size: 22px; letter-spacing: 0.04em; }
+  .badge { margin-left: auto; font-family: var(--mono); font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); border: 1px solid var(--line); padding: 3px 7px; border-radius: 999px; white-space: nowrap; }
+  .detail { font-size: 12.5px; color: var(--muted); line-height: 1.45; min-height: 36px; overflow-wrap: anywhere; }
+  .timer { margin-top: auto; font-family: var(--mono); font-size: 21px; letter-spacing: 0.04em; }
   .leg[data-state="human"] .timer { color: var(--green); }
   .leg[data-state="holding"] .timer { color: var(--amber); }
-  .sub { font-family: var(--mono); font-size: 10px; color: var(--dim); }
+  .sub { font-family: var(--mono); font-size: 9.5px; color: var(--dim); overflow-wrap: anywhere; }
 
-  .bottom { display: grid; grid-template-columns: 1.15fr 1fr; gap: 14px; margin-top: 14px; }
-  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
-  .panel h2 { margin: 0 0 12px; font-size: 10px; letter-spacing: 0.18em; text-transform: uppercase; color: var(--dim); font-weight: 700; }
-  .assessment { font-size: 14px; line-height: 1.5; min-height: 42px; }
+  .bottom { display: grid; grid-template-columns: 1fr 1.2fr; gap: 14px; margin-top: 14px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; min-width: 0; }
+  .panel h2 { margin: 0; font-size: 10px; letter-spacing: 0.18em; text-transform: uppercase; color: var(--dim); font-weight: 700; }
+  .assessment { margin-top: 12px; font-size: 13.5px; line-height: 1.5; min-height: 40px; }
   .plan { margin: 12px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; }
-  .plan li { font-size: 12px; color: var(--muted); padding-left: 16px; position: relative; }
+  .plan li { font-size: 12px; color: var(--muted); padding-left: 16px; position: relative; overflow-wrap: anywhere; }
   .plan li::before { content: ""; position: absolute; left: 0; top: 7px; width: 6px; height: 6px; border-radius: 50%; border: 1px solid var(--blue); }
-  .action { margin-top: 14px; display: flex; align-items: center; gap: 10px; }
-  .action .key { font-family: var(--mono); font-size: 26px; font-weight: 700; color: var(--blue); border: 1px solid rgba(88,166,255,0.35); background: rgba(88,166,255,0.08); padding: 2px 12px; border-radius: 8px; }
-  .action .why { font-size: 12px; color: var(--muted); }
+  .action { margin-top: 14px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .action .key { font-family: var(--mono); font-size: 24px; font-weight: 700; color: var(--blue); border: 1px solid rgba(88,166,255,0.35); background: rgba(88,166,255,0.08); padding: 2px 12px; border-radius: 8px; }
+  .action .why { font-size: 11.5px; color: var(--muted); }
+  .action .conf { margin-left: auto; font-family: var(--mono); font-size: 10px; color: var(--dim); white-space: nowrap; }
 
-  .log { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; height: 260px; overflow-y: auto; display: flex; flex-direction: column; gap: 7px; }
-  .log .row { font-family: var(--mono); font-size: 11px; color: var(--muted); display: flex; gap: 10px; animation: slide 200ms ease; }
-  .log .t { color: var(--dim); }
-  .log .ok { color: var(--green); }
-  .log .warn { color: var(--amber); }
-  .log .bad { color: var(--red); }
+  .transcript { display: flex; flex-direction: column; height: 250px; }
+  .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .tag { font-family: var(--mono); font-size: 9px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--green); border: 1px solid rgba(63,185,80,0.3); background: rgba(63,185,80,0.07); padding: 2px 6px; border-radius: 999px; white-space: nowrap; }
+  .turns { margin-top: 10px; flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-right: 6px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+  .turns:empty::before { content: "Press Start. The first clip is the agent disclosure."; color: var(--dim); font-size: 12px; line-height: 1.5; }
+  .turn { display: grid; grid-template-columns: 46px 1fr; gap: 8px; animation: slide 180ms ease; }
+  .turn .who { font-family: var(--mono); font-size: 9px; letter-spacing: 0.1em; text-transform: uppercase; font-weight: 700; padding-top: 2px; }
+  .turn.ivr .who { color: var(--blue); }
+  .turn.agent .who { color: var(--green); }
+  .turn.human .who { color: var(--priya); }
+  .turn p { margin: 0; font-size: 12.5px; line-height: 1.5; color: #c9d1d9; overflow-wrap: anywhere; }
   @keyframes slide { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
 
   .outcome {
-    display: none;
-    margin-top: 14px;
-    grid-template-columns: repeat(5, 1fr);
-    gap: 12px;
+    display: none; margin-top: 14px; grid-template-columns: repeat(5, 1fr); gap: 12px;
     background: linear-gradient(180deg, #0f1a13, #0d1210);
-    border: 1px solid rgba(63,185,80,0.35);
-    border-radius: 14px;
-    padding: 16px;
+    border: 1px solid rgba(63,185,80,0.35); border-radius: 14px; padding: 14px 16px;
   }
   .outcome.show { display: grid; }
-  .outcome div { display: flex; flex-direction: column; gap: 4px; }
+  .outcome div { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
   .outcome span { font-family: var(--mono); font-size: 9px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--dim); }
-  .outcome strong { font-size: 15px; }
+  .outcome strong { font-size: 15px; overflow-wrap: anywhere; }
   .outcome strong.green { color: var(--green); }
 
   .overlay {
@@ -132,16 +169,32 @@
   @media (max-width: 900px) {
     .legs { grid-template-columns: 1fr; }
     .bottom { grid-template-columns: 1fr; }
+    .transcript { height: 300px; }
     .outcome { grid-template-columns: repeat(2, 1fr); }
+  }
+  @media (max-width: 760px) {
+    .app { padding: 14px 14px 28px; }
+    header { gap: 10px; }
+    .badge-model { max-width: 100%; }
+    .audio-bar { grid-template-columns: 1fr; gap: 10px; }
+    .audio-actions { justify-content: flex-end; }
+    .bridge { padding: 24px; }
+    .bridge h1 { font-size: 26px; }
+  }
+  @media (max-width: 420px) {
+    .brand small { display: none; }
+    .clock { font-size: 12px; }
+    .turn { grid-template-columns: 42px 1fr; }
+    .outcome strong { font-size: 14px; }
   }
 </style>
 </head>
 <body>
 <div class="app">
   <header>
-    <div class="brand">SEEDHA<span>.</span><small>OFFLINE</small></div>
+    <div class="brand">SEEDHA<span>.</span><small>RECORDED</small></div>
     <div class="request">
-      <div class="company" id="company">Airtel</div>
+      <div class="company" id="company">Airtel broadband</div>
       <div class="issue" id="issue">Broadband outage, 3 days</div>
     </div>
     <div class="spacer"></div>
@@ -149,8 +202,30 @@
     <div class="clock" id="clock">00:00</div>
     <button id="start">Start demo</button>
     <button id="reset" class="ghost">Reset</button>
-    <button id="mute" class="ghost">Sound on</button>
   </header>
+
+  <section class="audio-bar" aria-label="Recorded call audio">
+    <div class="recording">
+      <span class="rec-badge" title="Recorded test IVR. No live call is placed.">Recorded test IVR</span>
+      <span class="rec-note">No live call is placed. Audio follows the broadband technical leg.</span>
+    </div>
+    <div class="now">
+      <div class="now-top">
+        <span class="now-label" id="clip">Silent until Start</span>
+        <span class="now-state" id="audio-state">ready</span>
+      </div>
+      <div class="track" aria-hidden="true"><div class="bar" id="progress"></div></div>
+    </div>
+    <div class="audio-actions">
+      <button id="mute" class="ghost" aria-pressed="false">Mute</button>
+      <button id="replay" class="ghost" disabled>Replay last</button>
+    </div>
+  </section>
+
+  <nav class="ivr-path" aria-label="Broadband technical IVR path">
+    <span class="path-label">Technical IVR path</span>
+    <div class="crumbs" id="path"><span class="crumb">Root</span></div>
+  </nav>
 
   <section class="legs">
     <article class="leg" id="leg-retention" data-state="idle">
@@ -163,7 +238,7 @@
       <div class="top"><span class="dot"></span><span class="dept" id="dept-technical">Broadband technical</span><span class="badge" id="badge-technical">idle</span></div>
       <div class="detail" id="detail-technical">Waiting to dial.</div>
       <div class="timer" id="timer-technical">--:--</div>
-      <div class="sub" id="sub-technical">airtel:bb-tech</div>
+      <div class="sub" id="sub-technical">airtel:bb-tech &middot; recorded audio</div>
     </article>
     <article class="leg" id="leg-care" data-state="idle">
       <div class="top"><span class="dot"></span><span class="dept" id="dept-care">General care</span><span class="badge" id="badge-care">idle</span></div>
@@ -176,14 +251,18 @@
   <section class="bottom">
     <div class="panel">
       <h2>Agent belief</h2>
-      <div class="assessment" id="assessment">Press start. The agent will route the call.</div>
+      <div class="assessment" id="assessment">Press Start. The recorded call is the broadband technical leg.</div>
       <ul class="plan" id="plan"></ul>
       <div class="action">
         <span class="key" id="key">-</span>
         <span class="why" id="why">idle</span>
+        <span class="conf" id="confidence">-</span>
       </div>
     </div>
-    <div class="log" id="log"></div>
+    <div class="panel transcript">
+      <div class="panel-head"><h2>Transcript</h2><span class="tag">recorded audio</span></div>
+      <div class="turns" id="turns" role="log" aria-live="polite"></div>
+    </div>
   </section>
 
   <section class="outcome" id="outcome">
@@ -197,20 +276,28 @@
 
 <div class="overlay" id="overlay">
   <div class="bridge">
-    <div class="eyebrow">Your phone is ringing</div>
+    <div class="eyebrow">Brief delivered to the human</div>
     <h1>Broadband technical</h1>
     <p id="bridge-brief">Complaint AIRTEL-4821. Ask for a line test and a three day credit.</p>
     <div class="pulse"></div>
   </div>
 </div>
 
+<audio id="voice" preload="auto"></audio>
+
 <script>
   const LEGS = ["retention", "technical", "care"];
+  const SPEAKERS = { ivr: "IVR", agent: "Agent", human: "Priya" };
   const $ = (id) => document.getElementById(id);
+  const voice = $("voice");
+
   let muted = false;
+  let audioArmed = false;
+  let lastClip = null;
+  let pathSteps = [];
+  let optionsByLeg = {};
   let timer = null;
   let seconds = 0;
-  let audioCtx = null;
 
   function fmt(total) {
     const m = String(Math.floor(total / 60)).padStart(2, "0");
@@ -238,127 +325,196 @@
     $("detail-" + leg).textContent = detail;
   }
 
-  function setAgent(assessment, plan, key, why) {
+  function setAgent(assessment, plan, key, why, confidence) {
     $("assessment").textContent = assessment;
-    $("plan").innerHTML = (plan || []).map((item) => "<li>" + item + "</li>").join("");
+    const list = $("plan");
+    list.innerHTML = "";
+    (plan || []).forEach((item) => {
+      const li = document.createElement("li");
+      li.textContent = item;
+      list.append(li);
+    });
     $("key").textContent = key;
     $("why").textContent = why;
+    $("confidence").textContent = confidence || "";
   }
 
-  function log(text, tone) {
+  function renderPath() {
+    const path = $("path");
+    path.innerHTML = "";
+    const root = document.createElement("span");
+    root.className = "crumb";
+    root.textContent = "Root";
+    path.append(root);
+    pathSteps.forEach((step) => {
+      const sep = document.createElement("span");
+      sep.className = "sep";
+      sep.textContent = "\u203a";
+      const crumb = document.createElement("span");
+      crumb.className = "crumb";
+      crumb.textContent = step;
+      path.append(sep, crumb);
+    });
+  }
+
+  function pushPath(digit) {
+    const options = optionsByLeg.technical || [];
+    const chosen = options.find((option) => option.digit === digit);
+    pathSteps.push(digit + " " + (chosen ? chosen.label : "option " + digit));
+    renderPath();
+  }
+
+  function appendTurn(speaker, text) {
+    const kind = SPEAKERS[speaker] ? speaker : "ivr";
     const row = document.createElement("div");
-    row.className = "row";
-    row.innerHTML = '<span class="t">' + $("clock").textContent + '</span><span class="' + (tone || "") + '">' + text + "</span>";
-    $("log").prepend(row);
-    while ($("log").children.length > 120) $("log").lastChild.remove();
+    row.className = "turn " + kind;
+    const who = document.createElement("span");
+    who.className = "who";
+    who.textContent = SPEAKERS[kind];
+    const body = document.createElement("p");
+    body.textContent = text;
+    row.append(who, body);
+
+    const turns = $("turns");
+    const atBottom = turns.scrollHeight - turns.scrollTop - turns.clientHeight < 48;
+    turns.append(row);
+    if (atBottom) turns.scrollTop = turns.scrollHeight;
+  }
+
+  function resetProgress() {
+    const bar = $("progress");
+    bar.style.transition = "none";
+    bar.style.width = "0%";
+  }
+
+  function startProgress(ms) {
+    const bar = $("progress");
+    bar.style.transition = "none";
+    bar.style.width = "0%";
+    void bar.offsetWidth;
+    bar.style.transition = "width " + ms + "ms linear";
+    bar.style.width = "100%";
+  }
+
+  function playClip(file, ms, speaker) {
+    lastClip = { file, ms, speaker };
+    $("replay").disabled = false;
+    $("clip").textContent = (SPEAKERS[speaker] || "IVR") + " \u00b7 " +
+      file.replace(/\.wav$/, "").replace(/^(agent|human|ivr)-/, "");
+    resetProgress();
+
+    if (!audioArmed) {
+      $("audio-state").textContent = "press Replay for sound";
+      return;
+    }
+
+    voice.src = "/audio/" + encodeURIComponent(file);
+    voice.currentTime = 0;
+    voice.muted = muted;
+    voice.play().then(() => {
+      $("audio-state").textContent = muted ? "playing muted" : "playing";
+      startProgress(ms);
+    }).catch(() => {
+      $("audio-state").textContent = "sound blocked \u00b7 press Replay";
+    });
   }
 
   function resetUi() {
     stopTimer();
     $("clock").textContent = "00:00";
-    $("log").innerHTML = "";
+    $("turns").innerHTML = "";
     $("outcome").classList.remove("show");
     $("overlay").classList.remove("show");
     LEGS.forEach((leg) => {
       setLeg(leg, "idle", "idle", "Waiting to dial.");
       $("timer-" + leg).textContent = "--:--";
     });
-    setAgent("Press start. The agent will route the call.", [], "-", "idle");
-  }
-
-  function speak(text) {
-    if (muted || !window.speechSynthesis) return;
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = /[\u0900-\u097F]/.test(text) ? "hi-IN" : "en-IN";
-    utterance.rate = 0.98;
-    speechSynthesis.speak(utterance);
-  }
-
-  function ring() {
-    if (muted) return;
-    try {
-      audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
-      const ctx = audioCtx;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "sine";
-      osc.frequency.value = 440;
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      const t = ctx.currentTime;
-      gain.gain.setValueAtTime(0.0001, t);
-      for (let i = 0; i < 3; i++) {
-        const at = t + i * 0.9;
-        gain.gain.exponentialRampToValueAtTime(0.12, at + 0.02);
-        gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.55);
-      }
-      osc.start(t);
-      osc.stop(t + 2.8);
-    } catch (error) {
-      console.warn("ring failed", error);
-    }
+    setAgent("Press Start. The recorded call is the broadband technical leg.", [], "-", "idle", "");
+    optionsByLeg = {};
+    pathSteps = [];
+    renderPath();
+    lastClip = null;
+    $("replay").disabled = true;
+    $("clip").textContent = "Silent until Start";
+    $("audio-state").textContent = "ready";
+    resetProgress();
+    voice.pause();
+    voice.removeAttribute("src");
   }
 
   function apply(event) {
     switch (event.kind) {
       case "started":
         resetUi();
-        $("company").textContent = event.company;
+        $("company").textContent = event.company + " broadband";
         $("issue").textContent = event.issue;
         $("model").textContent = event.model;
         startTimer();
-        log("request created: " + event.company + " " + event.issue);
         break;
+
       case "leg_opened":
         $("dept-" + event.leg).textContent = event.department;
-        $("sub-" + event.leg).textContent = event.channel;
+        $("sub-" + event.leg).textContent = event.channel + (event.leg === "technical" ? " \u00b7 recorded audio" : "");
         setLeg(event.leg, "navigating", "dialing", "Connecting to the IVR.");
-        log("[" + event.leg + "] opened " + event.department, "ok");
         break;
+
       case "prompt":
+        optionsByLeg[event.leg] = event.options || [];
         setLeg(event.leg, "navigating", "navigating", event.text);
-        log("[" + event.leg + "] prompt: " + event.text);
-        speak(event.text);
+        if (event.audio) {
+          appendTurn("ivr", event.text);
+          playClip(event.audio.file, event.audio.ms, "ivr");
+        }
         break;
+
       case "thinking":
-        setAgent(event.note, [], "...", "thinking");
-        log("[" + event.leg + "] " + event.note, "warn");
+        setAgent(event.note, [], "...", "thinking", "");
         break;
+
       case "decision": {
         const key = (event.action || "").replace("press ", "");
-        setAgent(event.assessment, event.plan, key, event.source + " / " + event.latency_ms + " ms");
         const card = $("leg-" + event.leg);
         const state = card.dataset.state === "holding" || card.dataset.state === "human" ? card.dataset.state : "navigating";
         setLeg(event.leg, state, "navigating", event.action + ". " + event.assessment);
-        log("[" + event.leg + "] " + event.action + " (" + event.source + ", " + event.latency_ms + " ms)", "ok");
+        setAgent(
+          event.assessment,
+          event.plan,
+          key,
+          event.source + " / " + event.latency_ms + " ms",
+          "confidence " + Number(event.confidence).toFixed(2)
+        );
+        if (event.leg === "technical" && event.digit) pushPath(event.digit);
         break;
       }
+
       case "holding":
         setLeg(event.leg, "holding", "holding", event.note);
         $("timer-" + event.leg).textContent = fmt(event.seconds);
-        log("[" + event.leg + "] hold " + fmt(event.seconds), "warn");
         break;
+
+      case "speech":
+        appendTurn(event.speaker, event.text);
+        playClip(event.file, event.ms, event.speaker);
+        break;
+
       case "human":
-        setLeg(event.leg, "human", "human detected", event.text);
-        log("[" + event.leg + "] human detected", "ok");
-        speak(event.text);
+        setLeg("technical", "human", "human detected", event.text);
         break;
+
       case "verified":
         setLeg(event.leg, "human", "verified", "Department verified: " + event.department);
-        log("[" + event.leg + "] verified: " + event.department, "ok");
         break;
+
       case "cancelled":
         setLeg(event.leg, "cancelled", "cancelled", event.reason);
-        log("[" + event.leg + "] cancelled", "bad");
         break;
+
       case "bridged":
         $("bridge-brief").textContent = event.brief;
         $("overlay").classList.add("show");
-        ring();
-        speak(event.brief);
-        log("calling the user with the brief", "ok");
-        setTimeout(() => $("overlay").classList.remove("show"), 4200);
+        setTimeout(() => $("overlay").classList.remove("show"), 3600);
         break;
+
       case "outcome":
         $("out-complaint").textContent = event.complaint_id;
         $("out-promised").textContent = event.promised;
@@ -366,32 +522,55 @@
         $("out-wait").textContent = event.user_wait_s + "s";
         $("out-transfers").textContent = event.transfers;
         $("outcome").classList.add("show");
-        log("outcome: " + event.complaint_id + ", promised " + event.promised, "ok");
-        log("user wait " + event.user_wait_s + "s, transfers " + event.transfers, "ok");
         break;
+
       case "finished":
         stopTimer();
-        log("demo finished", "ok");
+        $("audio-state").textContent = "call complete";
         break;
     }
   }
 
   $("start").addEventListener("click", async () => {
+    audioArmed = true;
     resetUi();
     const response = await fetch("/api/demo/start", { method: "POST" });
-    if (response.status === 409) log("demo already running", "warn");
+    if (response.status === 409) $("audio-state").textContent = "demo already running";
   });
 
   $("reset").addEventListener("click", async () => {
     const response = await fetch("/api/demo/reset", { method: "POST" });
     if (response.ok) resetUi();
-    else log("cannot reset while running", "warn");
+    else $("audio-state").textContent = "cannot reset while running";
   });
 
   $("mute").addEventListener("click", () => {
     muted = !muted;
-    $("mute").textContent = muted ? "Sound off" : "Sound on";
-    if (muted && window.speechSynthesis) speechSynthesis.cancel();
+    voice.muted = muted;
+    $("mute").textContent = muted ? "Unmute" : "Mute";
+    $("mute").setAttribute("aria-pressed", String(muted));
+    if (lastClip && !voice.paused) $("audio-state").textContent = muted ? "playing muted" : "playing";
+  });
+
+  $("replay").addEventListener("click", () => {
+    if (!lastClip) return;
+    audioArmed = true;
+    if (muted) {
+      muted = false;
+      voice.muted = false;
+      $("mute").textContent = "Mute";
+      $("mute").setAttribute("aria-pressed", "false");
+    }
+    playClip(lastClip.file, lastClip.ms, lastClip.speaker);
+  });
+
+  voice.addEventListener("ended", () => {
+    $("audio-state").textContent = "clip complete";
+    resetProgress();
+  });
+
+  voice.addEventListener("error", () => {
+    if (voice.getAttribute("src")) $("audio-state").textContent = "audio failed";
   });
 
   fetch("/api/state")
