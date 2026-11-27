@@ -18,6 +18,8 @@ pub enum DemoEvent {
         leg: String,
         text: String,
         options: Vec<OptionView>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        audio: Option<AudioView>,
     },
     Thinking {
         leg: String,
@@ -37,6 +39,13 @@ pub enum DemoEvent {
         leg: String,
         seconds: u32,
         note: String,
+    },
+    Speech {
+        leg: String,
+        speaker: String,
+        text: String,
+        file: String,
+        ms: u64,
     },
     Human {
         leg: String,
@@ -63,6 +72,12 @@ pub enum DemoEvent {
         transfers: u32,
     },
     Finished,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AudioView {
+    pub file: String,
+    pub ms: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]

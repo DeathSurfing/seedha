@@ -3,14 +3,14 @@ mod model;
 mod script;
 mod state;
 
-use std::{convert::Infallible, sync::Arc};
+use std::{convert::Infallible, path::PathBuf, sync::Arc};
 
 use axum::{
-    extract::State,
-    http::StatusCode,
+    extract::{Path, State},
+    http::{header, StatusCode},
     response::{
         sse::{Event, KeepAlive, Sse},
-        Html,
+        Html, IntoResponse, Response,
     },
     routing::{get, post},
     Json, Router,
@@ -51,6 +51,7 @@ async fn main() {
 
     let app = Router::new()
         .route("/", get(index))
+        .route("/audio/{file}", get(audio))
         .route("/api/health", get(health))
         .route("/api/state", get(current_state))
         .route("/api/events", get(event_stream))
@@ -69,6 +70,29 @@ async fn main() {
 
 async fn index() -> Html<&'static str> {
     Html(include_str!("ui.html"))
+}
+
+async fn audio(Path(file): Path<String>) -> Response {
+    if !safe_audio_name(&file) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/audio")
+        .join(&file);
+
+    match std::fs::read(path) {
+        Ok(bytes) => ([(header::CONTENT_TYPE, "audio/wav")], bytes).into_response(),
+        Err(_) => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+fn safe_audio_name(name: &str) -> bool {
+    name.ends_with(".wav")
+        && !name.contains("..")
+        && name
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '.')
 }
 
 #[derive(Serialize)]
@@ -149,4 +173,17 @@ async fn reset(State(state): State<AppState>) -> StatusCode {
 
     state.reset().await;
     StatusCode::OK
+}
+
+#[cfg(test)]
+mod tests {
+    use super::safe_audio_name;
+
+    #[test]
+    fn audio_names_are_flat_wav_files() {
+        assert!(safe_audio_name("ivr-root.wav"));
+        assert!(!safe_audio_name("../x.wav"));
+        assert!(!safe_audio_name("a/b.wav"));
+        assert!(!safe_audio_name("x.txt"));
+    }
 }
