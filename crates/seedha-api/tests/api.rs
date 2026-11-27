@@ -586,3 +586,105 @@ async fn the_event_stream_404s_for_an_unknown_request() {
 
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn the_graph_lists_filters_and_reorders_the_plan() {
+    let app = app(FakeStore::with_entry_points(airtel_entries()), 100.0);
+
+    let (status, body) = call(&app, Method::GET, "/api/graph", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let entries = body["entry_points"].as_array().expect("entry points");
+    let channels: Vec<&str> = entries
+        .iter()
+        .map(|entry| entry["channel"].as_str().expect("channel"))
+        .collect();
+    assert_eq!(
+        channels,
+        vec!["airtel:retention", "airtel:bb-tech", "airtel:care"]
+    );
+
+    let (status, body) = call(&app, Method::GET, "/api/graph?company=Airtel", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["entry_points"].as_array().expect("entries").len(), 3);
+
+    let (_, body) = call(&app, Method::GET, "/api/graph?company=Unknown", None).await;
+    assert_eq!(body["entry_points"].as_array().expect("entries").len(), 0);
+
+    let bb_tech = entries
+        .iter()
+        .find(|entry| entry["channel"] == "airtel:bb-tech")
+        .expect("the broadband technical entry");
+    let id = bb_tech["id"].as_str().expect("entry id");
+
+    let (status, body) = call(
+        &app,
+        Method::PUT,
+        &format!("/api/graph/entry-points/{id}"),
+        Some(json!({
+            "department": "broadband escalations",
+            "expected_wait_s": 60,
+            "active": true,
+            "ask_template": "a written resolution date",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["department"], "broadband escalations");
+    assert_eq!(body["expected_wait_s"], 60);
+
+    let (_, body) = call(&app, Method::GET, "/api/graph", None).await;
+    let first = &body["entry_points"][0];
+    assert_eq!(first["id"], id);
+    assert_eq!(first["department"], "broadband escalations");
+
+    let (status, created) = call(
+        &app,
+        Method::POST,
+        "/api/requests",
+        Some(request_body(Some(true))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let plan = created["plan"]["entries"].as_array().expect("plan");
+    assert_eq!(plan[0]["channel"], "airtel:bb-tech");
+    assert_eq!(plan[0]["expected_wait_s"], 60);
+}
+
+#[tokio::test]
+async fn the_graph_rejects_an_unknown_entry_point_and_an_empty_department() {
+    let app = app(FakeStore::with_entry_points(airtel_entries()), 100.0);
+    let update = json!({
+        "department": "broadband escalations",
+        "expected_wait_s": 60,
+        "active": true,
+        "ask_template": "a written resolution date",
+    });
+
+    let (status, _) = call(
+        &app,
+        Method::PUT,
+        &format!("/api/graph/entry-points/{}", Uuid::new_v4()),
+        Some(update),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (_, body) = call(&app, Method::GET, "/api/graph", None).await;
+    let id = body["entry_points"][0]["id"]
+        .as_str()
+        .expect("entry id")
+        .to_string();
+    let (status, _) = call(
+        &app,
+        Method::PUT,
+        &format!("/api/graph/entry-points/{id}"),
+        Some(json!({
+            "department": "  ",
+            "expected_wait_s": 60,
+            "active": true,
+            "ask_template": "a written resolution date",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}

@@ -1,9 +1,10 @@
 pub mod events;
+pub mod graph;
 pub mod requests;
 
 use axum::{
     response::Html,
-    routing::{get, post},
+    routing::{get, post, put},
     Json, Router,
 };
 use serde::Serialize;
@@ -55,5 +56,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/requests/{id}", get(requests::get_one))
         .route("/api/requests/{id}/events", get(events::stream))
         .route("/api/requests/{id}/cancel", post(requests::cancel))
+        .route("/api/graph", get(graph::list))
+        .route("/api/graph/entry-points/{id}", put(graph::update))
         .with_state(state)
 }
