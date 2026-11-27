@@ -108,9 +108,11 @@
   }
   .arc.flowing path {
     stroke: url(#arc-gradient);
-    stroke-dasharray: 1 9;
+    stroke-width: 2;
+    stroke-dasharray: 2 8;
     animation: flow 1.2s linear infinite;
-    filter: drop-shadow(0 0 6px rgba(120, 230, 220, 0.25));
+    filter: drop-shadow(0 0 9px rgba(120, 230, 220, 0.5));
+    opacity: 0.95;
   }
   @keyframes flow { to { stroke-dashoffset: -20; } }
 
@@ -259,6 +261,7 @@
     white-space: nowrap; max-width: 280px; overflow: hidden; text-overflow: ellipsis;
     flex: none; animation: line-in 240ms ease both;
   }
+  .history-item:nth-last-child(n + 5) { display: none; }
   .history-item .who { font-size: 8px; letter-spacing: 0.12em; font-weight: 700; }
   .history-item.agent .who { color: var(--cyan); }
   .history-item.human .who { color: var(--amber); }
