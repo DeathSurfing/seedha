@@ -11,21 +11,7 @@ use serde::Serialize;
 
 use crate::state::AppState;
 
-const INDEX_HTML: &str = r#"<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Seedha</title>
-</head>
-<body>
-  <main>
-    <h1>Seedha</h1>
-    <p>The live view lands in the next PR.</p>
-  </main>
-</body>
-</html>
-"#;
+const INDEX_HTML: &str = include_str!("../ui.html");
 
 #[derive(Debug, Serialize)]
 struct Health {

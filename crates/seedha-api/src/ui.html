@@ -1,0 +1,1267 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Seedha live</title>
+<style>
+  :root {
+    --bg: #0a0c10;
+    --panel: #12161c;
+    --panel-2: #171c23;
+    --line: #232b35;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --dim: #5c6672;
+    --green: #3fb950;
+    --amber: #d29922;
+    --red: #f85149;
+    --blue: #58a6ff;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { min-height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .app { max-width: 1280px; margin: 0 auto; padding: 22px 24px 48px; min-height: 100vh; }
+
+  header { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+  .brand { font-weight: 800; letter-spacing: 0.22em; font-size: 14px; }
+  .brand span { color: var(--green); }
+  .brand small { font-family: var(--mono); font-size: 9px; letter-spacing: 0.12em; color: var(--dim); margin-left: 8px; }
+  .tabs { display: flex; gap: 2px; padding: 3px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+  .tab { background: transparent; border: 0; color: var(--muted); font: inherit; font-size: 12px; font-weight: 650; padding: 7px 14px; border-radius: 7px; cursor: pointer; }
+  .tab:hover { color: var(--text); }
+  .tab.is-active { background: var(--panel-2); color: var(--text); }
+  .spacer { flex: 1; }
+  .conn {
+    display: inline-flex; align-items: center; gap: 8px;
+    font-family: var(--mono); font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase;
+    color: var(--muted); border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 6px 11px;
+  }
+  .conn .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dim); }
+  .conn[data-state="connecting"] .dot { background: var(--amber); }
+  .conn[data-state="live"] .dot { background: var(--green); }
+  .conn[data-state="live"] { color: var(--text); border-color: rgba(63,185,80,0.35); }
+
+  .btn {
+    background: var(--green); color: #04130a; border: 0; font: inherit; font-weight: 700;
+    font-size: 13px; padding: 9px 16px; border-radius: 9px; cursor: pointer;
+  }
+  .btn:hover { filter: brightness(1.08); }
+  .btn:disabled { opacity: 0.4; cursor: not-allowed; filter: none; }
+  .btn.ghost { background: transparent; color: var(--muted); border: 1px solid var(--line); }
+  .btn.ghost:hover { color: var(--text); }
+  .btn.ghost.danger { color: var(--red); border-color: rgba(248,81,73,0.35); }
+  .btn.ghost.danger:hover { color: #ff7b72; border-color: rgba(248,81,73,0.6); }
+  .btn.small { font-size: 11.5px; padding: 6px 10px; border-radius: 7px; }
+
+  .top-grid { display: grid; grid-template-columns: minmax(320px, 0.85fr) 1.15fr; gap: 14px; margin-top: 20px; align-items: start; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; min-width: 0; }
+  .panel-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+  .panel-head h2, .label {
+    margin: 0; font-size: 10px; letter-spacing: 0.18em; text-transform: uppercase;
+    color: var(--dim); font-weight: 700;
+  }
+  .panel-head .pill { margin-left: auto; }
+
+  form.stack { display: flex; flex-direction: column; gap: 12px; }
+  label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--muted); font-weight: 600; }
+  label .optional { font-weight: 400; color: var(--dim); font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; }
+  input, select, textarea {
+    background: var(--panel-2); border: 1px solid var(--line); color: var(--text);
+    border-radius: 8px; padding: 9px 10px; font: inherit; font-size: 13px; width: 100%;
+  }
+  textarea { resize: vertical; min-height: 58px; }
+  input:focus-visible, select:focus-visible, textarea:focus-visible, .btn:focus-visible, .tab:focus-visible {
+    outline: 2px solid var(--blue); outline-offset: 1px;
+  }
+  .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .check { flex-direction: row; align-items: flex-start; gap: 9px; font-size: 12px; font-weight: 500; line-height: 1.45; color: var(--muted); }
+  .check input { width: 16px; height: 16px; margin: 1px 0 0; accent-color: var(--green); flex: none; }
+  .check.end { align-self: end; padding-bottom: 8px; }
+  .form-foot { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .form-foot .hint { margin: 0; }
+
+  .hint { margin: 10px 0 0; font-size: 12px; color: var(--dim); line-height: 1.45; }
+  .mono { font-family: var(--mono); }
+  .dim { color: var(--dim); }
+
+  .pill {
+    display: inline-block; font-family: var(--mono); font-size: 10px; letter-spacing: 0.08em;
+    text-transform: uppercase; border: 1px solid var(--line); color: var(--muted);
+    border-radius: 999px; padding: 4px 8px; white-space: nowrap;
+  }
+  .pill[data-tone="live"] { color: var(--blue); border-color: rgba(88,166,255,0.35); }
+  .pill[data-tone="human"] { color: var(--green); border-color: rgba(63,185,80,0.4); }
+  .pill[data-tone="bad"] { color: var(--red); border-color: rgba(248,81,73,0.4); }
+  .pill[data-tone="warn"] { color: var(--amber); border-color: rgba(210,153,34,0.4); }
+
+  .callbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 0 0 12px; border-bottom: 1px solid var(--line); }
+  #request-id { font-family: var(--mono); font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
+  .callbar .btn { margin-left: auto; }
+
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th {
+    text-align: left; font-family: var(--mono); font-size: 9.5px; letter-spacing: 0.12em;
+    text-transform: uppercase; color: var(--dim); font-weight: 700;
+    padding: 0 10px 8px; border-bottom: 1px solid var(--line); white-space: nowrap;
+  }
+  td { padding: 9px 10px; border-bottom: 1px solid var(--line); color: var(--muted); vertical-align: top; }
+  tbody tr:last-child td { border-bottom: 0; }
+  td.strong { color: var(--text); font-weight: 600; }
+  td.num, th.num { text-align: right; }
+  td.num { font-family: var(--mono); white-space: nowrap; }
+
+  .section-head { display: flex; align-items: baseline; gap: 10px; margin: 20px 0 0; }
+  .section-head .mono { font-size: 10px; color: var(--dim); margin-left: auto; }
+
+  .legs { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin-top: 12px; }
+  .leg {
+    background: linear-gradient(180deg, var(--panel-2), var(--panel));
+    border: 1px solid var(--line); border-radius: 14px; padding: 16px; min-height: 184px;
+    display: flex; flex-direction: column; gap: 10px;
+    transition: border-color 220ms ease, transform 220ms ease, opacity 220ms ease;
+  }
+  .leg .top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); box-shadow: 0 0 0 4px rgba(92,102,114,0.12); flex: none; }
+  .leg[data-state="navigating"] .dot { background: var(--blue); box-shadow: 0 0 0 4px rgba(88,166,255,0.15); }
+  .leg[data-state="holding"] .dot { background: var(--amber); box-shadow: 0 0 0 4px rgba(210,153,34,0.15); }
+  .leg[data-state="human"] .dot { background: var(--green); box-shadow: 0 0 0 4px rgba(63,185,80,0.18); }
+  .leg[data-state="ended"] { opacity: 0.55; }
+  .leg[data-state="ended"] .dot { background: var(--dim); }
+  .leg[data-state="failed"] { border-color: rgba(248,81,73,0.45); }
+  .leg[data-state="failed"] .dot { background: var(--red); }
+  .leg[data-state="human"] { border-color: rgba(63,185,80,0.55); transform: translateY(-2px); }
+  .leg .dept { font-weight: 650; font-size: 14px; min-width: 0; overflow-wrap: anywhere; }
+  .badge {
+    margin-left: auto; font-family: var(--mono); font-size: 10px; letter-spacing: 0.08em;
+    text-transform: uppercase; color: var(--muted); border: 1px solid var(--line);
+    padding: 3px 7px; border-radius: 999px; white-space: nowrap;
+  }
+  .pending {
+    font-family: var(--mono); font-size: 9.5px; letter-spacing: 0.06em; text-transform: uppercase;
+    color: var(--amber); border: 1px solid rgba(210,153,34,0.35); border-radius: 999px;
+    padding: 3px 7px; white-space: nowrap;
+  }
+  .detail { font-size: 13px; color: var(--muted); line-height: 1.45; min-height: 38px; overflow-wrap: anywhere; }
+  .timer { margin-top: auto; font-family: var(--mono); font-size: 22px; letter-spacing: 0.04em; }
+  .leg[data-state="human"] .timer { color: var(--green); }
+  .leg[data-state="holding"] .timer { color: var(--amber); }
+  .sub { font-family: var(--mono); font-size: 10px; color: var(--dim); overflow-wrap: anywhere; }
+
+  .log-panel { margin-top: 14px; }
+  .log { height: 250px; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; }
+  .log-row {
+    display: flex; align-items: baseline; gap: 8px;
+    font-family: var(--mono); font-size: 11px; color: var(--muted);
+    padding: 3px 0; border-bottom: 1px solid rgba(35,43,53,0.55);
+  }
+  .log-seq { flex: 0 0 34px; text-align: right; color: var(--dim); }
+  .log-time { flex: 0 0 60px; color: var(--dim); }
+  .log-kind { flex: 0 0 104px; color: var(--green); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .log-leg { flex: 0 0 82px; color: var(--blue); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .log-data { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+
+  .error, .note {
+    margin-top: 12px; border-radius: 9px; padding: 10px 12px; font-size: 12px; line-height: 1.45; overflow-wrap: anywhere;
+  }
+  .error { border: 1px solid rgba(248,81,73,0.4); background: rgba(248,81,73,0.08); color: #ffb3ae; }
+  .note { border: 1px solid rgba(88,166,255,0.3); background: rgba(88,166,255,0.06); color: var(--muted); }
+
+  #graph-view { margin-top: 20px; display: grid; grid-template-columns: 1.25fr 1fr; gap: 14px; align-items: start; }
+  #graph-view .panel { min-width: 0; }
+  #graph-form-title { font-size: 15px; font-weight: 650; }
+  #graph-form-sub { font-size: 11px; color: var(--dim); font-family: var(--mono); margin-top: 2px; }
+  .graph-empty { font-size: 12px; color: var(--dim); padding: 10px 0 2px; }
+
+  @media (max-width: 900px) {
+    .top-grid, #graph-view { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 640px) {
+    .app { padding: 18px 14px 40px; }
+    .field-row { grid-template-columns: 1fr; }
+    .log-time { display: none; }
+    .log-row { flex-wrap: wrap; gap: 2px 8px; }
+    .log-kind { flex-basis: 92px; }
+    .log-leg { flex-basis: 64px; }
+    .log-data { flex-basis: 100%; }
+    .brand small { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="brand">SEEDHA<span>.</span><small>LIVE</small></div>
+    <nav class="tabs" aria-label="Views">
+      <button type="button" class="tab is-active" data-view="live" aria-controls="live-view" aria-selected="true">Live call</button>
+      <button type="button" class="tab" data-view="graph" aria-controls="graph-view" aria-selected="false">Graph admin</button>
+    </nav>
+    <div class="spacer"></div>
+    <div class="conn" id="connection" data-state="idle"><span class="dot"></span><span id="connection-label">no request</span></div>
+  </header>
+
+  <main>
+    <section id="live-view" class="view">
+      <div class="top-grid">
+        <form class="panel stack" id="request-form">
+          <div class="panel-head"><h2>New request</h2></div>
+          <div class="field-row">
+            <label>Your phone
+              <input name="user_phone" type="tel" autocomplete="tel" placeholder="+919812345678" required />
+            </label>
+            <label>Company
+              <input name="company" type="text" value="Airtel" required />
+            </label>
+          </div>
+          <label>Issue
+            <select name="issue_kind" required>
+              <option value="broadband_outage">Broadband outage</option>
+              <option value="mobile_billing">Mobile billing</option>
+              <option value="sim_swap">SIM swap</option>
+              <option value="dth_signal">DTH signal</option>
+            </select>
+          </label>
+          <label>Account reference <span class="optional">optional</span>
+            <input name="account_ref" type="text" placeholder="AIR-778812" />
+          </label>
+          <label>What should the agent ask for?
+            <textarea name="ask" rows="2" placeholder="a line test and a credit note" required></textarea>
+          </label>
+          <label class="check">
+            <input name="consent" type="checkbox" />
+            <span>I consent to Seedha placing calls on my behalf for this request.</span>
+          </label>
+          <p class="hint">The call cannot start without consent.</p>
+          <div class="form-foot">
+            <button type="submit" class="btn" id="submit-request" disabled>Start call</button>
+            <p class="hint">Three entry points are called in parallel.</p>
+          </div>
+          <div class="error" id="request-error" role="alert" hidden></div>
+        </form>
+
+        <section class="panel" aria-labelledby="plan-title">
+          <div class="panel-head">
+            <h2 id="plan-title">Route plan</h2>
+            <span class="pill" id="request-status" data-tone="idle">no request</span>
+          </div>
+          <div class="callbar">
+            <span id="request-id">No request yet</span>
+            <button type="button" class="btn ghost danger small" id="cancel" disabled>Cancel request</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Channel</th><th>Department</th><th>Level</th><th class="num">Expected wait</th></tr>
+              </thead>
+              <tbody id="plan-body"></tbody>
+            </table>
+          </div>
+          <p class="hint" id="plan-hint">Submit a request to see its route plan.</p>
+          <div class="note" id="request-note" hidden></div>
+        </section>
+      </div>
+
+      <div class="section-head">
+        <h2 class="label">Call legs</h2>
+        <span class="mono" id="legs-count"></span>
+      </div>
+      <section class="legs" id="legs" aria-label="Call legs"></section>
+      <p class="hint" id="legs-hint">No live legs yet.</p>
+
+      <section class="panel log-panel" aria-labelledby="log-title">
+        <div class="panel-head">
+          <h2 id="log-title">Event log</h2>
+          <span class="mono dim" id="log-count">0 events</span>
+        </div>
+        <div class="log" id="log"></div>
+      </section>
+    </section>
+
+    <section id="graph-view" class="view" hidden>
+      <section class="panel" aria-labelledby="graph-title">
+        <div class="panel-head">
+          <h2 id="graph-title">Graph entry points</h2>
+          <button type="button" class="btn ghost small" id="graph-refresh">Refresh</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Channel</th><th>Department</th><th>Level</th><th class="num">Expected wait</th><th>Active</th><th>Edit</th></tr>
+            </thead>
+            <tbody id="graph-body"></tbody>
+          </table>
+        </div>
+        <p class="graph-empty" id="graph-empty" hidden>No entry points in the graph.</p>
+        <div class="error" id="graph-error" role="alert" hidden></div>
+        <div class="note" id="graph-note" hidden></div>
+      </section>
+
+      <form class="panel stack" id="graph-form">
+        <div>
+          <h2 id="graph-form-title">Edit an entry point</h2>
+          <div id="graph-form-sub">Select an entry point to edit.</div>
+        </div>
+        <label>Department
+          <input name="department" type="text" required disabled />
+        </label>
+        <div class="field-row">
+          <label>Expected wait (seconds)
+            <input name="expected_wait_s" type="number" min="0" step="1" required disabled />
+          </label>
+          <label class="check end">
+            <input name="active" type="checkbox" disabled />
+            <span>Active</span>
+          </label>
+        </div>
+        <label>Ask template
+          <textarea name="ask_template" rows="3" required disabled></textarea>
+        </label>
+        <div class="form-foot">
+          <button type="submit" class="btn" id="graph-save" disabled>Save entry point</button>
+        </div>
+      </form>
+    </section>
+  </main>
+</div>
+
+<script>
+  (function () {
+    "use strict";
+
+    const $ = (id) => document.getElementById(id);
+    const TERMINAL = new Set(["human_reached", "ended", "cancelled", "no_plan"]);
+    const HUMAN_STATES = new Set(["human_detected", "verifying_department", "bridging", "bridged"]);
+    const LEVELS = { front_line: "front line", nodal: "nodal", appellate: "appellate" };
+    const STATUS_TONES = {
+      queued: "live",
+      running: "live",
+      human_reached: "human",
+      ended: "idle",
+      cancelled: "bad",
+      no_plan: "warn"
+    };
+
+    const state = {
+      requestId: null,
+      lastSeq: 0,
+      stream: null,
+      status: null,
+      plan: [],
+      legs: new Map(),
+      eventCount: 0,
+      finished: false,
+      settling: null,
+      ticker: null
+    };
+
+    let graphEntries = [];
+    let editingId = null;
+    let graphLoaded = false;
+    let submitting = false;
+
+    function readJson(response) {
+      return response.json().catch(() => null);
+    }
+
+    function delay(ms) {
+      return new Promise((resolve) => window.setTimeout(resolve, ms));
+    }
+
+    function hide(element) {
+      element.hidden = true;
+    }
+
+    function show(element, text) {
+      element.textContent = text;
+      element.hidden = false;
+    }
+
+    function humanize(value) {
+      return String(value || "").replace(/_/g, " ");
+    }
+
+    function statusLabel(status) {
+      return humanize(status);
+    }
+
+    function stateLabel(value) {
+      if (value === "awaiting_user") return "awaiting user";
+      return humanize(value) || "unknown";
+    }
+
+    function formatWait(seconds) {
+      if (!Number.isFinite(seconds) || seconds < 0) return "unknown";
+      if (seconds < 60) return seconds + " s";
+      const minutes = Math.floor(seconds / 60);
+      const rest = seconds % 60;
+      return rest === 0 ? minutes + " min" : minutes + " min " + rest + " s";
+    }
+
+    function formatClock(total) {
+      const value = Math.max(0, Math.floor(Number(total) || 0));
+      return String(Math.floor(value / 60)).padStart(2, "0") + ":" + String(value % 60).padStart(2, "0");
+    }
+
+    function clockFromIso(iso) {
+      const date = new Date(iso);
+      if (Number.isNaN(date.getTime())) return "--:--:--";
+      return [date.getHours(), date.getMinutes(), date.getSeconds()]
+        .map((part) => String(part).padStart(2, "0"))
+        .join(":");
+    }
+
+    function parseTime(value) {
+      if (!value) return null;
+      const ms = Date.parse(value);
+      return Number.isNaN(ms) ? null : ms;
+    }
+
+    function setConnection(kind, label) {
+      $("connection").dataset.state = kind;
+      $("connection-label").textContent = label || kind;
+    }
+
+    function setStatus(status) {
+      state.status = status;
+      const pill = $("request-status");
+      pill.textContent = status ? statusLabel(status) : "no request";
+      pill.dataset.tone = STATUS_TONES[status] || "idle";
+      $("cancel").disabled = !(status === "running" || status === "queued");
+    }
+
+    function formatApiError(status, body) {
+      if (body && body.error) {
+        return status + " " + body.error.code + ": " + body.error.message;
+      }
+      return "The API returned " + status + ".";
+    }
+
+    function showRequestError(text) {
+      show($("request-error"), text);
+    }
+
+    function showRequestNote(text) {
+      show($("request-note"), text);
+    }
+
+    function showGraphError(text) {
+      show($("graph-error"), text);
+    }
+
+    function clearLog() {
+      $("log").replaceChildren();
+      state.eventCount = 0;
+      $("log-count").textContent = "0 events";
+      state.lastSeq = 0;
+    }
+
+    function shortLeg(legId) {
+      const record = state.legs.get(legId);
+      if (record && record.channel) return record.channel.split(":").pop();
+      return String(legId || "").slice(0, 8);
+    }
+
+    function appendLog(event) {
+      const log = $("log");
+      const nearBottom = log.childElementCount === 0 ||
+        log.scrollHeight - log.scrollTop - log.clientHeight < 48;
+
+      const row = document.createElement("div");
+      row.className = "log-row";
+      row.title = JSON.stringify(event);
+
+      const cells = [
+        ["log-seq", String(event.seq)],
+        ["log-time", clockFromIso(event.at)],
+        ["log-kind", String(event.kind)],
+        ["log-leg", shortLeg(event.leg_id)],
+        ["log-data", JSON.stringify(event.data)]
+      ];
+
+      for (const [className, text] of cells) {
+        const cell = document.createElement("span");
+        cell.className = className;
+        cell.textContent = text;
+        row.append(cell);
+      }
+
+      log.append(row);
+      while (log.childElementCount > 500) log.firstElementChild.remove();
+      if (nearBottom) log.scrollTop = log.scrollHeight;
+
+      state.eventCount += 1;
+      $("log-count").textContent = state.eventCount + (state.eventCount === 1 ? " event" : " events");
+    }
+
+    function fieldLabel(field) {
+      if (typeof field === "string") return humanize(field);
+      if (field && typeof field === "object") {
+        const value = Object.values(field)[0];
+        return humanize(value || "field");
+      }
+      return "field";
+    }
+
+    function confidence(value) {
+      return Number.isFinite(value) ? " (" + Math.round(value * 100) + "%)" : "";
+    }
+
+    function formatDecision(decision) {
+      if (!decision || typeof decision !== "object") return String(decision || "decision");
+      const variant = Object.keys(decision)[0];
+      const value = decision[variant] || {};
+      switch (variant) {
+        case "Press":
+          return "Press " + value.digit + ". " + (value.reason || "") + confidence(value.confidence);
+        case "Operator":
+          return "Press 0 for an operator." + confidence(value.confidence);
+        case "Wait":
+          return "Wait. " + (value.reason || "");
+        case "Human":
+          return "Human voice expected." + confidence(value.confidence);
+        case "AskUser":
+          return "Ask the user for " + fieldLabel(value.field) + ": " + (value.prompt || "");
+        case "SendFact":
+          return "Provide " + fieldLabel(value.field) + ": " + (value.value || "");
+        case "Hangup":
+          return "Hang up. " + (value.reason || "");
+        default:
+          return humanize(variant);
+      }
+    }
+
+    function formatAction(data) {
+      const action = data.action;
+      switch (action) {
+        case "press": return "Press " + data.digit + ".";
+        case "press_sequence": return "Press " + data.digits + ".";
+        case "speak": return "Say: " + (data.text || "");
+        case "wait": return "Wait " + data.seconds + " s.";
+        case "request_transfer": return "Ask for a transfer to " + (data.department || "the department") + ".";
+        case "escalate": return "Escalate to the " + humanize(data.level) + " desk.";
+        case "bridge": return "Bridge the user into the call.";
+        case "end": return "End the leg. " + humanize(data.reason) + ".";
+        default: return humanize(action) || "action";
+      }
+    }
+
+    function initialDetail(leg) {
+      if (leg.end_reason) return "Ended: " + humanize(leg.end_reason) + ".";
+      switch (leg.state) {
+        case "queued": return "Queued. Waiting for a dial slot.";
+        case "dialing": return "Dialing the entry point.";
+        case "listening": return "Listening to the IVR.";
+        case "pressing": return "Sending digits.";
+        case "awaiting_user": return "Waiting for a user detail.";
+        case "holding": return "On hold. Waiting for a human.";
+        case "human_detected": return "Human detected. Verification pending.";
+        case "verifying_department": return "Verifying the department. Not confirmed.";
+        case "bridging": return "Bridging the user into the call.";
+        case "bridged": return "Bridged. Verification still pending.";
+        case "ended": return "Ended.";
+        case "failed": return "Failed.";
+        default: return humanize(leg.state) + ".";
+      }
+    }
+
+    function cardTone(value) {
+      if (value === "holding") return "holding";
+      if (value === "failed") return "failed";
+      if (value === "ended") return "ended";
+      if (HUMAN_STATES.has(value)) return "human";
+      return "navigating";
+    }
+
+    function secondsBetween(startIso, endIso) {
+      const start = parseTime(startIso);
+      const end = parseTime(endIso);
+      if (start == null || end == null) return null;
+      return Math.max(0, Math.round((end - start) / 1000));
+    }
+
+    function fixedSeconds(leg) {
+      if (leg.ended_at) return secondsBetween(leg.started_at, leg.ended_at);
+      if (leg.human_at) return secondsBetween(leg.started_at, leg.human_at);
+      return null;
+    }
+
+    function createLegRecord(leg) {
+      const entry = state.plan.find((item) => item.id === leg.entry_point_id);
+      const department = leg.department || (entry && entry.department) || "Entry point";
+      const channel = leg.channel || (entry && entry.channel) || "";
+
+      const el = document.createElement("article");
+      el.className = "leg";
+      el.dataset.state = cardTone(leg.state);
+
+      const top = document.createElement("div");
+      top.className = "top";
+      const dot = document.createElement("span");
+      dot.className = "dot";
+      const dept = document.createElement("span");
+      dept.className = "dept";
+      dept.textContent = department;
+      const badge = document.createElement("span");
+      badge.className = "badge";
+      badge.textContent = stateLabel(leg.state);
+      const pending = document.createElement("span");
+      pending.className = "pending";
+      pending.textContent = "Verification pending";
+      pending.hidden = !HUMAN_STATES.has(leg.state);
+      top.append(dot, dept, badge, pending);
+
+      const detail = document.createElement("div");
+      detail.className = "detail";
+      const timer = document.createElement("div");
+      timer.className = "timer";
+      timer.textContent = "--:--";
+      const sub = document.createElement("div");
+      sub.className = "sub";
+      sub.textContent = (channel ? channel + " · " : "") + "leg " + leg.leg_id.slice(0, 8);
+
+      el.append(top, detail, timer, sub);
+
+      return {
+        legId: leg.leg_id,
+        el: el,
+        deptEl: dept,
+        badgeEl: badge,
+        pendingEl: pending,
+        detailEl: detail,
+        timerEl: timer,
+        subEl: sub,
+        department: department,
+        channel: channel,
+        state: leg.state || "queued",
+        detail: initialDetail(leg),
+        startedMs: parseTime(leg.started_at),
+        fixedSeconds: fixedSeconds(leg)
+      };
+    }
+
+    function mergeLegView(record, leg) {
+      if (leg.state) record.state = leg.state;
+      if (leg.department && leg.department !== record.department) {
+        record.department = leg.department;
+        record.deptEl.textContent = leg.department;
+      }
+      if (leg.channel && leg.channel !== record.channel) {
+        record.channel = leg.channel;
+        record.subEl.textContent = leg.channel + " · leg " + record.legId.slice(0, 8);
+      }
+      if (!record.startedMs) record.startedMs = parseTime(leg.started_at);
+      if (record.fixedSeconds == null) {
+        const fixed = fixedSeconds(leg);
+        if (fixed != null) record.fixedSeconds = fixed;
+      }
+      if (leg.end_reason && !record.detail.startsWith("Ended:")) {
+        record.detail = "Ended: " + humanize(leg.end_reason) + ".";
+      }
+    }
+
+    function paintLeg(record) {
+      record.el.dataset.state = cardTone(record.state);
+      record.badgeEl.textContent = stateLabel(record.state);
+      record.detailEl.textContent = record.detail;
+      record.pendingEl.hidden = !HUMAN_STATES.has(record.state);
+      if (record.fixedSeconds != null) {
+        record.timerEl.textContent = formatClock(record.fixedSeconds);
+      }
+    }
+
+    function refreshPlanHint() {
+      const hint = $("plan-hint");
+      if (!state.requestId) {
+        hint.textContent = "Submit a request to see its route plan.";
+        return;
+      }
+      if (state.plan.length === 0) {
+        hint.textContent = "No entry points matched this company and issue at this hour.";
+        return;
+      }
+      const dialed = state.legs.size;
+      if (dialed === 0) {
+        hint.textContent = state.plan.length + " entry points ranked. The top " +
+          Math.min(3, state.plan.length) + " are dialed in parallel.";
+        return;
+      }
+      hint.textContent = state.plan.length + " entry points ranked. " + dialed + " dialed in parallel.";
+    }
+
+    function renderPlan(entries) {
+      state.plan = Array.isArray(entries) ? entries : [];
+      const body = $("plan-body");
+      body.replaceChildren();
+
+      for (const entry of state.plan) {
+        const row = document.createElement("tr");
+        const channel = document.createElement("td");
+        channel.className = "mono";
+        channel.textContent = entry.channel;
+        const department = document.createElement("td");
+        department.className = "strong";
+        department.textContent = entry.department;
+        const level = document.createElement("td");
+        level.textContent = LEVELS[entry.level] || humanize(entry.level);
+        const wait = document.createElement("td");
+        wait.className = "num";
+        wait.textContent = formatWait(entry.expected_wait_s);
+        row.append(channel, department, level, wait);
+        body.append(row);
+      }
+
+      refreshPlanHint();
+    }
+
+    function renderLegs(legs, reset) {
+      const container = $("legs");
+      if (reset) {
+        container.replaceChildren();
+        state.legs.clear();
+      }
+
+      for (const leg of legs) {
+        let record = state.legs.get(leg.leg_id);
+        if (!record) {
+          record = createLegRecord(leg);
+          state.legs.set(leg.leg_id, record);
+          container.append(record.el);
+        }
+        mergeLegView(record, leg);
+        paintLeg(record);
+      }
+
+      $("legs-hint").hidden = state.legs.size > 0;
+      $("legs-count").textContent = state.legs.size ? state.legs.size + " legs" : "";
+      refreshPlanHint();
+    }
+
+    function allLegsEnded() {
+      if (state.legs.size === 0) return false;
+      return Array.from(state.legs.values()).every(
+        (record) => record.state === "ended" || record.state === "failed"
+      );
+    }
+
+    function startTicker() {
+      if (state.ticker) return;
+      state.ticker = window.setInterval(() => {
+        const now = Date.now();
+        for (const record of state.legs.values()) {
+          if (record.fixedSeconds != null || !record.startedMs) continue;
+          record.timerEl.textContent = formatClock((now - record.startedMs) / 1000);
+        }
+      }, 1000);
+    }
+
+    function applyEvent(event) {
+      if (!event || typeof event.seq !== "number" || event.seq <= state.lastSeq) return;
+      state.lastSeq = event.seq;
+      appendLog(event);
+
+      const data = event.data || {};
+      const record = state.legs.get(event.leg_id);
+      if (!record) return;
+
+      if (data.state) record.state = data.state;
+
+      switch (event.kind) {
+        case "answered": {
+          const at = parseTime(event.at);
+          if (at != null) record.startedMs = at;
+          record.fixedSeconds = null;
+          record.detail = "Answered. Listening to the IVR.";
+          break;
+        }
+        case "prompt": {
+          const options = Array.isArray(data.options)
+            ? data.options.map((option) => option.digit + " " + option.label).join(" · ")
+            : "";
+          record.detail = options ? (data.text || "Prompt") + " (" + options + ")" : (data.text || "Prompt.");
+          break;
+        }
+        case "decision": {
+          record.detail = formatDecision(data.decision);
+          break;
+        }
+        case "action": {
+          record.detail = formatAction(data);
+          break;
+        }
+        case "hold": {
+          record.detail = "On hold. Waiting for a human.";
+          break;
+        }
+        case "human_detected": {
+          record.detail = "Heard: \"" + (data.transcript || "") + "\". Target department: " +
+            (data.target_department || record.department) + ".";
+          if (Number.isFinite(data.elapsed_s)) record.fixedSeconds = data.elapsed_s;
+          break;
+        }
+        case "ended": {
+          record.detail = "Ended: " + humanize(data.reason || "ended") + ".";
+          if (Number.isFinite(data.elapsed_s)) record.fixedSeconds = data.elapsed_s;
+          break;
+        }
+        default:
+          break;
+      }
+
+      paintLeg(record);
+
+      if (event.kind === "ended" && allLegsEnded()) {
+        window.setTimeout(settle, 350);
+      }
+    }
+
+    function requestUrl() {
+      return "/api/requests/" + encodeURIComponent(state.requestId);
+    }
+
+    function renderRequest(view) {
+      const legs = Array.isArray(view.legs) ? view.legs : [];
+      state.requestId = view.request.id;
+      $("request-id").textContent = view.request.id;
+      renderPlan(view.plan ? view.plan.entries : []);
+      renderLegs(legs, false);
+      setStatus(view.request.status);
+
+      if (legs.length === 0) {
+        $("legs-count").textContent = "";
+        if (state.plan.length > 0) {
+          showRequestNote("No live legs after a restart. The plan above comes from the stored request.");
+          setConnection("closed", "closed");
+        }
+      }
+    }
+
+    function requestDone(view) {
+      if (TERMINAL.has(view.request.status)) return true;
+      return Array.isArray(view.legs) && view.legs.length > 0 &&
+        view.legs.every((leg) => leg.state === "ended" || leg.state === "failed");
+    }
+
+    async function fetchRequest() {
+      const requestId = state.requestId;
+      let response;
+      try {
+        response = await fetch("/api/requests/" + encodeURIComponent(requestId));
+      } catch (error) {
+        showRequestError("The API is unreachable. Check that seedha-api is running.");
+        return null;
+      }
+
+      if (state.requestId !== requestId) return null;
+
+      if (response.status === 404) {
+        closeStream();
+        setConnection("closed", "not found");
+        showRequestError("No request " + requestId + " exists.");
+        return null;
+      }
+
+      const body = await readJson(response);
+      if (state.requestId !== requestId) return null;
+      if (!response.ok) {
+        showRequestError(formatApiError(response.status, body));
+        return null;
+      }
+      if (!body || !body.request) {
+        showRequestError("The API returned an unreadable request.");
+        return null;
+      }
+
+      hide($("request-error"));
+      renderRequest(body);
+      return body;
+    }
+
+    async function settle() {
+      if (!state.requestId) return false;
+      if (state.settling) return state.settling;
+
+      state.settling = (async () => {
+        let done = false;
+        for (let attempt = 0; attempt < 8; attempt += 1) {
+          const view = await fetchRequest();
+          if (!view) return false;
+          done = requestDone(view);
+          if (done) break;
+          if (attempt < 7) await delay(250);
+        }
+
+        if (done) {
+          closeStream();
+          state.finished = true;
+          setConnection("closed", "closed");
+          showRequestNote("Final status: " + statusLabel(state.status) + ". The event stream is closed.");
+        }
+        return done;
+      })();
+
+      try {
+        return await state.settling;
+      } finally {
+        state.settling = null;
+      }
+    }
+
+    function closeStream() {
+      if (state.stream) {
+        state.stream.close();
+        state.stream = null;
+      }
+    }
+
+    function startStream() {
+      if (!state.requestId) return;
+      closeStream();
+      state.finished = false;
+      setConnection("connecting", "connecting");
+
+      const requestId = state.requestId;
+      const stream = new EventSource(`/api/requests/${encodeURIComponent(requestId)}/events`);
+      state.stream = stream;
+
+      stream.onopen = () => {
+        if (state.stream !== stream) return;
+        setConnection("live", "live");
+        showRequestNote("Streaming live call events.");
+      };
+
+      stream.onmessage = (message) => {
+        if (state.stream !== stream) return;
+        try {
+          applyEvent(JSON.parse(message.data));
+        } catch (error) {
+          console.warn("ignoring an unreadable sse frame");
+        }
+      };
+
+      stream.onerror = async () => {
+        if (state.stream !== stream) return;
+        const fatal = stream.readyState === EventSource.CLOSED;
+        setConnection("connecting", "reconnecting");
+        showRequestNote("The event stream dropped. The server resumes from the last sequence number.");
+
+        const done = await settle();
+        if (done || state.stream !== stream) return;
+
+        if (fatal) {
+          closeStream();
+          window.setTimeout(() => {
+            if (!state.finished) startStream();
+          }, 2000);
+        }
+      };
+    }
+
+    function resetCall() {
+      closeStream();
+      state.legs.clear();
+      $("legs").replaceChildren();
+      state.plan = [];
+      $("plan-body").replaceChildren();
+      clearLog();
+      state.status = null;
+      state.finished = false;
+      state.lastSeq = 0;
+      state.settling = null;
+      setStatus(null);
+      hide($("request-error"));
+      hide($("request-note"));
+      $("legs-hint").hidden = false;
+      $("legs-count").textContent = "";
+      $("plan-hint").textContent = "Submit a request to see its route plan.";
+      setConnection("idle", "no request");
+    }
+
+    function startNewRequest(body) {
+      resetCall();
+      state.requestId = body.request_id;
+      $("request-id").textContent = body.request_id;
+      window.history.replaceState(null, "", "?request=" + encodeURIComponent(body.request_id));
+
+      renderPlan(body.plan ? body.plan.entries : []);
+      renderLegs(body.legs || [], true);
+      startTicker();
+
+      if ((body.legs || []).length > 0) {
+        setStatus("running");
+        showRequestNote("Request accepted. The event stream is connecting.");
+        startStream();
+      } else {
+        setStatus("no_plan");
+        showRequestNote("No entry points matched this company and issue at this hour. Nothing was dialed.");
+        setConnection("closed", "closed");
+      }
+    }
+
+    async function restoreFromUrl() {
+      const requestId = new URLSearchParams(window.location.search).get("request");
+      if (!requestId) return;
+
+      resetCall();
+      state.requestId = requestId;
+      $("request-id").textContent = requestId;
+      setConnection("connecting", "loading");
+
+      const view = await fetchRequest();
+      if (!view) {
+        setConnection("closed", "not found");
+        return;
+      }
+
+      startTicker();
+      if ((view.legs || []).length > 0) {
+        startStream();
+      } else {
+        setConnection("closed", "closed");
+      }
+    }
+
+    async function cancelRequest() {
+      if (!state.requestId) return;
+      hide($("request-error"));
+
+      let response;
+      try {
+        response = await fetch(requestUrl() + "/cancel", { method: "POST" });
+      } catch (error) {
+        showRequestError("The API is unreachable. Check that seedha-api is running.");
+        return;
+      }
+
+      const body = await readJson(response);
+      if (!response.ok) {
+        showRequestError(formatApiError(response.status, body));
+        return;
+      }
+
+      showRequestNote("Cancel requested. Server status: " + (body && body.status ? body.status : "unknown") + ".");
+      window.setTimeout(settle, 500);
+    }
+
+    const requestForm = $("request-form");
+    const consentBox = requestForm.querySelector('input[name="consent"]');
+    const submitButton = $("submit-request");
+
+    function syncSubmit() {
+      submitButton.disabled = !consentBox.checked || submitting;
+    }
+
+    consentBox.addEventListener("change", syncSubmit);
+
+    requestForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (submitting || !consentBox.checked) return;
+
+      hide($("request-error"));
+      submitting = true;
+      syncSubmit();
+
+      const accountRef = requestForm.elements.account_ref.value.trim();
+      const payload = {
+        user_phone: requestForm.elements.user_phone.value.trim(),
+        company: requestForm.elements.company.value.trim(),
+        issue_kind: requestForm.elements.issue_kind.value,
+        ask: requestForm.elements.ask.value.trim(),
+        consent: true
+      };
+      if (accountRef) payload.account_ref = accountRef;
+
+      try {
+        const response = await fetch("/api/requests", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        const body = await readJson(response);
+        if (!response.ok) {
+          showRequestError(formatApiError(response.status, body));
+          return;
+        }
+        startNewRequest(body);
+      } catch (error) {
+        showRequestError("The API did not answer. Check that seedha-api is running.");
+      } finally {
+        submitting = false;
+        syncSubmit();
+      }
+    });
+
+    $("cancel").addEventListener("click", cancelRequest);
+
+    function renderGraph() {
+      const body = $("graph-body");
+      body.replaceChildren();
+
+      for (const entry of graphEntries) {
+        const row = document.createElement("tr");
+
+        const channel = document.createElement("td");
+        channel.className = "mono";
+        channel.textContent = entry.channel;
+        const department = document.createElement("td");
+        department.className = "strong";
+        department.textContent = entry.department;
+        const level = document.createElement("td");
+        level.textContent = LEVELS[entry.level] || humanize(entry.level);
+        const wait = document.createElement("td");
+        wait.className = "num";
+        wait.textContent = formatWait(entry.expected_wait_s);
+        const active = document.createElement("td");
+        active.textContent = entry.active ? "yes" : "no";
+        const editCell = document.createElement("td");
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "btn ghost small";
+        button.textContent = "Edit";
+        button.dataset.edit = entry.id;
+        button.setAttribute("aria-label", "Edit " + entry.channel);
+        editCell.append(button);
+
+        row.append(channel, department, level, wait, active, editCell);
+        body.append(row);
+      }
+
+      $("graph-empty").hidden = graphEntries.length > 0;
+    }
+
+    async function loadGraph() {
+      hide($("graph-error"));
+      hide($("graph-note"));
+      const response = await fetch("/api/graph").catch(() => null);
+      if (!response) {
+        showGraphError("The API is unreachable. Check that seedha-api is running.");
+        return;
+      }
+      const body = await readJson(response);
+      if (!response.ok) {
+        showGraphError(formatApiError(response.status, body));
+        return;
+      }
+      graphEntries = body && Array.isArray(body.entry_points) ? body.entry_points : [];
+      renderGraph();
+
+      if (editingId) {
+        const entry = graphEntries.find((item) => item.id === editingId);
+        if (entry) {
+          $("graph-form-title").textContent = "Editing " + entry.channel;
+          $("graph-form-sub").textContent = entry.company + " · " + humanize(entry.issue_kind);
+        }
+      }
+    }
+
+    const graphForm = $("graph-form");
+
+    function setGraphFormEnabled(enabled) {
+      for (const field of graphForm.querySelectorAll("input, textarea")) {
+        field.disabled = !enabled;
+      }
+      $("graph-save").disabled = !enabled;
+    }
+
+    function selectEntry(entry) {
+      editingId = entry.id;
+      $("graph-form-title").textContent = "Editing " + entry.channel;
+      $("graph-form-sub").textContent = entry.company + " · " + humanize(entry.issue_kind);
+      graphForm.elements.department.value = entry.department;
+      graphForm.elements.expected_wait_s.value = entry.expected_wait_s;
+      graphForm.elements.active.checked = entry.active;
+      graphForm.elements.ask_template.value = entry.ask_template;
+      setGraphFormEnabled(true);
+      hide($("graph-error"));
+      hide($("graph-note"));
+    }
+
+    $("graph-body").addEventListener("click", (event) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const button = target.closest("button[data-edit]");
+      if (!button) return;
+      const entry = graphEntries.find((item) => item.id === button.dataset.edit);
+      if (entry) selectEntry(entry);
+    });
+
+    $("graph-refresh").addEventListener("click", loadGraph);
+
+    graphForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (!editingId) return;
+      hide($("graph-error"));
+      hide($("graph-note"));
+
+      const payload = {
+        department: graphForm.elements.department.value.trim(),
+        expected_wait_s: Number(graphForm.elements.expected_wait_s.value),
+        active: graphForm.elements.active.checked,
+        ask_template: graphForm.elements.ask_template.value.trim()
+      };
+
+      if (!payload.department) {
+        showGraphError("Department is required.");
+        return;
+      }
+      if (!Number.isFinite(payload.expected_wait_s) || payload.expected_wait_s < 0) {
+        showGraphError("Expected wait must be zero or more seconds.");
+        return;
+      }
+
+      let response;
+      try {
+        response = await fetch("/api/graph/entry-points/" + encodeURIComponent(editingId), {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+      } catch (error) {
+        showGraphError("The API did not answer. Check that seedha-api is running.");
+        return;
+      }
+
+      const body = await readJson(response);
+      if (!response.ok) {
+        showGraphError(formatApiError(response.status, body));
+        return;
+      }
+
+      await loadGraph();
+      show($("graph-note"), "Saved " + (body && body.channel ? body.channel : "the entry point") + ".");
+    });
+
+    const tabs = document.querySelectorAll(".tab");
+    for (const tab of tabs) {
+      tab.addEventListener("click", () => showView(tab.dataset.view));
+    }
+
+    function showView(name) {
+      for (const tab of tabs) {
+        const active = tab.dataset.view === name;
+        tab.classList.toggle("is-active", active);
+        tab.setAttribute("aria-selected", String(active));
+      }
+      for (const view of document.querySelectorAll(".view")) {
+        view.hidden = view.id !== name + "-view";
+      }
+      if (name === "graph" && !graphLoaded) {
+        graphLoaded = true;
+        loadGraph();
+      }
+    }
+
+    syncSubmit();
+    restoreFromUrl();
+  })();
+</script>
+</body>
+</html>

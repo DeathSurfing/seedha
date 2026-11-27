@@ -345,16 +345,29 @@ async fn health_reports_the_service() {
 }
 
 #[tokio::test]
-async fn the_root_page_announces_the_next_pr() {
+async fn the_root_page_serves_the_live_view() {
     let app = app(FakeStore::with_entry_points(airtel_entries()), 100.0);
 
     let (status, body) = call(&app, Method::GET, "/", None).await;
 
     assert_eq!(status, StatusCode::OK);
-    assert!(body
-        .as_str()
-        .expect("html")
-        .contains("The live view lands in the next PR."));
+    let html = body.as_str().expect("html");
+    for field in [
+        "user_phone",
+        "company",
+        "issue_kind",
+        "account_ref",
+        "ask",
+        "consent",
+    ] {
+        assert!(
+            html.contains(&format!("name=\"{field}\"")),
+            "the request form is missing {field}"
+        );
+    }
+    assert!(html.contains(r#"/api/requests/${encodeURIComponent(requestId)}/events"#));
+    assert!(html.contains("id=\"graph-view\""));
+    assert!(html.contains("Graph admin"));
 }
 
 #[tokio::test]
