@@ -6,5 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+seedha-adapters = { path = "../seedha-adapters" }
 seedha-core = { path = "../seedha-core" }
+tokio.workspace = true
 uuid.workspace = true

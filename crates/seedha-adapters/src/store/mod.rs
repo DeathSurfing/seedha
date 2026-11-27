@@ -1,21 +1,87 @@
 use async_trait::async_trait;
-use seedha_core::{CallBelief, EntryPoint, RoutePlan};
+use chrono::{DateTime, Utc};
+use seedha_core::{EntryPoint, EscalationLevel, IssueKind, LegState, Outcome};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use uuid::Uuid;
+
+pub mod postgres;
+
+pub use postgres::PostgresStore;
 
 #[async_trait]
 pub trait Store: Send + Sync {
+    async fn create_request(&self, req: NewRequest) -> Result<Request, StoreError>;
+
     async fn plan(
         &self,
-        request_id: Uuid,
         company: &str,
-        issue: &str,
-        stage: u8,
+        issue: IssueKind,
+        stage: EscalationLevel,
         hour_ist: u8,
-    ) -> Result<RoutePlan, StoreError>;
+    ) -> Result<Vec<EntryPoint>, StoreError>;
 
-    async fn save_belief(&self, belief: &CallBelief) -> Result<(), StoreError>;
+    async fn create_leg(&self, leg: &CallLeg) -> Result<(), StoreError>;
 
-    async fn record_entry(&self, entry: &EntryPoint) -> Result<(), StoreError>;
+    async fn update_leg(&self, leg: &CallLeg) -> Result<(), StoreError>;
+
+    async fn append_event(&self, event: &NewCallEvent) -> Result<(), StoreError>;
+
+    async fn save_outcome(&self, request_id: Uuid, outcome: &Outcome) -> Result<(), StoreError>;
+
+    async fn record_observation(&self, obs: &Observation) -> Result<(), StoreError>;
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewRequest {
+    pub user_phone: String,
+    pub company: String,
+    pub issue_kind: IssueKind,
+    pub account_ref: Option<String>,
+    pub ask: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Request {
+    pub id: Uuid,
+    pub user_phone: String,
+    pub company: String,
+    pub issue_kind: IssueKind,
+    pub account_ref: Option<String>,
+    pub ask: String,
+    pub stage: EscalationLevel,
+    pub status: String,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CallLeg {
+    pub id: Uuid,
+    pub request_id: Uuid,
+    pub entry_point_id: Uuid,
+    pub state: LegState,
+    pub started_at: DateTime<Utc>,
+    pub human_at: Option<DateTime<Utc>>,
+    pub ended_at: Option<DateTime<Utc>>,
+    pub end_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NewCallEvent {
+    pub leg_id: Uuid,
+    pub at: DateTime<Utc>,
+    pub kind: String,
+    pub payload: Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Observation {
+    pub entry_point_id: Uuid,
+    pub observed_at: DateTime<Utc>,
+    pub wait_s: u32,
+    pub reached_human: bool,
+    pub right_department: bool,
+    pub resolved: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
