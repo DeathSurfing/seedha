@@ -1500,10 +1500,23 @@ dependencies = [
 name = "seedha-api"
 version = "0.1.0"
 dependencies = [
+ "async-stream",
+ "async-trait",
  "axum",
+ "chrono",
+ "futures-util",
+ "http-body-util",
+ "seedha-adapters",
  "seedha-core",
+ "seedha-worker",
+ "serde",
  "serde_json",
  "tokio",
+ "tokio-util",
+ "tower",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
 ]
 
 [[package]]

@@ -215,7 +215,13 @@ async fn a_leg_that_never_reaches_a_human_ends_with_its_reason() {
     .run()
     .await;
 
-    assert!(matches!(outcome, LegOutcome::Ended { reason: seedha_core::EndReason::NoHuman, .. }));
+    assert!(matches!(
+        outcome,
+        LegOutcome::Ended {
+            reason: seedha_core::EndReason::NoHuman,
+            ..
+        }
+    ));
 
     let mut records: Vec<CallEventRecord> = Vec::new();
     while let Ok(record) = receiver.try_recv() {

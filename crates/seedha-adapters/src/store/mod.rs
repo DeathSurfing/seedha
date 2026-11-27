@@ -37,10 +37,8 @@ pub trait Store: Send + Sync {
 
     async fn get_outcome(&self, request_id: Uuid) -> Result<Option<Outcome>, StoreError>;
 
-    async fn list_entry_points(
-        &self,
-        company: Option<&str>,
-    ) -> Result<Vec<EntryPoint>, StoreError>;
+    async fn list_entry_points(&self, company: Option<&str>)
+        -> Result<Vec<EntryPoint>, StoreError>;
 
     async fn update_entry_point(
         &self,

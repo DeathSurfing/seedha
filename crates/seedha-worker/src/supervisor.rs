@@ -59,13 +59,7 @@ pub async fn supervise(
 
         tasks.spawn(async move {
             let mut runner = LegRunner::new(
-                request_id,
-                leg.leg_id,
-                leg.entry,
-                telephony,
-                speech,
-                model,
-                leg_cancel,
+                request_id, leg.leg_id, leg.entry, telephony, speech, model, leg_cancel,
             );
             if let Some(events) = events {
                 runner = runner.with_events(events);

@@ -150,14 +150,7 @@ impl LegRunner {
             Ok(Ok(handle)) => handle,
             Ok(Err(error)) => {
                 let message = error.to_string();
-                emit_ended(
-                    &event_sink,
-                    request_id,
-                    leg_id,
-                    "failed",
-                    0,
-                    Some(&message),
-                );
+                emit_ended(&event_sink, request_id, leg_id, "failed", 0, Some(&message));
                 return LegOutcome::Failed {
                     leg: None,
                     entry: entry_for_outcome,
@@ -784,9 +777,7 @@ fn terminal_end(
             reason, elapsed_s, ..
         } => Some((end_reason_name(*reason), *elapsed_s, None)),
         LegOutcome::Cancelled { .. } => Some(("cancelled", wall_elapsed, None)),
-        LegOutcome::Failed { error, .. } => {
-            Some(("failed", wall_elapsed, Some(error.clone())))
-        }
+        LegOutcome::Failed { error, .. } => Some(("failed", wall_elapsed, Some(error.clone()))),
     }
 }
 
