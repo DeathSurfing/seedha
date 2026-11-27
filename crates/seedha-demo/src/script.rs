@@ -266,7 +266,10 @@ pub async fn run_demo(state: AppState) {
 
     let mut priya_turns = 0;
     let mut stage = CareStage::Opening;
-    let mut priya_text = care_turn(&state, "", false, true, stage).await;
+    let mut last_priya = String::new();
+    let mut last_caller = String::new();
+    let mut priya_text = care_turn(&state, "", false, true, stage, &last_priya).await;
+    last_priya = priya_text.clone();
     priya_turns += 1;
     stage = stage.next();
 
@@ -277,7 +280,8 @@ pub async fn run_demo(state: AppState) {
     let mut outcome_seen = false;
 
     while priya_turns < MAX_CARE_TURNS {
-        let caller_text = caller_turn(&state, &priya_text, verified).await;
+        let caller_text = caller_turn(&state, &priya_text, verified, &last_caller).await;
+        last_caller = caller_text.clone();
 
         let caller_lower = caller_text.to_lowercase();
         if !asked_confirmation
@@ -291,7 +295,16 @@ pub async fn run_demo(state: AppState) {
             visit_agreed = true;
         }
 
-        let care_text = care_turn(&state, &caller_text, visit_agreed, false, stage).await;
+        let care_text = care_turn(
+            &state,
+            &caller_text,
+            visit_agreed,
+            false,
+            stage,
+            &last_priya,
+        )
+        .await;
+        last_priya = care_text.clone();
         priya_turns += 1;
 
         if !verified && asked_confirmation && is_care_confirmation(&care_text) {
@@ -365,7 +378,12 @@ fn brief() -> String {
     )
 }
 
-async fn caller_turn(state: &AppState, priya_text: &str, department_confirmed: bool) -> String {
+async fn caller_turn(
+    state: &AppState,
+    priya_text: &str,
+    department_confirmed: bool,
+    assistant_previous: &str,
+) -> String {
     state
         .emit(DemoEvent::Thinking {
             leg: "technical".into(),
@@ -378,6 +396,7 @@ async fn caller_turn(state: &AppState, priya_text: &str, department_confirmed: b
         goal: GOAL.into(),
         facts: facts(),
         human_text: priya_text.into(),
+        assistant_previous: assistant_previous.into(),
     };
 
     let (text, source, latency_ms) = match state.model().converse(&request).await {
@@ -407,6 +426,7 @@ async fn care_turn(
     visit_agreed: bool,
     announce_human: bool,
     stage: CareStage,
+    priya_previous: &str,
 ) -> String {
     state
         .emit(DemoEvent::Thinking {
@@ -417,6 +437,7 @@ async fn care_turn(
 
     let request = CareRequest {
         caller_text: caller_text.into(),
+        priya_previous: priya_previous.into(),
     };
 
     let (text, source, latency_ms) = match state.model().care_converse(&request).await {
@@ -695,13 +716,14 @@ fn care_guard(
             if !caller_text.trim().is_empty() {
                 return Err("opening stage cannot follow a caller turn".into());
             }
-            if !lower.contains("how can i help")
+            if !(lower.contains("priya") || lower.contains("airtel"))
+                || !text.contains('?')
                 || lower.contains("mobile")
                 || lower.contains("issue")
                 || lower.contains("restart")
                 || lower.contains("visit")
             {
-                return Err("opening must greet and ask how to help".into());
+                return Err("opening must greet, name Priya or Airtel, and ask how to help".into());
             }
         }
         CareStage::Confirm => {
@@ -1139,21 +1161,25 @@ mod tests {
     }
 
     #[test]
-    fn model_prompts_only_see_the_last_utterance() {
+    fn model_prompts_see_only_the_last_two_lines() {
         let caller_prompt = conversation_prompt(&ConversationRequest {
             company: COMPANY.into(),
             goal: GOAL.into(),
             facts: facts(),
             human_text: "Have you tried restarting the router?".into(),
+            assistant_previous: "The Airtel broadband has been down for three days.".into(),
         });
         assert!(caller_prompt.contains("Have you tried restarting the router?"));
+        assert!(caller_prompt.contains("The Airtel broadband has been down for three days."));
         assert!(!caller_prompt.contains("What is the exact issue?"));
         assert!(!caller_prompt.contains("AIRTEL-4821"));
 
         let care_prompt = care_prompt(&CareRequest {
             caller_text: "Yes, I restarted it twice.".into(),
+            priya_previous: "Have you tried restarting the router?".into(),
         });
         assert!(care_prompt.contains("Yes, I restarted it twice."));
+        assert!(care_prompt.contains("Have you tried restarting the router?"));
         assert!(!care_prompt.contains("What is the exact issue?"));
         assert!(!care_prompt.contains("98123 45678"));
     }
