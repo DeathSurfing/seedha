@@ -17,9 +17,10 @@ The business is per-call routing, not a cut of a refund. Start with Airtel broad
 ### Works
 
 - `seedha-core` has 154 tests across routing, menu parsing, the turn classifier, the leg state machine, the human detector, the call belief, the plan, the guard, the fast path, the ask registry, the brief, outcome extraction, consent, and the navigation eval.
-- `seedha-adapters` and `seedha-worker` have 17 tests across the mock telephony and speech contracts, the leg runner, the supervisor, the event writer, and the replay. The Airtel trace replays to 3 legs, 2 humans, first human at 90 s, one transfer, and zero wrong departments.
+- `seedha-adapters` and `seedha-worker` have 20 tests across the mock telephony and speech contracts, the leg runner, the supervisor, the event writer, and the replay. The Airtel trace replays to 3 legs, 2 humans, first human at 90 s, one transfer, and zero wrong departments.
 - `seedha-demo` has 8 tests, serves a live view at `http://localhost:8080`, runs the whole Airtel call, and streams events over SSE.
-- Postgres has the seven-table schema, the Airtel seed with five broadband outage entry points, and a `PostgresStore` that ranks by the observed p50 wait. Five integration tests run with `just test-db`.
+- `seedha-api` serves request intake, the live request view, SSE with `Last-Event-ID` resume, and the graph routes. It owns Postgres, the supervisor, the event bus, and the in-memory runtime. Its 9 integration tests use a fake store.
+- Postgres has the seven-table schema, the Airtel seed with five broadband outage entry points, and a `PostgresStore` that ranks by the observed p50 wait. Six integration tests run with `just test-db`.
 - The demo was verified end to end on this PC with a live llama.cpp server and `Qwen3.5-4B-Q4_K_M`: 32 events, two strategist decisions (544 ms and 819 ms), a human, a verification, a bridge, and an outcome.
 - The model client speaks the OpenAI-compatible API at `/v1/chat/completions`, reads the loaded model from `/v1/models`, constrains the digit with a JSON schema, and falls back to the scripted model when llama.cpp is unreachable.
 - llama.cpp build `b12814` (Windows CUDA 12.4) is installed at `C:\Users\vikk\llama.cpp\b12814` and detects the 4080 with 15,061 MiB free.
@@ -32,8 +33,9 @@ The business is per-call routing, not a cut of a refund. Start with Airtel broad
 - The demo has not been run inside the container against the native llama.cpp server. That is the first container test.
 - The IVR is scripted text, not real audio. The browser speaks the prompts with local speech synthesis. Generated WAVs are planned.
 - The model's digit is used for the narrative, but the simulator branch is fixed by the script. If the model picks the wrong digit, the guard corrects it and the demo continues.
-- `seedha-api` is still a stub. `seedha-worker` has the leg runner, supervisor, writer, replay, and migrate binaries, but it is not wired into the demo yet.
-- The offline demo still does not use Postgres. Its events stay in memory. Phase 4 wires the worker and the store into the API and the live view.
+- `seedha-api` has no live view yet. The root page says the live view lands in the next PR. Phase 4B wires the browser to the SSE stream.
+- The offline demo still does not use Postgres. Its events stay in memory. The API is the Postgres path.
+- The API does not persist call legs or call events in phase 4A. Live legs and the event history stay in memory; the writer is wired to the runner but not to Postgres.
 - The full agent loop in `seedha-core` is not wired into `seedha-demo`. The demo calls the model directly and has its own scripted narrative.
 - The SSE endpoint replays history on every connection. A page refresh mid-demo can duplicate log lines. The visual state is still correct because `started` resets the UI.
 
@@ -145,7 +147,7 @@ The agreed scope is the full architecture plan, delivered as stacked phase PRs, 
 1. **Phase 0 and 1 are done.** The core has the leg state machine, the turn classifier, the strategist prompt and schema, the ask-user channel, the fast path, the navigation eval, and the consent gate.
 2. **Phase 2 is done.** Postgres has the schema migrations, the Airtel seed data, and the `PostgresStore`. Ranking uses observations when they exist and falls back to `expected_wait_s` when they do not.
 3. **Phase 3 is done.** The mock telephony and speech adapters, the leg runner, the supervisor, the event writer, and the replay harness are in `seedha-adapters` and `seedha-worker`.
-4. **Phase 4.** Add the API routes and the SSE resume path. Extend the existing single-file HTML live view. Do not add a React app.
+4. **Phase 4A is done.** The API has request creation, the live request view, SSE with resume, cancellation, the graph routes, and the one-process `ROLE=all` wiring. Phase 4B is the live view: extend the single-file HTML, do not add a React app.
 5. **Phase 5 and 6, offline only.** Add the Twilio and Sarvam adapters behind the traits with recorded cassettes and contract tests. Do not place live calls. Add the consent gate, the conference bridge abstraction, outcome capture, and the brief generator against the mock.
 6. **Phase 7.** Add the metrics, the eval report, and the rate limits.
 7. **Phase 8, local only.** Add the Caddy container if it is useful locally. Do not deploy to a public domain. Generate local IVR WAVs and record the fallback video.
@@ -159,6 +161,8 @@ Do not add GitHub Actions. The repo is private, the user chose local gates, and 
 **The 4B model is the default.** It is faster and, on the 10-menu fixture set, no worse than the 9B. The 9B is a one-flag swap for hard menus.
 
 **One binary for the demo.** `seedha-demo` runs the API, the state, and the scripted call in one process. Fewer moving parts, one container, easier offline. The production split into API and worker is still in the plan.
+
+**The shared trace is pinned to the seeded channels.** The API renames the trace legs to `airtel:retention`, `airtel:bb-tech`, and `airtel:care` before dialing. Without the pin, `MockTelephony` hands out trace legs in dial order and the first task to dial decides the winner. With the pin, the broadband technical leg reaches the human at 90 s and the other two are cancelled.
 
 **The model is constrained twice.** The menu parser returns a closed set of digits. The JSON schema puts that set in an `enum`, so the sampler cannot emit anything else. The guard rejects anything outside the set again. This prevents the worst failure, a press into a random department.
 
@@ -201,7 +205,7 @@ seedha/
   crates/
     seedha-core/                  domain, routing, menu, leg machine, agent (154 tests)
     seedha-adapters/              telephony, speech, model, store, mock adapters, PostgresStore (5 DB tests)
-    seedha-api/                   axum health stub
+    seedha-api/                   request API, SSE, graph routes, runtime
     seedha-worker/                leg runner, supervisor, writer, replay, migrate (17 adapter and worker tests)
     seedha-demo/                  the offline demo (8 tests)
       src/main.rs                 axum server, SSE, start and reset
@@ -224,11 +228,20 @@ seedha/
 ## Git history
 
 ```text
-eadcd9d feat: add offline demo with local model adapter and handover
-00f84c0 chore: switch compose to podman and containerfile
-d0cc2d4 feat: add tested core workspace and demo showcase
-a002b19 docs: add agentic navigation loop and model decision design
-bc53a25 docs: add architecture and implementation plan
+8fa80fa fix: pin the demo trace legs to the seeded channels
+ee00c4f feat: add graph admin
+602bd13 feat: add the sse stream
+e161546 feat: add request creation and runtime
+1ceb01b feat: stream call events from the leg runner
+595af0d feat: add store reads for the api
+6d577b8 docs: record the orchestrator status
+e21ac26 fix: reset the menu dedupe on press and widen the model timeout
+f4d7fcf feat: add trace replay
+dacf747 feat: add event writer
+47f3333 feat: add request supervisor
+0d442ac feat: add leg runner
+06f2387 feat: add mock speech
+b6b3c65 feat: add mock telephony
 ```
 
 The llama.cpp switch follows this file.
