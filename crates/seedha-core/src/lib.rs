@@ -1,5 +1,6 @@
 pub mod agent;
 pub mod brief;
+pub mod consent;
 pub mod human;
 pub mod leg;
 pub mod menu;
@@ -18,6 +19,7 @@ pub use agent::plan::{CallPlan, Subgoal, SubgoalStatus};
 pub use agent::prompt::strategist_prompt;
 pub use agent::{AgentOutcome, CallAgent};
 pub use brief::generate_brief;
+pub use consent::{disclosure, gate as consent_gate, ConsentError, ConsentRecord};
 pub use human::HumanDetector;
 pub use leg::{EndReason, LegAction, LegEvent, LegState, LegStateMachine};
 pub use menu::{parse as parse_menu, Menu, MenuItem};
