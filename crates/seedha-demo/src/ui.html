@@ -454,16 +454,16 @@
     position: fixed; z-index: 15; left: 50%; bottom: 102px;
     width: min(540px, calc(100vw - 28px));
     transform: translateX(-50%) translateY(24px);
-    opacity: 0; pointer-events: none;
+    opacity: 0; visibility: hidden; pointer-events: none;
     display: grid; grid-template-columns: 1fr auto; gap: 14px 20px;
     padding: 18px 20px;
     background: rgba(6, 13, 20, 0.97);
     border: 1px solid rgba(120, 230, 220, 0.28);
     border-radius: 18px;
     box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55);
-    transition: opacity 500ms ease, transform 500ms cubic-bezier(0.16, 1, 0.3, 1);
+    transition: opacity 500ms ease, transform 500ms cubic-bezier(0.16, 1, 0.3, 1), visibility 0s 500ms;
   }
-  .result.show { opacity: 1; transform: translateX(-50%) translateY(0); pointer-events: auto; }
+  .result.show { opacity: 1; visibility: visible; transform: translateX(-50%) translateY(0); pointer-events: auto; transition: opacity 500ms ease, transform 500ms cubic-bezier(0.16, 1, 0.3, 1), visibility 0s; }
   .result-eyebrow { font-family: var(--mono); font-size: 8px; letter-spacing: 0.2em; color: var(--dim); }
   .result h2 { margin: 5px 0 0; font-size: 26px; letter-spacing: -0.03em; }
   .result-grid { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 0; }
@@ -479,11 +479,12 @@
     background: #060c13;
     border-left: 1px solid var(--line);
     transform: translateX(100%);
-    transition: transform 360ms cubic-bezier(0.16, 1, 0.3, 1);
+    visibility: hidden;
+    transition: transform 360ms cubic-bezier(0.16, 1, 0.3, 1), visibility 0s 360ms;
     display: flex; flex-direction: column; gap: 14px;
     padding: 22px; overflow: hidden;
   }
-  .drawer.open { transform: none; }
+  .drawer.open { transform: none; visibility: visible; transition: transform 360ms cubic-bezier(0.16, 1, 0.3, 1), visibility 0s; }
   .drawer-head { display: flex; align-items: start; justify-content: space-between; gap: 12px; }
   .drawer-head h2 { margin: 4px 0 0; font-size: 20px; letter-spacing: -0.02em; }
   .drawer-meta { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -599,7 +600,7 @@
   </div>
 </section>
 
-<main class="stage">
+<main class="stage" inert>
   <header class="topbar">
     <div class="brand"><span class="brand-mark">SEEDHA</span><span class="brand-sub">two-agent call study</span></div>
     <div class="status-pill" id="status" data-tone="idle" role="status" aria-live="polite">
@@ -668,7 +669,7 @@
   </footer>
 </main>
 
-<section class="result" id="result" aria-hidden="true">
+<section class="result" id="result" aria-hidden="true" inert>
   <div class="result-top">
     <span class="result-eyebrow">RESOLVED</span>
     <h2 id="result-complaint">AIRTEL-4821</h2>
@@ -685,7 +686,7 @@
 </section>
 
 <div class="scrim" id="scrim" hidden></div>
-<aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" aria-hidden="true">
+<aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" aria-hidden="true" inert>
   <div class="drawer-head">
     <div><span class="result-eyebrow">CALL RECORD</span><h2 id="drawer-title">Transcript</h2></div>
     <button id="drawer-close" class="ghost">Close</button>
@@ -1097,6 +1098,7 @@
     $("intake").classList.add("open");
     $("intake").setAttribute("aria-hidden", "false");
     document.body.classList.add("intake-open");
+    setBackgroundInert(true);
     $("request").focus();
     $("request").setSelectionRange($("request").value.length, $("request").value.length);
   }
@@ -1105,22 +1107,29 @@
     $("intake").classList.remove("open");
     $("intake").setAttribute("aria-hidden", "true");
     document.body.classList.remove("intake-open");
+    setBackgroundInert(false);
+  }
+
+  function setBackgroundInert(inert) {
+    document.querySelector(".stage").inert = inert;
+    $("result").inert = inert;
+    $("drawer").inert = inert;
   }
 
   async function startDemo() {
     audioArmed = true;
     await ensureAudio();
-    currentRequest = $("request").value.trim();
-    resetUi();
+    const request = $("request").value.trim();
     closeIntake();
     const response = await fetch("/api/demo/start", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ prompt: currentRequest }),
+      body: JSON.stringify({ prompt: request }),
     });
     if (response.status === 409) {
-      setStatus("CALL RUNNING", "live");
+      if ($("status").dataset.tone === "idle") setStatus("CALL RUNNING", "live");
     } else if (!response.ok) {
+      currentRequest = request;
       setStatus("START FAILED", "idle");
       openIntake();
     }
@@ -1130,13 +1139,14 @@
     audioArmed = true;
     await ensureAudio();
     await fetch("/api/demo/reset", { method: "POST" });
-    resetUi();
     const response = await fetch("/api/demo/start", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ prompt: currentRequest }),
     });
-    if (response.status === 409) setStatus("CALL RUNNING", "live");
+    if (response.status === 409 && $("status").dataset.tone === "idle") {
+      setStatus("CALL RUNNING", "live");
+    }
   }
 
   function openDrawer() {
