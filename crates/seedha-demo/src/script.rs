@@ -24,6 +24,7 @@ use crate::{
 const COMPANY: &str = "Airtel";
 const GOAL: &str =
     "reach broadband technical support and get a line test and a credit note for a three-day outage";
+const DEFAULT_REQUEST: &str = "My Airtel broadband has been down for three days, and the router shows a red light. I have restarted it twice. Please get me a line test and a credit note for the three days.";
 const REGISTERED_MOBILE: &str = "98123 45678";
 const COMPLAINT_ID: &str = "AIRTEL-4821";
 const FOLLOW_UP: &str = "30 Nov, 11 am";
@@ -130,9 +131,68 @@ impl CareStage {
             Self::Offer | Self::Complaint => Self::Complaint,
         }
     }
+
+    fn caller_move(self) -> &'static str {
+        match self {
+            Self::Opening | Self::Confirm => {
+                "Open the call. In your own words, say you are calling about the customer's request above, naming the outage and the line test and credit note. Then ask her to confirm this is the broadband technical team. Never assume she is the team before she confirms it."
+            }
+            Self::Mobile => "Give the registered mobile number. Say nothing else.",
+            Self::Issue => {
+                "Describe the outage since Tuesday and the red light. Do not mention the restart, the line test, or the credit note."
+            }
+            Self::Restart => {
+                "Say you restarted the router twice and the red light stays on. Do not add the line test or the credit note."
+            }
+            Self::Offer => {
+                "Say the time works and ask her to raise the complaint and share the complaint id."
+            }
+            Self::Complaint => "Thank her and close. Do not ask for the complaint id again.",
+        }
+    }
+
+    fn move_text(self) -> &'static str {
+        match self {
+            Self::Opening => {
+                "Greet the caller, say you are Priya from Airtel broadband technical support, and ask how you can help."
+            }
+            Self::Confirm => {
+                "Confirm this is the broadband technical team and ask for the registered mobile number."
+            }
+            Self::Mobile => "Thank the caller for the number and ask for the exact issue.",
+            Self::Issue => "Ask whether the caller has restarted the router.",
+            Self::Restart => {
+                "Offer an engineer visit tomorrow between 10 and 12 and ask whether that works."
+            }
+            Self::Offer | Self::Complaint => {
+                "Give the complaint id AIRTEL-4821 and say the engineer will visit on 29 November."
+            }
+        }
+    }
 }
 
-pub async fn run_demo(state: AppState) {
+pub fn clean_request(raw: &str) -> String {
+    let flat: String = raw
+        .chars()
+        .map(|ch| {
+            if ch.is_control() || ch == '<' || ch == '>' {
+                ' '
+            } else {
+                ch
+            }
+        })
+        .collect();
+    let flat = flat.split_whitespace().collect::<Vec<_>>().join(" ");
+    let trimmed: String = flat.chars().take(280).collect();
+
+    if trimmed.is_empty() {
+        DEFAULT_REQUEST.to_string()
+    } else {
+        trimmed
+    }
+}
+
+pub async fn run_demo(state: AppState, request: String) {
     let clips = Clips::load();
     for id in FIXED_CLIP_IDS {
         clips.get(id);
@@ -141,7 +201,7 @@ pub async fn run_demo(state: AppState) {
     state
         .emit(DemoEvent::Started {
             company: COMPANY.into(),
-            issue: "Broadband outage, 3 days".into(),
+            issue: request.clone(),
             model: state.model().name().to_string(),
         })
         .await;
@@ -280,7 +340,15 @@ pub async fn run_demo(state: AppState) {
     let mut outcome_seen = false;
 
     while priya_turns < MAX_CARE_TURNS {
-        let caller_text = caller_turn(&state, &priya_text, verified, &last_caller).await;
+        let caller_text = caller_turn(
+            &state,
+            &priya_text,
+            verified,
+            &last_caller,
+            &request,
+            stage.caller_move(),
+        )
+        .await;
         last_caller = caller_text.clone();
 
         let caller_lower = caller_text.to_lowercase();
@@ -293,6 +361,10 @@ pub async fn run_demo(state: AppState) {
 
         if visit_offered && caller_agrees(&caller_text) {
             visit_agreed = true;
+        }
+
+        if stage == CareStage::Issue && caller_text.to_lowercase().contains("restart") {
+            stage = CareStage::Restart;
         }
 
         let care_text = care_turn(
@@ -318,7 +390,7 @@ pub async fn run_demo(state: AppState) {
                 .emit(DemoEvent::Bridged {
                     leg: "technical".into(),
                     phone: REGISTERED_MOBILE.into(),
-                    brief: brief(),
+                    brief: brief(&request),
                 })
                 .await;
             verified = true;
@@ -372,9 +444,9 @@ fn facts() -> Vec<(String, String)> {
         .collect()
 }
 
-fn brief() -> String {
+fn brief(request: &str) -> String {
     format!(
-        "Broadband technical. Registered mobile {REGISTERED_MOBILE}. Airtel broadband down three days. Router red light after two restarts. Ask for a line test and a three-day credit."
+        "Broadband technical. Registered mobile {REGISTERED_MOBILE}. Customer request: {request}. Airtel broadband down three days. Router red light after two restarts. Ask for a line test and a three-day credit."
     )
 }
 
@@ -383,6 +455,8 @@ async fn caller_turn(
     priya_text: &str,
     department_confirmed: bool,
     assistant_previous: &str,
+    request_text: &str,
+    next_move: &'static str,
 ) -> String {
     state
         .emit(DemoEvent::Thinking {
@@ -393,10 +467,11 @@ async fn caller_turn(
 
     let request = ConversationRequest {
         company: COMPANY.into(),
-        goal: GOAL.into(),
+        goal: request_text.into(),
         facts: facts(),
         human_text: priya_text.into(),
         assistant_previous: assistant_previous.into(),
+        next_move,
     };
 
     let (text, source, latency_ms) = match state.model().converse(&request).await {
@@ -438,6 +513,7 @@ async fn care_turn(
     let request = CareRequest {
         caller_text: caller_text.into(),
         priya_previous: priya_previous.into(),
+        next_move: stage.move_text(),
     };
 
     let (text, source, latency_ms) = match state.model().care_converse(&request).await {
@@ -1067,6 +1143,18 @@ mod tests {
     }
 
     #[test]
+    fn request_text_is_flat_and_bounded() {
+        assert_eq!(
+            clean_request("  my <broadband>\n is down  "),
+            "my broadband is down"
+        );
+        assert!(clean_request("   ").contains("Airtel broadband"));
+
+        let long = clean_request(&"x".repeat(400));
+        assert_eq!(long.chars().count(), 280);
+    }
+
+    #[test]
     fn every_recorded_clip_has_a_file_and_a_positive_duration() {
         let clips = Clips::load();
 
@@ -1168,6 +1256,7 @@ mod tests {
             facts: facts(),
             human_text: "Have you tried restarting the router?".into(),
             assistant_previous: "The Airtel broadband has been down for three days.".into(),
+            next_move: "Say you restarted the router twice and the red light stays on.",
         });
         assert!(caller_prompt.contains("Have you tried restarting the router?"));
         assert!(caller_prompt.contains("The Airtel broadband has been down for three days."));
@@ -1177,6 +1266,8 @@ mod tests {
         let care_prompt = care_prompt(&CareRequest {
             caller_text: "Yes, I restarted it twice.".into(),
             priya_previous: "Have you tried restarting the router?".into(),
+            next_move:
+                "Offer an engineer visit tomorrow between 10 and 12 and ask whether that works.",
         });
         assert!(care_prompt.contains("Yes, I restarted it twice."));
         assert!(care_prompt.contains("Have you tried restarting the router?"));

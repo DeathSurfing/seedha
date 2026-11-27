@@ -144,7 +144,11 @@ async fn current_state(State(state): State<AppState>) -> Json<StateResponse> {
 async fn event_stream(
     State(state): State<AppState>,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
-    let history = state.history().await;
+    let history = if state.is_running() {
+        state.history().await
+    } else {
+        Vec::new()
+    };
     let mut receiver = state.subscribe();
 
     let stream = async_stream::stream! {
@@ -170,14 +174,22 @@ async fn event_stream(
     Sse::new(stream).keep_alive(KeepAlive::default())
 }
 
-async fn start(State(state): State<AppState>) -> StatusCode {
+#[derive(serde::Deserialize)]
+struct StartRequest {
+    #[serde(default)]
+    prompt: String,
+}
+
+async fn start(State(state): State<AppState>, Json(body): Json<StartRequest>) -> StatusCode {
     if !state.try_start() {
         return StatusCode::CONFLICT;
     }
 
+    let request = script::clean_request(&body.prompt);
+    state.reset().await;
     let state = state.clone();
     tokio::spawn(async move {
-        script::run_demo(state.clone()).await;
+        script::run_demo(state.clone(), request).await;
         state.stop();
     });
 
@@ -224,6 +236,11 @@ mod tests {
         assert!(body.contains(">PRIYA<"));
         assert!(body.contains("id=\"status\""));
         assert!(body.contains("id=\"transcript-button\""));
+        assert!(body.contains("id=\"intake\""));
+        assert!(body.contains("id=\"request\""));
+        assert!(body.contains("id=\"connect\""));
+        assert!(body.contains("id=\"keypad\""));
+        assert!(body.contains("playDtmf"));
         assert!(body.contains("createAnalyser"));
         assert!(body.contains("AudioContext"));
         assert!(body.contains("id=\"start\""));
