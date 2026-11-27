@@ -151,7 +151,7 @@ impl CareStage {
         }
     }
 
-    fn move_text(self) -> &'static str {
+    fn priya_move(self) -> &'static str {
         match self {
             Self::Opening => {
                 "Greet the caller, say you are Priya from Airtel broadband technical support, and ask how you can help."
@@ -363,7 +363,7 @@ pub async fn run_demo(state: AppState, request: String) {
             visit_agreed = true;
         }
 
-        if stage == CareStage::Issue && caller_text.to_lowercase().contains("restart") {
+        if stage == CareStage::Issue && caller_lower.contains("restart") {
             stage = CareStage::Restart;
         }
 
@@ -513,7 +513,7 @@ async fn care_turn(
     let request = CareRequest {
         caller_text: caller_text.into(),
         priya_previous: priya_previous.into(),
-        next_move: stage.move_text(),
+        next_move: stage.priya_move(),
     };
 
     let (text, source, latency_ms) = match state.model().care_converse(&request).await {
