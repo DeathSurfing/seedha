@@ -3,6 +3,7 @@ pub mod brief;
 pub mod human;
 pub mod leg;
 pub mod menu;
+pub mod outcome;
 pub mod routing;
 pub mod turn;
 
@@ -20,5 +21,6 @@ pub use brief::generate_brief;
 pub use human::HumanDetector;
 pub use leg::{EndReason, LegAction, LegEvent, LegState, LegStateMachine};
 pub use menu::{parse as parse_menu, Menu, MenuItem};
+pub use outcome::{extract_outcome, Outcome};
 pub use routing::{plan_for, EntryPoint, EscalationLevel, IssueKind, RoutePlan};
 pub use turn::classify as classify_turn;
