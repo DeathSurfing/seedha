@@ -6,7 +6,6 @@ use async_trait::async_trait;
 use axum::body::Body;
 use axum::http::{header, Method, Request as HttpRequest, StatusCode};
 use chrono::Utc;
-use http_body_util::BodyExt;
 use seedha_adapters::store::{
     CallLeg, EntryPointUpdate, NewCallEvent, NewRequest, Observation, Request, Store, StoreError,
 };
@@ -295,12 +294,9 @@ async fn call_with_headers(
 
     let response = app.clone().oneshot(request).await.expect("response");
     let status = response.status();
-    let bytes = response
-        .into_body()
-        .collect()
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
         .await
-        .expect("response body")
-        .to_bytes();
+        .expect("response body");
     let value = if bytes.is_empty() {
         Value::Null
     } else {

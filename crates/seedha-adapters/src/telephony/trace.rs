@@ -151,6 +151,8 @@ impl Trace {
         self.legs.get(leg).map(Vec::as_slice).unwrap_or_default()
     }
 
+    /// Renames the legs in sorted order. Extra names are ignored; legs without
+    /// a new name keep their old label.
     pub fn rename_legs(&self, names: &[&str]) -> Trace {
         let mut legs = BTreeMap::new();
 
