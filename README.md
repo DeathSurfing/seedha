@@ -6,60 +6,80 @@ The promise is not that the queue disappears. It is that you never sit in it, an
 
 ## Status
 
-The offline demo runs end to end with the scripted model, and the Ollama adapter is wired for a local model. 42 tests pass.
+The offline demo runs end to end with a live llama.cpp model, and falls back to a scripted model when llama.cpp is not running. 47 tests pass.
 
 - `seedha-core` has 39 passing tests across routing, menu parsing, the human detector, the call belief, the plan, and the action guard.
-- `seedha-demo` serves the live view, runs the whole call, and streams events over SSE.
-- The strategist uses Ollama when it is reachable, and falls back to a scripted model when it is not. The demo always runs.
+- `seedha-demo` has 8 passing tests. The model client speaks the OpenAI-compatible API, constrains the digit with a JSON schema, and still checks the digit against the menu before it acts.
+- The demo was verified on the RTX 4080 Super with `Qwen3.5-4B-Q4_K_M` at 8K context. The two strategist turns took 544 ms and 819 ms. The run produced 32 events, a human, a verified department, a bridge, and an outcome.
+- If llama.cpp is down, the badge shows `scripted` and the demo still runs.
 
 ## Run the offline demo
 
-### One command
+### One-time: llama.cpp and a model
 
-```bash
-podman compose -f deploy/podman-compose.yml up --build -d
+Download the current llama.cpp Windows CUDA build from <https://github.com/ggml-org/llama.cpp/releases> and unpack it, including the matching `cudart` zip. This build was verified with `b12814` and CUDA 12.4:
+
+```powershell
+# llama.cpp binaries
+C:\Users\vikk\llama.cpp\b12814\llama-server.exe
+
+# models
+C:\Users\vikk\models\Qwen3.5-4B-Q4_K_M.gguf
+C:\Users\vikk\models\Qwen3.5-9B-Q4_K_M.gguf
+```
+
+Start the server on port 11434:
+
+```powershell
+C:\Users\vikk\llama.cpp\b12814\llama-server.exe `
+  --model C:\Users\vikk\models\Qwen3.5-4B-Q4_K_M.gguf `
+  --host 127.0.0.1 --port 11434 `
+  -c 4096 -ngl 99 -np 1 -fa on `
+  --alias qwen3.5-4b --jinja `
+  --chat-template-kwargs '{\"enable_thinking\":false}'
+```
+
+`just llama` does the same thing. `just llama-9b` starts the larger model. The 9B is slower but stronger on ambiguous Hinglish menus. Both fit in 16 GB.
+
+### Start the app
+
+```powershell
+cargo run -p seedha-demo
 ```
 
 Open <http://localhost:8080> and press **Start demo**.
 
-If Ollama is not running, the demo still works with the scripted model, and the model badge in the UI says `scripted`.
+If llama.cpp is not running, the app prints `llama.cpp not reachable ... using the scripted model` and the UI badge shows `scripted`.
 
-### Local model on the Windows PC with the 4080 Super
+### Container path
 
-The reliable path is native Ollama on Windows. Podman on Windows runs inside a WSL2 VM, and GPU passthrough to a container needs the NVIDIA driver, the CUDA WSL driver, and the NVIDIA Container Toolkit inside the Podman machine. Native Ollama uses the 4080 directly, and the container reaches it over the host alias.
-
-One-time setup:
-
-1. Install Ollama for Windows from <https://ollama.com>.
-2. Make Ollama listen on the Podman host alias. In PowerShell:
-   ```powershell
-   setx OLLAMA_HOST "0.0.0.0:11434"
-   setx OLLAMA_KEEP_ALIVE "24h"
-   ```
-   Restart the Ollama app after setting these.
-3. Pull the model:
-   ```powershell
-   ollama pull qwen2.5:14b-instruct-q4_K_M
-   ```
-4. Start the demo:
-   ```powershell
-   podman compose -f deploy/podman-compose.yml up --build -d
-   ```
-5. Open <http://localhost:8080>. The model badge should show the Qwen tag.
-
-`qwen2.5:14b-instruct-q4_K_M` is about 9 GB and leaves room on a 16 GB card for context and the KV cache. If you want a little more quality, use `qwen2.5:14b-instruct-q5_K_M`. Do not use a 32B model at Q4 on 16 GB. It will spill to CPU or run out of memory in the middle of the demo.
-
-### Everything inside compose
-
-If the Podman machine has CDI configured for the NVIDIA GPU, use the `gpu` profile. The `devices` line in the compose file is commented because it only works after that setup.
-
-```bash
-OLLAMA_BASE_URL=http://ollama:11434 podman compose --profile gpu up --build -d
+```powershell
+podman machine set --memory 8192
+podman machine start
+podman compose -f deploy/podman-compose.yml up --build -d
 ```
 
-### Offline
+The container reaches the native llama.cpp server at `host.containers.internal:11434`. If that alias does not resolve, set `LLAMA_BASE_URL` to the Windows LAN IP in `deploy/.env`.
 
-Once the images and the model are pulled, the demo needs no network. There is no Twilio, no Sarvam, and no cloud model in the path. The browser uses local speech synthesis for the IVR prompts and the brief.
+## Model choice
+
+The strategist only chooses one digit from a closed set. The prompt already lists the valid digits and their labels. That makes a small model enough, and the measurements agree.
+
+| Model | Size | Measured p50 | Measured p95 | When to use it |
+|---|---|---|---|---|
+| `Qwen3.5-4B` Q4_K_M | 2.7 GB | 738 ms | 814 ms | Default. Fastest, fits with room for 8K context. |
+| `Qwen3.5-9B` Q4_K_M | 5.7 GB | 1046 ms | 1468 ms | Stronger on ambiguous or code-mixed menus. |
+| `gemma-4-12b` Q4_K_M | 7.1 GB | not measured | not measured | Fallback if Qwen underperforms on the Hindi fixtures. |
+
+All figures come from this machine, 20 requests per model, 8K context, the same JSON schema and prompt. The fixture set was 10 menus, two runs each. The 9B scored 18/20, the 4B scored 20/20. That sample is too small to claim a quality difference, but it is enough to pick the 4B as the default and keep the 9B as a one-flag swap.
+
+Why not a larger model. The 26B to 35B MoE models need 16 GB to 22 GB for the weights before any context. They spill to CPU on this card and miss the latency budget. The 14B to 24B dense models add latency without adding much on a closed-set digit choice.
+
+The model cannot invent a digit. The JSON schema puts the current menu digits in an `enum`, so the sampler cannot emit anything else. The Rust guard checks the digit against the parsed menu as a second boundary.
+
+## Offline
+
+Once llama.cpp and the GGUF are on disk, the demo needs no network. There is no Ollama, no Twilio, no Sarvam, and no cloud model in the path. The browser uses local speech synthesis for the IVR prompts and the brief.
 
 To prove it, disconnect the network and run the demo again. The page, the call, the model, and the audio all still work.
 
@@ -80,13 +100,15 @@ To prove it, disconnect the network and run the demo again. The page, the call, 
 - [Navigation design, the single turn](docs/design/navigation.md)
 - [Agentic loop, the call](docs/design/agentic-loop.md)
 - [Demo showcase](docs/demo/showcase.md)
+- [Why llama.cpp rather than Ollama](docs/adr/0004-local-llama-cpp.md)
 - [Handover context](context.md)
 
 ## Stack
 
-- Rust 1.96, axum, tokio, reqwest
+- Rust 1.98, axum, tokio, reqwest
+- llama.cpp with an OpenAI-compatible server and a GGUF model
+- Qwen3.5 4B or 9B, Q4_K_M
 - Podman Compose and a Containerfile
-- Ollama with Qwen 2.5 14B
 - The browser's local speech synthesis
 - Postgres 16 is planned for the full stack, not used by the offline demo
 
@@ -101,13 +123,15 @@ To prove it, disconnect the network and run the demo again. The page, the call, 
 ## Commands
 
 ```bash
-cargo test --workspace          # 42 tests
+cargo test --workspace          # 47 tests
 cargo run -p seedha-demo        # live demo on http://localhost:8080
 cargo run -p seedha-worker      # routing preview
+just llama                      # start llama-server with the 4B model
+just llama-9b                   # start llama-server with the 9B model
 podman compose -f deploy/podman-compose.yml up --build -d
 podman compose -f deploy/podman-compose.yml down
 ```
 
 ## Next step
 
-Wire the demo to Postgres and the full orchestrator, then replace the scripted IVR with a recorded audio trace so the local model hears real telephone audio. The first blocker to check on the PC is that Ollama is reachable from the container at `host.containers.internal:11434`.
+Implement the rest of the architecture plan as stacked phase PRs. The offline scope is fixed. Telephony and speech are mock adapters with contract tests, not live paid integrations. The live view stays a single offline HTML page. The IVR audio is generated locally, not copied from a carrier.

@@ -6,29 +6,13 @@ services:
       args:
         BIN: seedha-demo
     environment:
-      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.containers.internal:11434}
-      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:14b-instruct-q4_K_M}
+      LLAMA_BASE_URL: ${LLAMA_BASE_URL:-http://host.containers.internal:11434}
+      LLAMA_MODEL: ${LLAMA_MODEL:-}
       RUST_LOG: ${RUST_LOG:-info}
     ports:
       - "8080:8080"
     restart: unless-stopped
 
-  # Optional. Use this only if you want Ollama inside the compose network.
-  # On Windows the recommended path is native Ollama, because the GPU is
-  # already available there and Podman runs inside a WSL2 VM.
-  ollama:
-    image: docker.io/ollama/ollama:latest
-    profiles: ["gpu", "cpu"]
-    volumes:
-      - ollama:/root/.ollama
-    environment:
-      OLLAMA_KEEP_ALIVE: 24h
-    ports:
-      - "11434:11434"
-    restart: unless-stopped
-    # Linux with CDI configured:
-    # devices:
-    #   - nvidia.com/gpu=all
-
-volumes:
-  ollama:
+# llama-server runs natively on the host, not in this compose file.
+# On Windows the GPU is already available there and Podman runs inside a
+# WSL2 VM, so native llama.cpp is the reliable CUDA path. See context.md.

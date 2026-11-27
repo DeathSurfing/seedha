@@ -21,7 +21,7 @@ use tokio::sync::broadcast;
 
 use crate::{
     events::DemoEvent,
-    model::{ModelClient, OllamaClient, ScriptedModel},
+    model::{LlamaCppClient, ModelClient, ScriptedModel},
     state::AppState,
 };
 
@@ -33,19 +33,16 @@ async fn main() {
         )
         .init();
 
-    let base_url = std::env::var("OLLAMA_BASE_URL").ok();
-    let model_name =
-        std::env::var("OLLAMA_MODEL").unwrap_or_else(|_| "qwen2.5:14b-instruct-q4_K_M".to_string());
+    let base_url =
+        std::env::var("LLAMA_BASE_URL").unwrap_or_else(|_| "http://127.0.0.1:11434".to_string());
+    let model_hint = std::env::var("LLAMA_MODEL").unwrap_or_default();
 
-    let client: Arc<dyn ModelClient> = match base_url {
-        Some(base_url) if OllamaClient::ready(&base_url).await => {
-            Arc::new(OllamaClient::new(base_url, model_name))
-        }
-        Some(base_url) => {
-            eprintln!("ollama not reachable at {base_url}, using the scripted model");
+    let client: Arc<dyn ModelClient> = match LlamaCppClient::connect(&base_url, &model_hint).await {
+        Some(client) => Arc::new(client),
+        None => {
+            eprintln!("llama.cpp not reachable at {base_url}, using the scripted model");
             Arc::new(ScriptedModel)
         }
-        None => Arc::new(ScriptedModel),
     };
 
     println!("seedha demo model: {}", client.name());
