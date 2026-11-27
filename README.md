@@ -6,26 +6,41 @@ The promise is not that the queue disappears. It is that you never sit in it, an
 
 ## Status
 
-Planning. No product code yet.
+The core is implemented and tested. Telephony, speech, and the live API are stubs.
 
-The architecture and implementation plan is at [docs/plans/2026-11-27_182951-seedha-architecture.md](docs/plans/2026-11-27_182951-seedha-architecture.md).
+- `seedha-core` has 39 passing tests across routing, menu parsing, the human detector, the call belief, the plan, and the action guard.
+- `seedha-worker` prints a real routing plan from seeded data.
+- `seedha-api` serves `GET /api/health`.
+- The workspace compiles with `cargo check --workspace`.
 
-The navigation design is at [docs/design/navigation.md](docs/design/navigation.md).
+## What works now
 
-The agentic call loop is at [docs/design/agentic-loop.md](docs/design/agentic-loop.md).
+```bash
+cargo test --workspace      # 39 tests
+cargo run -p seedha-worker  # prints the Airtel routing preview
+cargo run -p seedha-api     # serves http://127.0.0.1:8080/api/health
+```
+
+## Documents
+
+- [Architecture and implementation plan](docs/plans/2026-11-27_182951-seedha-architecture.md)
+- [Navigation design, the single turn](docs/design/navigation.md)
+- [Agentic loop, the call](docs/design/agentic-loop.md)
+- [Demo showcase](docs/demo/showcase.md)
+- [Clickable live call mock](docs/demo/live-view.html)
 
 ## Stack
 
-- Rust 1.85 and newer, axum, tokio, sqlx
+- Rust 1.96, axum, tokio
 - Postgres 16
 - Twilio Programmable Voice and Media Streams
 - Sarvam Saaras v4 and Bulbul
-- Docker Compose, Caddy
-- Vite and React for the demo UI
+- Docker Compose
+- Vite and React for the live view
 
-## Why the plan is structured this way
+## Why it is structured this way
 
-- The leg state machine is pure and I/O-free, so every recorded call is a replayable test.
+- The call lifecycle is pure and I/O-free, so every recorded call is a replayable test.
 - The agent is two layers. A reflex parses one menu and picks a digit. A strategist keeps a belief, a plan, and a budget, and decides when to press, wait, go back, ask the user, or escalate.
 - The model chooses only among digits that exist in the parsed menu, and a pure guard rejects anything outside it.
 - Telephony and speech are traits with mock implementations, so the demo never depends on a live network.
@@ -34,4 +49,4 @@ The agentic call loop is at [docs/design/agentic-loop.md](docs/design/agentic-lo
 
 ## Next step
 
-The first real task is the Twilio outbound DTMF spike. If a call cannot navigate a real menu, the rest of the plan changes.
+The first real task is the Twilio outbound DTMF spike. If a call cannot navigate a real menu, the rest of the plan changes. After that, connect the mock telephony adapter to the worker so the live view can run the full call without a phone network.

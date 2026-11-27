@@ -1,0 +1,474 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Seedha live call</title>
+<style>
+  :root {
+    --bg: #0a0c10;
+    --panel: #12161c;
+    --panel-2: #171c23;
+    --line: #232b35;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --dim: #5c6672;
+    --green: #3fb950;
+    --amber: #d29922;
+    --red: #f85149;
+    --blue: #58a6ff;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background:
+      radial-gradient(1200px 600px at 20% -10%, #12202f 0%, transparent 60%),
+      radial-gradient(900px 500px at 100% 0%, #1a1424 0%, transparent 55%),
+      var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .app {
+    max-width: 1280px;
+    margin: 0 auto;
+    padding: 22px 24px 40px;
+    min-height: 100vh;
+  }
+
+  header {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    padding-bottom: 16px;
+    border-bottom: 1px solid var(--line);
+  }
+  .brand {
+    font-weight: 800;
+    letter-spacing: 0.22em;
+    font-size: 14px;
+  }
+  .brand span { color: var(--green); }
+  .request { display: flex; flex-direction: column; gap: 2px; }
+  .request .company { font-weight: 650; font-size: 15px; }
+  .request .issue { color: var(--muted); font-size: 12px; }
+  .spacer { flex: 1; }
+  .clock {
+    font-family: var(--mono);
+    font-size: 13px;
+    color: var(--muted);
+    border: 1px solid var(--line);
+    padding: 6px 10px;
+    border-radius: 8px;
+    background: var(--panel);
+  }
+  button {
+    background: var(--green);
+    color: #04130a;
+    border: 0;
+    font-weight: 700;
+    font-size: 13px;
+    padding: 9px 16px;
+    border-radius: 9px;
+    cursor: pointer;
+  }
+  button:hover { filter: brightness(1.08); }
+
+  .legs {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 14px;
+    margin-top: 20px;
+  }
+  .leg {
+    background: linear-gradient(180deg, var(--panel-2), var(--panel));
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 16px;
+    min-height: 178px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    position: relative;
+    transition: border-color 220ms ease, transform 220ms ease, opacity 220ms ease;
+  }
+  .leg .top { display: flex; align-items: center; gap: 8px; }
+  .dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: var(--dim);
+    box-shadow: 0 0 0 4px rgba(92,102,114,0.12);
+  }
+  .leg[data-state="navigating"] .dot { background: var(--blue); box-shadow: 0 0 0 4px rgba(88,166,255,0.15); }
+  .leg[data-state="holding"] .dot { background: var(--amber); box-shadow: 0 0 0 4px rgba(210,153,34,0.15); }
+  .leg[data-state="human"] .dot { background: var(--green); box-shadow: 0 0 0 4px rgba(63,185,80,0.18); }
+  .leg[data-state="cancelled"] { opacity: 0.38; }
+  .leg[data-state="cancelled"] .dot { background: var(--dim); }
+  .leg[data-state="human"] { border-color: rgba(63,185,80,0.55); transform: translateY(-2px); }
+  .leg .dept { font-weight: 650; font-size: 14px; }
+  .badge {
+    margin-left: auto;
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+    border: 1px solid var(--line);
+    padding: 3px 7px;
+    border-radius: 999px;
+  }
+  .detail { font-size: 13px; color: var(--muted); line-height: 1.45; min-height: 38px; }
+  .timer { margin-top: auto; font-family: var(--mono); font-size: 22px; letter-spacing: 0.04em; }
+  .leg[data-state="human"] .timer { color: var(--green); }
+  .leg[data-state="holding"] .timer { color: var(--amber); }
+  .sub { font-family: var(--mono); font-size: 10px; color: var(--dim); }
+
+  .bottom {
+    display: grid;
+    grid-template-columns: 1.15fr 1fr;
+    gap: 14px;
+    margin-top: 14px;
+  }
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 16px;
+  }
+  .panel h2 {
+    margin: 0 0 12px;
+    font-size: 10px;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--dim);
+    font-weight: 700;
+  }
+  .assessment { font-size: 14px; line-height: 1.5; min-height: 42px; }
+  .plan { margin: 12px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+  .plan li {
+    font-size: 12px;
+    color: var(--muted);
+    padding-left: 16px;
+    position: relative;
+  }
+  .plan li::before {
+    content: "";
+    position: absolute;
+    left: 0; top: 7px;
+    width: 6px; height: 6px;
+    border-radius: 50%;
+    border: 1px solid var(--blue);
+  }
+  .action {
+    margin-top: 14px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .action .key {
+    font-family: var(--mono);
+    font-size: 26px;
+    font-weight: 700;
+    color: var(--blue);
+    border: 1px solid rgba(88,166,255,0.35);
+    background: rgba(88,166,255,0.08);
+    padding: 2px 12px;
+    border-radius: 8px;
+  }
+  .action .why { font-size: 12px; color: var(--muted); }
+
+  .log {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 14px 16px;
+    height: 260px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column-reverse;
+    gap: 7px;
+  }
+  .log .row {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--muted);
+    display: flex;
+    gap: 10px;
+    animation: slide 200ms ease;
+  }
+  .log .t { color: var(--dim); }
+  .log .ok { color: var(--green); }
+  .log .warn { color: var(--amber); }
+  .log .bad { color: var(--red); }
+  @keyframes slide { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+  .overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(3, 6, 10, 0.78);
+    backdrop-filter: blur(8px);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    z-index: 10;
+  }
+  .overlay.show { display: flex; }
+  .bridge {
+    max-width: 680px;
+    width: 100%;
+    background: linear-gradient(180deg, #10201a, #0d1512);
+    border: 1px solid rgba(63,185,80,0.5);
+    border-radius: 20px;
+    padding: 34px;
+    text-align: center;
+    box-shadow: 0 30px 80px rgba(0,0,0,0.6);
+  }
+  .bridge .eyebrow {
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    color: var(--green);
+    margin-bottom: 14px;
+  }
+  .bridge h1 { margin: 0 0 10px; font-size: 34px; letter-spacing: -0.02em; }
+  .bridge p { margin: 0; color: var(--muted); font-size: 15px; line-height: 1.55; }
+  .pulse {
+    width: 54px; height: 54px;
+    margin: 24px auto 0;
+    border-radius: 50%;
+    background: var(--green);
+    animation: pulse 1.4s ease-in-out infinite;
+  }
+  @keyframes pulse {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(63,185,80,0.5); }
+    50% { box-shadow: 0 0 0 18px rgba(63,185,80,0); }
+  }
+
+  @media (max-width: 900px) {
+    .legs { grid-template-columns: 1fr; }
+    .bottom { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="brand">SEEDHA<span>.</span></div>
+    <div class="request">
+      <div class="company">Airtel</div>
+      <div class="issue">Broadband outage, 3 days</div>
+    </div>
+    <div class="spacer"></div>
+    <div class="clock" id="clock">00:00</div>
+    <button id="play">Play demo</button>
+  </header>
+
+  <section class="legs">
+    <article class="leg" id="leg-a" data-state="idle">
+      <div class="top"><span class="dot"></span><span class="dept">Retention</span><span class="badge" id="badge-a">idle</span></div>
+      <div class="detail" id="detail-a">Waiting to dial.</div>
+      <div class="timer" id="timer-a">--:--</div>
+      <div class="sub" id="sub-a">airtel:retention</div>
+    </article>
+    <article class="leg" id="leg-b" data-state="idle">
+      <div class="top"><span class="dot"></span><span class="dept">Broadband technical</span><span class="badge" id="badge-b">idle</span></div>
+      <div class="detail" id="detail-b">Waiting to dial.</div>
+      <div class="timer" id="timer-b">--:--</div>
+      <div class="sub" id="sub-b">airtel:bb-tech</div>
+    </article>
+    <article class="leg" id="leg-c" data-state="idle">
+      <div class="top"><span class="dot"></span><span class="dept">General care</span><span class="badge" id="badge-c">idle</span></div>
+      <div class="detail" id="detail-c">Waiting to dial.</div>
+      <div class="timer" id="timer-c">--:--</div>
+      <div class="sub" id="sub-c">airtel:care</div>
+    </article>
+  </section>
+
+  <section class="bottom">
+    <div class="panel">
+      <h2>Agent belief</h2>
+      <div class="assessment" id="assessment">Waiting for the first prompt.</div>
+      <ul class="plan" id="plan"></ul>
+      <div class="action">
+        <span class="key" id="key">-</span>
+        <span class="why" id="why">no action yet</span>
+      </div>
+    </div>
+    <div class="log" id="log"></div>
+  </section>
+</div>
+
+<div class="overlay" id="overlay">
+  <div class="bridge">
+    <div class="eyebrow">Your phone is ringing</div>
+    <h1>Broadband technical</h1>
+    <p>Complaint AIRTEL-4821. Ask for a line test and a three day credit.</p>
+    <div class="pulse"></div>
+  </div>
+</div>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  let timers = [];
+  let clock = null;
+
+  function at(ms, fn) { timers.push(setTimeout(fn, ms)); }
+
+  function fmt(total) {
+    const m = String(Math.floor(total / 60)).padStart(2, "0");
+    const s = String(total % 60).padStart(2, "0");
+    return `${m}:${s}`;
+  }
+
+  function setLeg(id, state, label, detail, timer) {
+    const leg = $(`leg-${id}`);
+    leg.dataset.state = state;
+    $(`badge-${id}`).textContent = label;
+    $(`detail-${id}`).textContent = detail;
+    $(`timer-${id}`).textContent = timer;
+  }
+
+  function setAgent(assessment, plan, key, why) {
+    $("assessment").textContent = assessment;
+    $("plan").innerHTML = plan.map((item) => `<li>${item}</li>`).join("");
+    $("key").textContent = key;
+    $("why").textContent = why;
+  }
+
+  function log(text, tone = "") {
+    const row = document.createElement("div");
+    row.className = "row";
+    const stamp = $("clock").textContent;
+    row.innerHTML = `<span class="t">${stamp}</span><span class="${tone}">${text}</span>`;
+    $("log").prepend(row);
+  }
+
+  function reset() {
+    timers.forEach(clearTimeout);
+    timers = [];
+    clearInterval(clock);
+    $("clock").textContent = "00:00";
+    $("log").innerHTML = "";
+    $("overlay").classList.remove("show");
+    ["a", "b", "c"].forEach((id) => setLeg(id, "idle", "idle", "Waiting to dial.", "--:--"));
+    setAgent("Waiting for the first prompt.", [], "-", "no action yet");
+  }
+
+  function startClock() {
+    let seconds = 0;
+    clock = setInterval(() => {
+      seconds += 1;
+      $("clock").textContent = fmt(seconds);
+    }, 1000);
+  }
+
+  function play() {
+    reset();
+    startClock();
+    log("request created: Airtel broadband outage");
+    setAgent(
+      "Goal is broadband technical. Three entry points ranked by expected wait.",
+      ["open retention", "open broadband technical", "open general care"],
+      "-",
+      "routing"
+    );
+
+    at(700, () => {
+      ["a", "b", "c"].forEach((id) => setLeg(id, "navigating", "dialing", "Connecting to the IVR.", "00:00"));
+      log("three legs opened in parallel");
+    });
+
+    at(1400, () => {
+      setLeg("a", "navigating", "navigating", "Press 1 for account, 2 for billing.", "00:06");
+      setLeg("b", "navigating", "navigating", "Press 1 for mobile, 2 for broadband.", "00:06");
+      setLeg("c", "navigating", "navigating", "Welcome. For Hindi press 1.", "00:06");
+      setAgent(
+        "The prompt is a menu. Matching the goal against the parsed digits.",
+        ["retention: press 2", "technical: press 2", "care: press 1"],
+        "2",
+        "broadband matches the goal"
+      );
+      log("menu parsed: 1 mobile, 2 broadband", "ok");
+    });
+
+    at(2200, () => {
+      setLeg("a", "navigating", "navigating", "Press 1 for new, 2 for existing, 3 for billing.", "00:14");
+      setLeg("b", "navigating", "navigating", "Press 1 for sales, 2 for technical support.", "00:14");
+      setLeg("c", "navigating", "navigating", "Press 2 for English.", "00:14");
+      setAgent(
+        "Technical support is one level down. The other legs are in the wrong subtree.",
+        ["technical: press 2", "retention: back out", "care: press 2"],
+        "2",
+        "technical support is the target"
+      );
+      log("leg B selected technical support", "ok");
+    });
+
+    at(3000, () => {
+      setLeg("a", "holding", "holding", "Recorded message. No human yet.", "00:42");
+      setLeg("b", "holding", "holding", "Hold music. Waiting for a human.", "00:18");
+      setLeg("c", "holding", "holding", "Hold music. Queue is long.", "12:04");
+      setAgent(
+        "Leg B is closest. Hold music detected. Waiting, not transferring.",
+        ["wait for a human on leg B", "cancel the weaker legs"],
+        "-",
+        "hold gate"
+      );
+      log("hold music detected on all three legs", "warn");
+    });
+
+    at(3800, () => {
+      setLeg("a", "holding", "holding", "Your call is important to us. Please hold.", "00:51");
+      log("leg A: recorded message, not a human", "warn");
+    });
+
+    at(4600, () => {
+      setLeg("b", "human", "human detected", "Hello, this is Priya. How can I help?", "00:27");
+      setAgent(
+        "Live human detected. Verifying the department before bridging.",
+        ["verify: broadband technical", "state the issue", "capture the complaint id"],
+        "verify",
+        "two live greeting windows"
+      );
+      log("leg B: human detected", "ok");
+    });
+
+    at(5400, () => {
+      setLeg("b", "human", "verified", "Department verified: broadband technical.", "00:29");
+      setLeg("a", "cancelled", "cancelled", "Dropped. Another leg won.", "00:59");
+      setLeg("c", "cancelled", "cancelled", "Dropped. Another leg won.", "12:12");
+      setAgent(
+        "Department verified. Briefing the user before joining the call.",
+        ["brief the user", "bridge", "capture the outcome"],
+        "bridge",
+        "right department"
+      );
+      log("leg B verified: broadband technical", "ok");
+      log("legs A and C cancelled", "bad");
+    });
+
+    at(6200, () => {
+      $("overlay").classList.add("show");
+      log("calling the user with the brief", "ok");
+    });
+
+    at(8200, () => {
+      $("overlay").classList.remove("show");
+      setAgent(
+        "Bridged. Complaint captured. Follow-up scheduled.",
+        ["complaint AIRTEL-4821", "promised fix 29 Nov", "follow-up 30 Nov"],
+        "done",
+        "user wait 0s, transfers 0"
+      );
+      log("outcome: AIRTEL-4821, promised 29 Nov", "ok");
+      log("user wait 0 seconds, transfers 0", "ok");
+    });
+  }
+
+  $("play").addEventListener("click", play);
+</script>
+</body>
+</html>
