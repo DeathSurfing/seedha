@@ -3,7 +3,7 @@ use seedha_adapters::store::{
     CallLeg, EntryPointUpdate, NewCallEvent, NewRequest, Observation, PostgresStore, Store,
     StoreError,
 };
-use seedha_core::{EscalationLevel, IssueKind, LegState, Outcome};
+use seedha_core::{ConsentRecord, EscalationLevel, IssueKind, LegState, Outcome};
 use serde_json::json;
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -29,6 +29,7 @@ fn new_request() -> NewRequest {
         issue_kind: IssueKind::BroadbandOutage,
         account_ref: Some("AIR-778812".into()),
         ask: "a line test and a credit note for the outage days".into(),
+        consent: ConsentRecord::granted(at(10, 0), false),
     }
 }
 
@@ -101,6 +102,40 @@ async fn request_round_trips(pool: PgPool) {
             "created".to_string(),
         )
     );
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+#[ignore = "requires a Postgres database"]
+async fn consent_round_trips(pool: PgPool) {
+    let store = store(pool.clone());
+    let consent = ConsentRecord::granted(at(11, 30), true);
+
+    let created = store
+        .create_request(NewRequest {
+            consent: consent.clone(),
+            ..new_request()
+        })
+        .await
+        .expect("create request");
+
+    assert_eq!(created.consent, consent);
+
+    let loaded = store
+        .get_request(created.id)
+        .await
+        .expect("get request")
+        .expect("the request exists");
+    assert_eq!(loaded.consent, consent);
+
+    let stored: (bool, bool, Option<DateTime<Utc>>) = sqlx::query_as(
+        "select consent_granted, consent_recording, consent_at from requests where id = $1",
+    )
+    .bind(created.id)
+    .fetch_one(&pool)
+    .await
+    .expect("read consent");
+
+    assert_eq!(stored, (true, true, Some(at(11, 30))));
 }
 
 #[sqlx::test(migrations = "../../migrations")]
