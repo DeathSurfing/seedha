@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
 use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
 
 use crate::agent::decision::Decision;
 use crate::agent::guard::guard_decision;
@@ -15,7 +16,8 @@ const HOLD_CALLBACK_S: u32 = 900;
 const PROMPT_WAIT_S: u32 = 8;
 const DIGIT_GAP_MS: u32 = 120;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum LegState {
     Queued,
     Dialing,
@@ -31,7 +33,8 @@ pub enum LegState {
     Failed,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum EndReason {
     Completed,
     BudgetExhausted,

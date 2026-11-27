@@ -5,7 +5,9 @@ use sqlx::migrate::Migrator;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::{CallLeg, NewCallEvent, NewRequest, Observation, Request, Store, StoreError};
+use super::{
+    CallLeg, EntryPointUpdate, NewCallEvent, NewRequest, Observation, Request, Store, StoreError,
+};
 
 static MIGRATOR: Migrator = sqlx::migrate!("../../migrations");
 
@@ -238,6 +240,139 @@ impl Store for PostgresStore {
 
         Ok(())
     }
+
+    async fn get_request(&self, id: Uuid) -> Result<Option<Request>, StoreError> {
+        let row = sqlx::query_as::<_, RequestRow>(
+            r#"
+            select id, user_phone, company, issue_kind, account_ref, ask, stage, status, created_at
+            from requests
+            where id = $1
+            "#,
+        )
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await?;
+
+        row.map(Request::try_from).transpose()
+    }
+
+    async fn list_legs(&self, request_id: Uuid) -> Result<Vec<CallLeg>, StoreError> {
+        let rows = sqlx::query_as::<_, LegRow>(
+            r#"
+            select id, request_id, entry_point_id, state, started_at, human_at, ended_at, end_reason
+            from call_legs
+            where request_id = $1
+            order by started_at asc, id asc
+            "#,
+        )
+        .bind(request_id)
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.into_iter().map(CallLeg::try_from).collect()
+    }
+
+    async fn get_outcome(&self, request_id: Uuid) -> Result<Option<Outcome>, StoreError> {
+        let row = sqlx::query_as::<_, OutcomeRow>(
+            r#"
+            select complaint_id, promised_at, resolution, follow_up_at
+            from outcomes
+            where request_id = $1
+            "#,
+        )
+        .bind(request_id)
+        .fetch_optional(&self.pool)
+        .await?;
+
+        Ok(row.map(Outcome::from))
+    }
+
+    async fn list_entry_points(
+        &self,
+        company: Option<&str>,
+    ) -> Result<Vec<EntryPoint>, StoreError> {
+        let rows = sqlx::query_as::<_, EntryPointRow>(
+            r#"
+            select e.id,
+                   c.name as company,
+                   e.issue_kind,
+                   e.channel,
+                   e.department,
+                   e.level,
+                   e.expected_wait_s::bigint as p50_wait,
+                   e.opens_at,
+                   e.closes_at,
+                   e.ask_template,
+                   e.active
+            from entry_points e
+            join companies c on c.id = e.company_id
+            where $1::text is null or c.name = $1
+            order by c.name asc, e.expected_wait_s asc, e.channel asc
+            "#,
+        )
+        .bind(company)
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.into_iter().map(EntryPoint::try_from).collect()
+    }
+
+    async fn update_entry_point(
+        &self,
+        id: Uuid,
+        update: &EntryPointUpdate,
+    ) -> Result<EntryPoint, StoreError> {
+        let expected_wait_s = i32::try_from(update.expected_wait_s)
+            .map_err(|err| StoreError::Message(format!("invalid wait: {err}")))?;
+
+        let row = sqlx::query_as::<_, EntryPointRow>(
+            r#"
+            update entry_points e
+            set department = $2,
+                expected_wait_s = $3,
+                active = $4,
+                ask_template = $5,
+                updated_at = now()
+            from companies c
+            where e.id = $1 and c.id = e.company_id
+            returning e.id,
+                      c.name as company,
+                      e.issue_kind,
+                      e.channel,
+                      e.department,
+                      e.level,
+                      e.expected_wait_s::bigint as p50_wait,
+                      e.opens_at,
+                      e.closes_at,
+                      e.ask_template,
+                      e.active
+            "#,
+        )
+        .bind(id)
+        .bind(&update.department)
+        .bind(expected_wait_s)
+        .bind(update.active)
+        .bind(&update.ask_template)
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or_else(|| StoreError::NotFound(format!("entry point {id}")))?;
+
+        EntryPoint::try_from(row)
+    }
+
+    async fn set_request_status(&self, id: Uuid, status: &str) -> Result<(), StoreError> {
+        let result = sqlx::query("update requests set status = $2 where id = $1")
+            .bind(id)
+            .bind(status)
+            .execute(&self.pool)
+            .await?;
+
+        if result.rows_affected() == 0 {
+            return Err(StoreError::NotFound(format!("request {id}")));
+        }
+
+        Ok(())
+    }
 }
 
 fn midnight(date: NaiveDate) -> Option<DateTime<Utc>> {
@@ -279,6 +414,72 @@ fn leg_state_text(state: LegState) -> &'static str {
         LegState::Bridged => "bridged",
         LegState::Ended => "ended",
         LegState::Failed => "failed",
+    }
+}
+
+fn leg_state_from_str(value: &str) -> Result<LegState, StoreError> {
+    match value {
+        "queued" => Ok(LegState::Queued),
+        "dialing" => Ok(LegState::Dialing),
+        "listening" => Ok(LegState::Listening),
+        "pressing" => Ok(LegState::Pressing),
+        "awaiting_user" => Ok(LegState::AwaitingUser),
+        "holding" => Ok(LegState::Holding),
+        "human_detected" => Ok(LegState::HumanDetected),
+        "verifying_department" => Ok(LegState::VerifyingDepartment),
+        "bridging" => Ok(LegState::Bridging),
+        "bridged" => Ok(LegState::Bridged),
+        "ended" => Ok(LegState::Ended),
+        "failed" => Ok(LegState::Failed),
+        other => Err(StoreError::Message(format!("unknown leg state: {other}"))),
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct LegRow {
+    id: Uuid,
+    request_id: Uuid,
+    entry_point_id: Uuid,
+    state: String,
+    started_at: DateTime<Utc>,
+    human_at: Option<DateTime<Utc>>,
+    ended_at: Option<DateTime<Utc>>,
+    end_reason: Option<String>,
+}
+
+impl TryFrom<LegRow> for CallLeg {
+    type Error = StoreError;
+
+    fn try_from(row: LegRow) -> Result<Self, StoreError> {
+        Ok(Self {
+            id: row.id,
+            request_id: row.request_id,
+            entry_point_id: row.entry_point_id,
+            state: leg_state_from_str(&row.state)?,
+            started_at: row.started_at,
+            human_at: row.human_at,
+            ended_at: row.ended_at,
+            end_reason: row.end_reason,
+        })
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct OutcomeRow {
+    complaint_id: Option<String>,
+    promised_at: Option<DateTime<Utc>>,
+    resolution: Option<String>,
+    follow_up_at: Option<DateTime<Utc>>,
+}
+
+impl From<OutcomeRow> for Outcome {
+    fn from(row: OutcomeRow) -> Self {
+        Self {
+            complaint_id: row.complaint_id,
+            promised_at: row.promised_at.map(|at| at.date_naive()),
+            resolution: row.resolution,
+            follow_up_at: row.follow_up_at.map(|at| at.date_naive()),
+        }
     }
 }
 
