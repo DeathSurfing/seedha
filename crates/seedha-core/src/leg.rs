@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use chrono::{DateTime, Utc};
 
 use crate::agent::decision::Decision;
+use crate::agent::guard::guard_decision;
 use crate::human::HumanDetector;
 use crate::menu::{Menu, MenuItem};
 use crate::routing::EscalationLevel;
@@ -336,39 +337,5 @@ impl LegStateMachine {
         }
 
         vec![LegAction::Speak(value.to_string())]
-    }
-}
-
-fn guard_decision(menu: Option<&Menu>, decision: Decision, repeated: bool) -> Decision {
-    if repeated {
-        return operator_or_wait(menu, "menu repeated");
-    }
-
-    match decision {
-        Decision::Press {
-            digit,
-            confidence,
-            reason,
-        } => match menu {
-            Some(menu) if !menu.has(digit) => operator_or_wait(Some(menu), "digit not in menu"),
-            Some(_) if confidence < 0.55 => operator_or_wait(menu, "low confidence"),
-            Some(_) => Decision::Press {
-                digit,
-                confidence,
-                reason,
-            },
-            None => operator_or_wait(None, "no menu to press against"),
-        },
-        other => other,
-    }
-}
-
-fn operator_or_wait(menu: Option<&Menu>, reason: &str) -> Decision {
-    if menu.is_some_and(|menu| menu.has('0')) {
-        Decision::Operator { confidence: 1.0 }
-    } else {
-        Decision::Wait {
-            reason: reason.to_string(),
-        }
     }
 }

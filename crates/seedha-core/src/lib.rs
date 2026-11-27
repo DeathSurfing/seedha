@@ -9,7 +9,7 @@ pub use agent::belief::{Budget, CallBelief, Goal, IvrPosition, Phase, Turn};
 pub use agent::decision::{
     parse_decision, parse_decision_str, Action, Decision, DecisionError, Field, TurnKind,
 };
-pub use agent::guard::{guard, Guarded};
+pub use agent::guard::{guard, guard_decision, operator_or_wait, Guarded};
 pub use agent::plan::{CallPlan, Subgoal, SubgoalStatus};
 pub use agent::prompt::strategist_prompt;
 pub use human::HumanDetector;
