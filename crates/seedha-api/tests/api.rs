@@ -534,7 +534,6 @@ async fn the_event_stream_is_ordered_and_resumes() {
         "action",
         "hold",
         "human_detected",
-        "verified",
         "ended",
     ] {
         assert!(kinds.contains(&kind), "missing {kind} in {kinds:?}");

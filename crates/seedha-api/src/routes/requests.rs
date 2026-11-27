@@ -159,19 +159,31 @@ pub async fn get_one(
             },
             runtime.legs(),
         ),
-        None => (
-            RoutePlan {
-                request_id: id,
-                entries: Vec::new(),
-            },
-            state
+        None => {
+            let entries = state
                 .store
-                .list_legs(id)
-                .await?
-                .iter()
-                .map(LegView::from)
-                .collect(),
-        ),
+                .plan(
+                    &request.company,
+                    request.issue_kind.clone(),
+                    request.stage,
+                    ist_hour(Utc::now()),
+                )
+                .await?;
+
+            (
+                RoutePlan {
+                    request_id: id,
+                    entries,
+                },
+                state
+                    .store
+                    .list_legs(id)
+                    .await?
+                    .iter()
+                    .map(LegView::from)
+                    .collect(),
+            )
+        }
     };
 
     Ok(Json(RequestView {

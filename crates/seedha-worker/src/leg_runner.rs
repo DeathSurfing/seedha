@@ -400,20 +400,8 @@ impl ActiveLeg {
                     CallEventKind::HumanDetected,
                     json!({
                         "transcript": &transcript.text,
-                        "department": &self.entry.department,
+                        "target_department": &self.entry.department,
                         "elapsed_s": self.elapsed_s(),
-                        "state": self.machine.state(),
-                    }),
-                );
-                // The scripted trace's department line is the verification in
-                // the mock. The real check arrives with the Twilio and Sarvam
-                // adapters in phase 5.
-                self.emit(
-                    CallEventKind::Verified,
-                    json!({
-                        "department": &self.entry.department,
-                        "ok": true,
-                        "source": "mock_trace",
                         "state": self.machine.state(),
                     }),
                 );

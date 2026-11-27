@@ -171,7 +171,7 @@ async fn the_runner_streams_ordered_events_to_the_request() {
         ]
     );
     assert!(kinds.contains(&CallEventKind::HumanDetected));
-    assert!(kinds.contains(&CallEventKind::Verified));
+    assert!(!kinds.contains(&CallEventKind::Verified));
     assert!(!kinds.contains(&CallEventKind::Ended));
     assert!(records.iter().all(|record| record.request_id == request_id));
     assert!(records.iter().all(|record| record.leg_id == leg_id));
@@ -180,19 +180,12 @@ async fn the_runner_streams_ordered_events_to_the_request() {
         .iter()
         .find(|record| record.kind == CallEventKind::HumanDetected)
         .expect("a human event");
-    assert_eq!(human.payload["department"], "broadband technical");
+    assert_eq!(human.payload["target_department"], "broadband technical");
     assert_eq!(human.payload["elapsed_s"], 90);
     assert_eq!(
         human.payload["transcript"],
         "Yes, speaking. How can I help?"
     );
-
-    let verified = records
-        .iter()
-        .find(|record| record.kind == CallEventKind::Verified)
-        .expect("a verified event");
-    assert_eq!(verified.payload["ok"], true);
-    assert_eq!(verified.payload["department"], "broadband technical");
 }
 
 #[tokio::test]
