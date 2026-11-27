@@ -96,10 +96,10 @@ just migrate   # apply migrations/0001 and 0002
 just test-db   # five Postgres integration tests
 ```
 
-`just test-db` uses `TEST_DATABASE_URL`, then `DATABASE_URL`, then `postgres://seedha:seedha@127.0.0.1:5433/seedha`. For a direct run:
+`just test-db` uses `TEST_DATABASE_URL`, then `DATABASE_URL`, then `postgres://seedha:seedha@localhost:5433/seedha`. Use `localhost`, not `127.0.0.1`; Podman's Windows port forward does not answer on the IPv4 loopback. For a direct run:
 
 ```powershell
-$env:DATABASE_URL = "postgres://seedha:seedha@127.0.0.1:5433/seedha"
+$env:DATABASE_URL = "postgres://seedha:seedha@localhost:5433/seedha"
 cargo test -p seedha-adapters --test store_ranking -- --ignored
 ```
 

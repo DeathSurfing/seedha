@@ -70,7 +70,7 @@ just migrate   # apply migrations/0001_init.sql and 0002_seed_airtel.sql
 just test-db   # the five ignored store integration tests
 ```
 
-`just test-db` sets `DATABASE_URL` from `TEST_DATABASE_URL`, then `DATABASE_URL`, then `postgres://seedha:seedha@127.0.0.1:5433/seedha`. The tests use `#[sqlx::test]`, so each one gets an isolated database and the migrations run first. The default `cargo test --workspace` does not touch the database; it reports the five store tests as ignored.
+`just test-db` sets `DATABASE_URL` from `TEST_DATABASE_URL`, then `DATABASE_URL`, then `postgres://seedha:seedha@localhost:5433/seedha`. Use `localhost`; Podman's Windows port forward does not answer on `127.0.0.1`. The tests use `#[sqlx::test]`, so each one gets an isolated database and the migrations run first. The default `cargo test --workspace` does not touch the database; it reports the five store tests as ignored.
 
 The seed inserts Airtel and five `broadband_outage` entry points:
 
