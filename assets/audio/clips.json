@@ -6,70 +6,77 @@
       "file": "agent-disclosure.wav",
       "speaker": "agent",
       "text": "This call is assisted by Seedha. The assistant is not a human.",
-      "ms": 4288
+      "ms": 4368
     },
     {
       "id": "ivr-root",
       "file": "ivr-root.wav",
       "speaker": "ivr",
       "text": "Thank you for calling the Seedha test line. For new connections, press 1. For existing services, press 2. For billing, press 3.",
-      "ms": 8567
+      "ms": 8497
     },
     {
       "id": "ivr-technical",
       "file": "ivr-technical.wav",
       "speaker": "ivr",
       "text": "For sales, press 1. For technical support, press 2. For account changes, press 3.",
-      "ms": 6196
+      "ms": 6266
     },
     {
       "id": "hold",
       "file": "hold.wav",
       "speaker": "ivr",
       "text": "Your call is important to us. Please continue to hold.",
-      "ms": 11262
+      "ms": 11100
     },
     {
       "id": "human-greeting",
       "file": "human-greeting.wav",
       "speaker": "human",
       "text": "Hello, this is Priya from broadband technical. How can I help?",
-      "ms": 4176
+      "ms": 4112
     },
     {
-      "id": "agent-verification",
-      "file": "agent-verification.wav",
-      "speaker": "agent",
-      "text": "Hi Priya. Am I through to the broadband technical team?",
-      "ms": 3440
-    },
-    {
-      "id": "human-verification",
-      "file": "human-verification.wav",
+      "id": "human-phone",
+      "file": "human-phone.wav",
       "speaker": "human",
-      "text": "Yes, this is broadband technical.",
-      "ms": 2408
+      "text": "Yes, this is broadband technical. Can I have your registered mobile number, please?",
+      "ms": 5424
     },
     {
-      "id": "agent-brief",
-      "file": "agent-brief.wav",
-      "speaker": "agent",
-      "text": "I'm calling about a broadband outage. The complaint is AIRTEL-4821. Please run a line test and note a three day credit.",
-      "ms": 9080
+      "id": "human-what-issue",
+      "file": "human-what-issue.wav",
+      "speaker": "human",
+      "text": "Thank you. What is the exact issue?",
+      "ms": 2864
+    },
+    {
+      "id": "human-restart",
+      "file": "human-restart.wav",
+      "speaker": "human",
+      "text": "Have you tried restarting the router?",
+      "ms": 2008
+    },
+    {
+      "id": "human-visit",
+      "file": "human-visit.wav",
+      "speaker": "human",
+      "text": "I'll raise a complaint. The engineer can visit tomorrow between 10 and 12. Does that work?",
+      "ms": 5896
     },
     {
       "id": "human-outcome",
       "file": "human-outcome.wav",
       "speaker": "human",
-      "text": "The line test is done. Your complaint id is AIRTEL-4821. The engineer will visit by 29 November.",
-      "ms": 8616
+      "text": "The complaint id is AIRTEL-4821. The engineer will visit by 29 November.",
+      "ms": 6048
     },
     {
-      "id": "agent-close",
-      "file": "agent-close.wav",
-      "speaker": "agent",
-      "text": "Thank you, Priya.",
-      "ms": 1448
+      "id": "human-close",
+      "file": "human-close.wav",
+      "speaker": "human",
+      "text": "You're welcome.",
+      "ms": 904
     }
   ]
 }

@@ -3,19 +3,25 @@ use std::{
     time::{Duration, Instant},
 };
 
-use seedha_core::{fast_path, guard_decision, parse_menu, Decision, Menu};
+use chrono::{Days, Local, NaiveDate};
+use seedha_core::{
+    extract_outcome, fast_path, guard, guard_decision, parse_menu, Action, Decision, Field,
+    Guarded, Menu,
+};
 use serde::Deserialize;
 use tokio::time::sleep;
 
 use crate::{
     events::{AudioView, DemoEvent, OptionView},
-    model::{DecisionRequest, ModelClient},
+    model::{canned_reply, ConversationRequest, DecisionRequest, ModelClient},
     state::AppState,
+    tts,
 };
 
 const COMPANY: &str = "Airtel";
-const GOAL: &str = "reach broadband technical support and get a line test and a credit note";
-const PHONE: &str = "+91 98XXX XX210";
+const GOAL: &str =
+    "reach broadband technical support and get a line test and a credit note for a three-day outage";
+const REGISTERED_MOBILE: &str = "98123 45678";
 const COMPLAINT_ID: &str = "AIRTEL-4821";
 const PROMISED: &str = "29 Nov, 6 pm";
 const FOLLOW_UP: &str = "30 Nov, 11 am";
@@ -24,6 +30,39 @@ const CLIPS_JSON: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../assets/audio/clips.json"
 ));
+
+const FACTS: &[(&str, &str)] = &[
+    ("registered mobile", REGISTERED_MOBILE),
+    (
+        "issue",
+        "Airtel broadband has been down for three days, no internet since Tuesday",
+    ),
+    ("symptom", "the router shows a red light"),
+    (
+        "tried",
+        "restarted the router twice, the red light stays on",
+    ),
+    ("ask", "a line test and a credit note for the three days"),
+    ("call status", "speaking to Priya in broadband technical"),
+    (
+        "role",
+        "AI assistant calling on the customer's behalf; not the customer; do not claim to be human",
+    ),
+];
+
+const FIXED_CLIP_IDS: &[&str] = &[
+    "agent-disclosure",
+    "ivr-root",
+    "ivr-technical",
+    "hold",
+    "human-greeting",
+    "human-phone",
+    "human-what-issue",
+    "human-restart",
+    "human-visit",
+    "human-outcome",
+    "human-close",
+];
 
 const ROOT_OPTIONS: &[(char, &str)] = &[
     ('1', "new connections"),
@@ -75,6 +114,9 @@ impl Clips {
 
 pub async fn run_demo(state: AppState) {
     let clips = Clips::load();
+    for id in FIXED_CLIP_IDS {
+        clips.get(id);
+    }
 
     state
         .emit(DemoEvent::Started {
@@ -97,8 +139,8 @@ pub async fn run_demo(state: AppState) {
     open(&state, "care", "General care", "airtel:care", 900).await;
     pause(400).await;
 
-    // The recording leads with the disclosure and the technical IVR. The losing
-    // legs navigate between the technical menus, the way parallel dials would.
+    // The fixed clips cover the disclosure, the IVR, and Priya's questions.
+    // The assistant's turns are generated at runtime.
     speech(&state, "technical", clips.get("agent-disclosure")).await;
     audio_prompt(&state, "technical", clips.get("ivr-root"), ROOT_OPTIONS).await;
     navigate(
@@ -212,42 +254,87 @@ pub async fn run_demo(state: AppState) {
         })
         .await;
     pause(300).await;
+    reply(&state, &clips.get("human-greeting").text, None, &[], true).await;
 
-    speech(&state, "technical", clips.get("agent-verification")).await;
-    speech(&state, "technical", clips.get("human-verification")).await;
+    speech(&state, "technical", clips.get("human-phone")).await;
     state
         .emit(DemoEvent::Verified {
             leg: "technical".into(),
             department: "broadband technical".into(),
         })
         .await;
-    pause(300).await;
-
-    speech(&state, "technical", clips.get("agent-brief")).await;
     state
         .emit(DemoEvent::Bridged {
             leg: "technical".into(),
-            phone: PHONE.into(),
+            phone: REGISTERED_MOBILE.into(),
             brief: format!(
-                "Broadband technical. Complaint {COMPLAINT_ID}. Ask for a line test and a three day credit."
+                "Broadband technical. Registered mobile {REGISTERED_MOBILE}. Airtel broadband down three days. Router red light after two restarts. Ask for a line test and a three-day credit."
             ),
         })
         .await;
-    pause(400).await;
+    pause(300).await;
+    reply(&state, &clips.get("human-phone").text, None, &[], false).await;
+
+    speech(&state, "technical", clips.get("human-what-issue")).await;
+    reply(
+        &state,
+        &clips.get("human-what-issue").text,
+        None,
+        &[],
+        false,
+    )
+    .await;
+
+    speech(&state, "technical", clips.get("human-restart")).await;
+    reply(&state, &clips.get("human-restart").text, None, &[], false).await;
+
+    speech(&state, "technical", clips.get("human-visit")).await;
+    reply(&state, &clips.get("human-visit").text, None, &[], false).await;
 
     speech(&state, "technical", clips.get("human-outcome")).await;
+    let now = Local::now().date_naive();
+    let outcome = extract_outcome(&clips.get("human-outcome").text, now);
+    let complaint_id = outcome
+        .complaint_id
+        .clone()
+        .unwrap_or_else(|| COMPLAINT_ID.to_string());
+    let promised = outcome
+        .promised_at
+        .map(|date| format!("{}, 6 pm", date_label(date)))
+        .unwrap_or_else(|| PROMISED.to_string());
+    let follow_up = outcome
+        .promised_at
+        .and_then(|date| date.checked_add_days(Days::new(1)))
+        .map(|date| format!("{}, 11 am", date_label(date)))
+        .unwrap_or_else(|| FOLLOW_UP.to_string());
+    let visit = outcome
+        .promised_at
+        .map(date_label)
+        .unwrap_or_else(|| "29 November".to_string());
+
+    reply(
+        &state,
+        &clips.get("human-outcome").text,
+        Some(&complaint_id),
+        &[
+            ("complaint id", complaint_id.as_str()),
+            ("visit", visit.as_str()),
+        ],
+        false,
+    )
+    .await;
+
     state
         .emit(DemoEvent::Outcome {
-            complaint_id: COMPLAINT_ID.into(),
-            promised: PROMISED.into(),
-            follow_up: FOLLOW_UP.into(),
+            complaint_id,
+            promised,
+            follow_up,
             user_wait_s: 0,
             transfers: 0,
         })
         .await;
-    pause(400).await;
 
-    speech(&state, "technical", clips.get("agent-close")).await;
+    speech(&state, "technical", clips.get("human-close")).await;
     state
         .emit(DemoEvent::Cancelled {
             leg: "retention".into(),
@@ -261,6 +348,168 @@ pub async fn run_demo(state: AppState) {
         })
         .await;
     state.emit(DemoEvent::Finished).await;
+}
+
+fn facts() -> Vec<(String, String)> {
+    FACTS
+        .iter()
+        .map(|(key, value)| ((*key).to_string(), (*value).to_string()))
+        .collect()
+}
+
+async fn reply(
+    state: &AppState,
+    human_text: &str,
+    known_complaint: Option<&str>,
+    extra_facts: &[(&str, &str)],
+    first_reply: bool,
+) {
+    state
+        .emit(DemoEvent::Thinking {
+            leg: "technical".into(),
+            note: format!("Generating the assistant reply to: {human_text}"),
+        })
+        .await;
+
+    let mut request_facts = facts();
+    for (key, value) in extra_facts {
+        request_facts.push(((*key).to_string(), (*value).to_string()));
+    }
+
+    let request = ConversationRequest {
+        company: COMPANY.into(),
+        goal: GOAL.into(),
+        facts: request_facts.clone(),
+        human_text: human_text.into(),
+    };
+
+    let (text, source, latency_ms) = match state.model().converse(&request).await {
+        Ok(reply) => (reply.text, reply.source, reply.latency_ms),
+        Err(error) => {
+            tracing::warn!(%error, "conversation model failed, using the scripted fallback");
+            (canned_reply(human_text), "scripted".into(), 0)
+        }
+    };
+
+    let (text, source) = match guard_reply(&text, &request_facts, known_complaint, first_reply) {
+        Ok(()) => (text, source),
+        Err(reason) => {
+            tracing::warn!(%reason, %text, "guard rejected the generated reply");
+            (canned_reply(human_text), "guard".into())
+        }
+    };
+
+    let (url, ms) = match tts::synthesize(&text).await {
+        Some(audio) => (Some(audio.url), audio.ms),
+        None => (None, tts::estimate_ms(&text)),
+    };
+
+    state
+        .emit(DemoEvent::Speech {
+            leg: "technical".into(),
+            speaker: "agent".into(),
+            text,
+            url,
+            ms,
+            source,
+            latency_ms,
+        })
+        .await;
+
+    sleep(Duration::from_millis(ms) + GAP).await;
+}
+
+fn guard_reply(
+    text: &str,
+    facts: &[(String, String)],
+    known_complaint: Option<&str>,
+    first_reply: bool,
+) -> Result<(), String> {
+    let mut fact_map = BTreeMap::new();
+    for (key, value) in facts {
+        fact_map.insert(Field::Other(key.clone()), value.clone());
+    }
+    fact_map.insert(
+        Field::Other("registered_mobile_digits".into()),
+        REGISTERED_MOBILE.replace(' ', ""),
+    );
+    if let Some(id) = known_complaint {
+        fact_map.insert(Field::Other("complaint_id".into()), id.to_string());
+    }
+
+    match guard(
+        None,
+        Action::Say {
+            text: text.to_string(),
+        },
+        &fact_map,
+    ) {
+        Guarded::Allow(_) => {}
+        Guarded::Reject(reason) => return Err(reason.to_string()),
+    }
+
+    let lower = text.to_lowercase();
+    for phrase in [
+        "i will make sure",
+        "we will make sure",
+        "i'll make sure",
+        "we'll make sure",
+    ] {
+        if lower.contains(phrase) {
+            return Err(format!("promise phrase: {phrase}"));
+        }
+    }
+
+    for phrase in [
+        "this is broadband technical",
+        "i am priya",
+        "i'm priya",
+        "i am from broadband technical",
+        "i'm from broadband technical",
+    ] {
+        if lower.contains(phrase) {
+            return Err(format!(
+                "assistant claimed to be the human or the team: {phrase}"
+            ));
+        }
+    }
+
+    if !first_reply && lower.contains("broadband technical team") && text.contains('?') {
+        return Err("department question after Priya confirmed it".into());
+    }
+
+    if let Some(token) = complaint_token(text) {
+        match known_complaint {
+            Some(id) if token.eq_ignore_ascii_case(id) => {}
+            Some(_) => return Err(format!("invented complaint id: {token}")),
+            None => return Err(format!("complaint id before the human gave one: {token}")),
+        }
+    }
+
+    if known_complaint.is_none() && lower.contains("complaint") {
+        if let Some(run) = text
+            .split(|ch: char| !ch.is_ascii_digit())
+            .find(|run| run.len() >= 3)
+        {
+            return Err(format!("complaint number before the human gave one: {run}"));
+        }
+    }
+
+    Ok(())
+}
+
+fn complaint_token(text: &str) -> Option<String> {
+    text.split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '-' || ch == '/'))
+        .find(|token| {
+            let digits = token.chars().filter(|ch| ch.is_ascii_digit()).count();
+            let letters = token.chars().any(|ch| ch.is_ascii_alphabetic());
+            letters && digits >= 3
+        })
+        .map(str::to_string)
+}
+
+fn date_label(date: NaiveDate) -> String {
+    date.format("%-d %b").to_string()
 }
 
 struct Picked {
@@ -456,7 +705,7 @@ async fn audio_prompt(state: &AppState, leg: &str, clip: &Clip, options: &[(char
         &clip.text,
         options,
         Some(AudioView {
-            file: clip.file.clone(),
+            url: format!("/audio/{}", clip.file),
             ms: clip.ms,
         }),
     )
@@ -501,8 +750,10 @@ async fn speech(state: &AppState, leg: &str, clip: &Clip) {
             leg: leg.into(),
             speaker: clip.speaker.clone(),
             text: clip.text.clone(),
-            file: clip.file.clone(),
+            url: Some(format!("/audio/{}", clip.file)),
             ms: clip.ms,
+            source: "recorded".into(),
+            latency_ms: 0,
         })
         .await;
     clip_gap(clip).await;
@@ -548,12 +799,33 @@ mod tests {
     fn every_recorded_clip_has_a_file_and_a_positive_duration() {
         let clips = Clips::load();
 
-        assert_eq!(clips.by_id.len(), 10);
+        assert_eq!(clips.by_id.len(), FIXED_CLIP_IDS.len());
 
         for clip in clips.by_id.values() {
             let path = audio_dir().join(&clip.file);
             assert!(path.is_file(), "missing clip file {}", path.display());
             assert!(clip.ms > 0, "clip {} has no duration", clip.id);
+        }
+    }
+
+    #[test]
+    fn the_clip_book_is_the_fixed_set_without_assistant_recordings() {
+        let clips = Clips::load();
+
+        for id in FIXED_CLIP_IDS {
+            assert!(clips.by_id.contains_key(*id), "missing fixed clip {id}");
+        }
+
+        for removed in [
+            "agent-verification",
+            "human-verification",
+            "agent-brief",
+            "agent-close",
+        ] {
+            assert!(
+                !clips.by_id.contains_key(removed),
+                "removed assistant clip {removed} is still listed"
+            );
         }
     }
 
@@ -585,5 +857,62 @@ mod tests {
         assert_eq!(choice.source, "fast path");
         assert_eq!(choice.confidence, 1.0);
         assert_eq!(choice.assessment, "fast path: technical support");
+    }
+
+    #[test]
+    fn the_guard_rejects_an_invented_long_number_and_a_promise() {
+        let facts = facts();
+
+        assert!(guard_reply("The reference is 9988776655.", &facts, None, false).is_err());
+        assert!(guard_reply(
+            "I promise the engineer will visit tomorrow.",
+            &facts,
+            None,
+            false
+        )
+        .is_err());
+        assert!(guard_reply("Your OTP is 482913.", &facts, None, false).is_err());
+        assert!(guard_reply(
+            "Yes, this is broadband technical. My mobile is 98123 45678.",
+            &facts,
+            None,
+            false
+        )
+        .is_err());
+        assert!(guard_reply(
+            "Airtel broadband is down. Is this the broadband technical team?",
+            &facts,
+            None,
+            false
+        )
+        .is_err());
+        assert!(guard_reply(
+            "I am calling about an outage. Is this the broadband technical team?",
+            &facts,
+            None,
+            true
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn the_guard_allows_the_registered_mobile_and_a_known_complaint_id() {
+        let facts = facts();
+
+        assert!(guard_reply(
+            "The registered mobile number is 98123 45678.",
+            &facts,
+            None,
+            false
+        )
+        .is_ok());
+        assert!(guard_reply("The complaint id is AIRTEL-4821.", &facts, None, false).is_err());
+        assert!(guard_reply(
+            "The complaint id is AIRTEL-4821.",
+            &facts,
+            Some("AIRTEL-4821"),
+            false
+        )
+        .is_ok());
     }
 }

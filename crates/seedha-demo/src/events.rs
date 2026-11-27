@@ -44,8 +44,11 @@ pub enum DemoEvent {
         leg: String,
         speaker: String,
         text: String,
-        file: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        url: Option<String>,
         ms: u64,
+        source: String,
+        latency_ms: u32,
     },
     Human {
         leg: String,
@@ -76,7 +79,7 @@ pub enum DemoEvent {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct AudioView {
-    pub file: String,
+    pub url: String,
     pub ms: u64,
 }
 

@@ -1,12 +1,13 @@
 ﻿{
-    "agent-disclosure":  "This call is assisted by Seatar. The assistant is not a human.",
+    "agent-disclosure":  "This call is assisted by Seatha. The assistant is not a human.",
     "ivr-root":  "Thank you for calling the C2 Test Line. For new connections, press 1. For existing services, press 2. For billing, press 3.",
-    "ivr-technical":  "For sales, press one. For technical support, press two. For cal changes, press three.",
+    "ivr-technical":  "For sales, press one. For technical support, press two. For account changes, press three.",
     "hold":  "Your call is important to us. Please continue to hold.",
     "human-greeting":  "Hello, this is Priya from Broadband Technical. How can I help?",
-    "agent-verification":  "Hi Priya, I\u0027m Matthew to the broadband technical team.",
-    "human-verification":  "Yes, this is broadband technical.",
-    "agent-brief":  "I\u0027m calling about a broadband outage. The complaint is 84,821. Please run a line test and note a three-day credit.",
-    "human-outcome":  "A line test is done. Your complaint ID is ERTL four thousand eight hundred twenty-one. The engineer will visit by twenty-nine November.",
-    "agent-close":  "Thank you, Priya."
+    "human-phone":  "Yes, this is Broadband Technical. Can I have your registered mobile number, please?",
+    "human-what-issue":  "Thank you. What is the exact issue?",
+    "human-restart":  "Have you tried restarting the router?",
+    "human-visit":  "I\u0027ll raise a complaint. The engineer can visit tomorrow between ten and twelve. Does that work?",
+    "human-outcome":  "The complaint ID is ERD 4821. The engineer will visit by 29 November.",
+    "human-close":  "You\u0027re welcome."
 }

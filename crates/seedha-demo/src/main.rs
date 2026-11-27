@@ -2,6 +2,7 @@ mod events;
 mod model;
 mod script;
 mod state;
+mod tts;
 
 use std::{convert::Infallible, path::PathBuf, sync::Arc};
 
@@ -52,6 +53,7 @@ async fn main() {
     let app = Router::new()
         .route("/", get(index))
         .route("/audio/{file}", get(audio))
+        .route("/audio/generated/{file}", get(generated_audio))
         .route("/api/health", get(health))
         .route("/api/state", get(current_state))
         .route("/api/events", get(event_stream))
@@ -77,10 +79,22 @@ async fn audio(Path(file): Path<String>) -> Response {
         return StatusCode::NOT_FOUND.into_response();
     }
 
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../assets/audio")
-        .join(&file);
+    serve_wav(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/audio")
+            .join(&file),
+    )
+}
 
+async fn generated_audio(Path(file): Path<String>) -> Response {
+    if !safe_generated_name(&file) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+
+    serve_wav(tts::generated_dir().join(&file))
+}
+
+fn serve_wav(path: PathBuf) -> Response {
     match std::fs::read(path) {
         Ok(bytes) => ([(header::CONTENT_TYPE, "audio/wav")], bytes).into_response(),
         Err(_) => StatusCode::NOT_FOUND.into_response(),
@@ -93,6 +107,10 @@ fn safe_audio_name(name: &str) -> bool {
         && name
             .chars()
             .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '.')
+}
+
+fn safe_generated_name(name: &str) -> bool {
+    name.starts_with("reply-") && safe_audio_name(name)
 }
 
 #[derive(Serialize)]
@@ -177,7 +195,7 @@ async fn reset(State(state): State<AppState>) -> StatusCode {
 
 #[cfg(test)]
 mod tests {
-    use super::safe_audio_name;
+    use super::{safe_audio_name, safe_generated_name};
 
     #[test]
     fn audio_names_are_flat_wav_files() {
@@ -185,5 +203,16 @@ mod tests {
         assert!(!safe_audio_name("../x.wav"));
         assert!(!safe_audio_name("a/b.wav"));
         assert!(!safe_audio_name("x.txt"));
+    }
+
+    #[test]
+    fn generated_names_are_flat_reply_wav_files() {
+        assert!(safe_generated_name(
+            "reply-2f1c9b1e-6a1a-4b7e-9a2d-3c4e5f6a7b8c.wav"
+        ));
+        assert!(!safe_generated_name("../x.wav"));
+        assert!(!safe_generated_name("a/b.wav"));
+        assert!(!safe_generated_name("x.wav"));
+        assert!(!safe_generated_name("reply-.txt"));
     }
 }

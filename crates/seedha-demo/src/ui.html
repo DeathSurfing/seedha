@@ -135,7 +135,11 @@
   .turn.ivr .who { color: var(--blue); }
   .turn.agent .who { color: var(--green); }
   .turn.human .who { color: var(--priya); }
+  .turn .said { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
   .turn p { margin: 0; font-size: 12.5px; line-height: 1.5; color: #c9d1d9; overflow-wrap: anywhere; }
+  .origin { font-family: var(--mono); font-size: 9px; letter-spacing: 0.05em; }
+  .origin.model { color: var(--blue); }
+  .origin.fallback { color: var(--dim); }
   @keyframes slide { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
 
   .outcome {
@@ -192,7 +196,7 @@
 <body>
 <div class="app">
   <header>
-    <div class="brand">SEEDHA<span>.</span><small>RECORDED</small></div>
+    <div class="brand">SEEDHA<span>.</span><small>LOCAL</small></div>
     <div class="request">
       <div class="company" id="company">Airtel broadband</div>
       <div class="issue" id="issue">Broadband outage, 3 days</div>
@@ -204,10 +208,10 @@
     <button id="reset" class="ghost">Reset</button>
   </header>
 
-  <section class="audio-bar" aria-label="Recorded call audio">
+  <section class="audio-bar" aria-label="Call audio">
     <div class="recording">
-      <span class="rec-badge" title="Recorded test IVR. No live call is placed.">Recorded test IVR</span>
-      <span class="rec-note">No live call is placed. Audio follows the broadband technical leg.</span>
+      <span class="rec-badge" title="No live call is placed.">Test IVR + generated replies</span>
+      <span class="rec-note">No live call is placed. Priya's questions are recorded test IVR. The assistant's replies are generated locally by llama.cpp and spoken with Piper.</span>
     </div>
     <div class="now">
       <div class="now-top">
@@ -238,7 +242,7 @@
       <div class="top"><span class="dot"></span><span class="dept" id="dept-technical">Broadband technical</span><span class="badge" id="badge-technical">idle</span></div>
       <div class="detail" id="detail-technical">Waiting to dial.</div>
       <div class="timer" id="timer-technical">--:--</div>
-      <div class="sub" id="sub-technical">airtel:bb-tech &middot; recorded audio</div>
+      <div class="sub" id="sub-technical">airtel:bb-tech &middot; test line + generated replies</div>
     </article>
     <article class="leg" id="leg-care" data-state="idle">
       <div class="top"><span class="dot"></span><span class="dept" id="dept-care">General care</span><span class="badge" id="badge-care">idle</span></div>
@@ -251,7 +255,7 @@
   <section class="bottom">
     <div class="panel">
       <h2>Agent belief</h2>
-      <div class="assessment" id="assessment">Press Start. The recorded call is the broadband technical leg.</div>
+      <div class="assessment" id="assessment">Press Start. The assistant navigates the call and generates its replies.</div>
       <ul class="plan" id="plan"></ul>
       <div class="action">
         <span class="key" id="key">-</span>
@@ -260,7 +264,7 @@
       </div>
     </div>
     <div class="panel transcript">
-      <div class="panel-head"><h2>Transcript</h2><span class="tag">recorded audio</span></div>
+      <div class="panel-head"><h2>Transcript</h2><span class="tag">local generation</span></div>
       <div class="turns" id="turns" role="log" aria-live="polite"></div>
     </div>
   </section>
@@ -364,16 +368,39 @@
     renderPath();
   }
 
-  function appendTurn(speaker, text) {
+  function originBadge(source, latencyMs) {
+    if (!source || source === "recorded") return "";
+    if (source === "scripted") return "scripted";
+    if (source === "guard") return "guard";
+    if (source.indexOf("llama.cpp") === 0) {
+      return "llama.cpp \u00b7 " + (latencyMs / 1000).toFixed(1) + " s";
+    }
+    return source + (latencyMs > 0 ? " \u00b7 " + (latencyMs / 1000).toFixed(1) + " s" : "");
+  }
+
+  function appendTurn(speaker, text, source, latencyMs) {
     const kind = SPEAKERS[speaker] ? speaker : "ivr";
     const row = document.createElement("div");
     row.className = "turn " + kind;
     const who = document.createElement("span");
     who.className = "who";
     who.textContent = SPEAKERS[kind];
+
+    const said = document.createElement("div");
+    said.className = "said";
     const body = document.createElement("p");
     body.textContent = text;
-    row.append(who, body);
+    said.append(body);
+
+    const badge = originBadge(source, latencyMs);
+    if (badge) {
+      const origin = document.createElement("span");
+      origin.className = "origin " + (source === "scripted" || source === "guard" ? "fallback" : "model");
+      origin.textContent = badge;
+      said.append(origin);
+    }
+
+    row.append(who, said);
 
     const turns = $("turns");
     const atBottom = turns.scrollHeight - turns.scrollTop - turns.clientHeight < 48;
@@ -396,11 +423,29 @@
     bar.style.width = "100%";
   }
 
-  function playClip(file, ms, speaker) {
-    lastClip = { file, ms, speaker };
+  function speakText(text, ms) {
+    if (muted || !window.speechSynthesis) {
+      $("audio-state").textContent = muted ? "muted" : "browser speech unavailable";
+      return;
+    }
+    speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = "en-IN";
+    utterance.rate = 0.98;
+    speechSynthesis.speak(utterance);
+    $("audio-state").textContent = "speaking locally";
+    startProgress(ms);
+  }
+
+  function playClip(url, ms, speaker, text) {
+    lastClip = { url, ms, speaker, text };
     $("replay").disabled = false;
-    $("clip").textContent = (SPEAKERS[speaker] || "IVR") + " \u00b7 " +
-      file.replace(/\.wav$/, "").replace(/^(agent|human|ivr)-/, "");
+    const name = !url
+      ? "browser speech"
+      : url.indexOf("/generated/") >= 0
+        ? "generated reply"
+        : url.split("/").pop().replace(/\.wav$/, "").replace(/^(agent|human|ivr)-/, "");
+    $("clip").textContent = (SPEAKERS[speaker] || "IVR") + " \u00b7 " + name;
     resetProgress();
 
     if (!audioArmed) {
@@ -408,7 +453,13 @@
       return;
     }
 
-    voice.src = "/audio/" + encodeURIComponent(file);
+    if (!url) {
+      speakText(text, ms);
+      return;
+    }
+
+    if (window.speechSynthesis) speechSynthesis.cancel();
+    voice.src = url;
     voice.currentTime = 0;
     voice.muted = muted;
     voice.play().then(() => {
@@ -429,7 +480,7 @@
       setLeg(leg, "idle", "idle", "Waiting to dial.");
       $("timer-" + leg).textContent = "--:--";
     });
-    setAgent("Press Start. The recorded call is the broadband technical leg.", [], "-", "idle", "");
+    setAgent("Press Start. The assistant navigates the call and generates its replies.", [], "-", "idle", "");
     optionsByLeg = {};
     pathSteps = [];
     renderPath();
@@ -438,6 +489,7 @@
     $("clip").textContent = "Silent until Start";
     $("audio-state").textContent = "ready";
     resetProgress();
+    if (window.speechSynthesis) speechSynthesis.cancel();
     voice.pause();
     voice.removeAttribute("src");
   }
@@ -454,7 +506,7 @@
 
       case "leg_opened":
         $("dept-" + event.leg).textContent = event.department;
-        $("sub-" + event.leg).textContent = event.channel + (event.leg === "technical" ? " \u00b7 recorded audio" : "");
+        $("sub-" + event.leg).textContent = event.channel + (event.leg === "technical" ? " \u00b7 test line + generated replies" : "");
         setLeg(event.leg, "navigating", "dialing", "Connecting to the IVR.");
         break;
 
@@ -462,8 +514,8 @@
         optionsByLeg[event.leg] = event.options || [];
         setLeg(event.leg, "navigating", "navigating", event.text);
         if (event.audio) {
-          appendTurn("ivr", event.text);
-          playClip(event.audio.file, event.audio.ms, "ivr");
+          appendTurn("ivr", event.text, "recorded", 0);
+          playClip(event.audio.url, event.audio.ms, "ivr", event.text);
         }
         break;
 
@@ -493,8 +545,20 @@
         break;
 
       case "speech":
-        appendTurn(event.speaker, event.text);
-        playClip(event.file, event.ms, event.speaker);
+        appendTurn(event.speaker, event.text, event.source, event.latency_ms);
+        if (event.speaker === "agent" && event.source !== "recorded") {
+          const guarded = event.source === "guard";
+          setAgent(
+            guarded
+              ? "The guard rejected the generated reply. The safe fallback was spoken."
+              : "The assistant reply was generated locally and spoken.",
+            [],
+            "AI",
+            originBadge(event.source, event.latency_ms),
+            ""
+          );
+        }
+        playClip(event.url || "", event.ms, event.speaker, event.text);
         break;
 
       case "human":
@@ -549,6 +613,7 @@
     voice.muted = muted;
     $("mute").textContent = muted ? "Unmute" : "Mute";
     $("mute").setAttribute("aria-pressed", String(muted));
+    if (muted && window.speechSynthesis) speechSynthesis.cancel();
     if (lastClip && !voice.paused) $("audio-state").textContent = muted ? "playing muted" : "playing";
   });
 
@@ -561,7 +626,7 @@
       $("mute").textContent = "Mute";
       $("mute").setAttribute("aria-pressed", "false");
     }
-    playClip(lastClip.file, lastClip.ms, lastClip.speaker);
+    playClip(lastClip.url, lastClip.ms, lastClip.speaker, lastClip.text);
   });
 
   voice.addEventListener("ended", () => {
