@@ -16,10 +16,15 @@ const FLUSH_INTERVAL: Duration = Duration::from_millis(250);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CallEventKind {
+    Answered,
+    Prompt,
+    Decision,
+    Action,
+    Hold,
     HumanDetected,
+    Verified,
     Ended,
     AudioWindow,
-    Action,
     LegState,
 }
 
@@ -35,6 +40,7 @@ impl CallEventKind {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CallEventRecord {
+    pub request_id: Uuid,
     pub leg_id: Uuid,
     pub at: DateTime<Utc>,
     pub kind: CallEventKind,
@@ -43,12 +49,14 @@ pub struct CallEventRecord {
 
 impl CallEventRecord {
     pub fn new(
+        request_id: Uuid,
         leg_id: Uuid,
         at: DateTime<Utc>,
         kind: CallEventKind,
         payload: serde_json::Value,
     ) -> Self {
         Self {
+            request_id,
             leg_id,
             at,
             kind,

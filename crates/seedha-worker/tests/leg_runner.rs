@@ -5,6 +5,8 @@ use seedha_adapters::speech::mock::MockSpeech;
 use seedha_adapters::telephony::mock::MockTelephony;
 use seedha_core::{CallBelief, Decision, EntryPoint, EscalationLevel, IssueKind, Menu};
 use seedha_worker::leg_runner::{LegOutcome, LegRunner};
+use seedha_worker::writer::{CallEventKind, CallEventRecord};
+use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -71,6 +73,7 @@ async fn the_runner_navigates_one_leg_to_a_human() {
 
     let outcome = LegRunner::new(
         Uuid::new_v4(),
+        Uuid::new_v4(),
         entry("b", "broadband technical"),
         telephony.clone(),
         Arc::new(MockSpeech::new()),
@@ -111,6 +114,7 @@ async fn a_repeated_menu_after_a_press_is_not_ignored() {
 
     let outcome = LegRunner::new(
         Uuid::new_v4(),
+        Uuid::new_v4(),
         entry("a", "broadband technical"),
         telephony.clone(),
         Arc::new(MockSpeech::new()),
@@ -124,4 +128,102 @@ async fn a_repeated_menu_after_a_press_is_not_ignored() {
 
     assert_eq!(telephony.pressed_digits(&leg), vec!['2', '0']);
     assert_eq!(model.prompts().len(), 1);
+}
+
+#[tokio::test]
+async fn the_runner_streams_ordered_events_to_the_request() {
+    let request_id = Uuid::new_v4();
+    let leg_id = Uuid::new_v4();
+    let telephony = Arc::new(
+        MockTelephony::from_jsonl("airtel-broadband-01", TRACE, 1_000.0).expect("valid trace"),
+    );
+    let (sender, mut receiver) = mpsc::unbounded_channel();
+
+    let outcome = LegRunner::new(
+        request_id,
+        leg_id,
+        entry("b", "broadband technical"),
+        telephony,
+        Arc::new(MockSpeech::new()),
+        Arc::new(ScriptedModel::default()),
+        CancellationToken::new(),
+    )
+    .with_events(sender)
+    .run()
+    .await;
+
+    assert!(matches!(outcome, LegOutcome::Human { .. }));
+
+    let mut records = Vec::new();
+    while let Ok(record) = receiver.try_recv() {
+        records.push(record);
+    }
+
+    let kinds: Vec<CallEventKind> = records.iter().map(|record| record.kind).collect();
+    assert_eq!(
+        &kinds[..5],
+        &[
+            CallEventKind::Answered,
+            CallEventKind::Prompt,
+            CallEventKind::Decision,
+            CallEventKind::Action,
+            CallEventKind::Hold,
+        ]
+    );
+    assert!(kinds.contains(&CallEventKind::HumanDetected));
+    assert!(kinds.contains(&CallEventKind::Verified));
+    assert!(!kinds.contains(&CallEventKind::Ended));
+    assert!(records.iter().all(|record| record.request_id == request_id));
+    assert!(records.iter().all(|record| record.leg_id == leg_id));
+
+    let human = records
+        .iter()
+        .find(|record| record.kind == CallEventKind::HumanDetected)
+        .expect("a human event");
+    assert_eq!(human.payload["department"], "broadband technical");
+    assert_eq!(human.payload["elapsed_s"], 90);
+    assert_eq!(
+        human.payload["transcript"],
+        "Yes, speaking. How can I help?"
+    );
+
+    let verified = records
+        .iter()
+        .find(|record| record.kind == CallEventKind::Verified)
+        .expect("a verified event");
+    assert_eq!(verified.payload["ok"], true);
+    assert_eq!(verified.payload["department"], "broadband technical");
+}
+
+#[tokio::test]
+async fn a_leg_that_never_reaches_a_human_ends_with_its_reason() {
+    let telephony = Arc::new(
+        MockTelephony::from_jsonl("airtel-broadband-01", TRACE, 1_000.0).expect("valid trace"),
+    );
+    let (sender, mut receiver) = mpsc::unbounded_channel();
+
+    let outcome = LegRunner::new(
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        entry("c", "general care"),
+        telephony,
+        Arc::new(MockSpeech::new()),
+        Arc::new(ScriptedModel::default()),
+        CancellationToken::new(),
+    )
+    .with_events(sender)
+    .run()
+    .await;
+
+    assert!(matches!(outcome, LegOutcome::Ended { reason: seedha_core::EndReason::NoHuman, .. }));
+
+    let mut records: Vec<CallEventRecord> = Vec::new();
+    while let Ok(record) = receiver.try_recv() {
+        records.push(record);
+    }
+
+    let last = records.last().expect("an ended record");
+    assert_eq!(last.kind, CallEventKind::Ended);
+    assert_eq!(last.payload["reason"], "no_human");
+    assert_eq!(last.payload["state"], "ended");
 }

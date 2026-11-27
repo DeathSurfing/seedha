@@ -6,7 +6,7 @@ use seedha_adapters::telephony::mock::MockTelephony;
 use seedha_adapters::telephony::{Telephony, TelephonyError};
 use seedha_core::{CallBelief, Decision, EntryPoint, EscalationLevel, IssueKind, Menu};
 use seedha_worker::leg_runner::LegOutcome;
-use seedha_worker::supervisor::supervise;
+use seedha_worker::supervisor::{supervise, LegSpec};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -54,17 +54,23 @@ async fn leg_b_wins_at_ninety_seconds_and_cancels_a_and_c() {
         MockTelephony::from_jsonl("airtel-broadband-01", TRACE, 1_000.0).expect("valid trace"),
     );
 
+    let legs = [
+        entry("a", "general care"),
+        entry("b", "broadband technical"),
+        entry("c", "general care"),
+    ]
+    .into_iter()
+    .map(|entry| LegSpec::new(Uuid::new_v4(), entry))
+    .collect();
+
     let result = supervise(
         Uuid::new_v4(),
-        vec![
-            entry("a", "general care"),
-            entry("b", "broadband technical"),
-            entry("c", "general care"),
-        ],
+        legs,
         telephony.clone(),
         Arc::new(MockSpeech::new()),
         Arc::new(ScriptedModel),
         CancellationToken::new(),
+        None,
     )
     .await;
 
