@@ -1,0 +1,12 @@
+﻿{
+    "agent-close":  "Thank you, Priya.",
+    "agent-disclosure":  "This call is assisted by CETA. The assistant is not a human.",
+    "human-outcome":  "The line test is done.\r\nYour complaint ID is Airtle 4821.\r\nThe Engineer will visit by 29 November.",
+    "human-verification":  "Yes, this is broadband technical.",
+    "agent-brief":  "I\u0027m calling about a broadband outage.\r\nThe complaint is Eirtle 4,821.\r\nPlease run a line test and note her three-day credit.",
+    "hold":  "Your call is important to us. Please continue to hold.",
+    "human-greeting":  "Hello, this is Priya from Broadband Technical. How can I help?",
+    "ivr-root":  "Thank you for calling the C to test the line.\r\nFor new connections, press 1.\r\nFor existing services, press 2.\r\nFor billing, press 3.",
+    "agent-verification":  "High Priya, a mite through to the broadband technical team.",
+    "ivr-technical":  "for sales, press 1, for technical support, press 2, for Cal changes, press 3."
+}

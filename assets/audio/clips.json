@@ -1,0 +1,75 @@
+{
+  "name": "controlled-test-ivr",
+  "clips": [
+    {
+      "id": "agent-disclosure",
+      "file": "agent-disclosure.wav",
+      "speaker": "agent",
+      "text": "This call is assisted by Seedha. The assistant is not a human.",
+      "ms": 4288
+    },
+    {
+      "id": "ivr-root",
+      "file": "ivr-root.wav",
+      "speaker": "ivr",
+      "text": "Thank you for calling the Seedha test line. For new connections, press 1. For existing services, press 2. For billing, press 3.",
+      "ms": 8567
+    },
+    {
+      "id": "ivr-technical",
+      "file": "ivr-technical.wav",
+      "speaker": "ivr",
+      "text": "For sales, press 1. For technical support, press 2. For account changes, press 3.",
+      "ms": 6196
+    },
+    {
+      "id": "hold",
+      "file": "hold.wav",
+      "speaker": "ivr",
+      "text": "Your call is important to us. Please continue to hold.",
+      "ms": 11262
+    },
+    {
+      "id": "human-greeting",
+      "file": "human-greeting.wav",
+      "speaker": "human",
+      "text": "Hello, this is Priya from broadband technical. How can I help?",
+      "ms": 4176
+    },
+    {
+      "id": "agent-verification",
+      "file": "agent-verification.wav",
+      "speaker": "agent",
+      "text": "Hi Priya. Am I through to the broadband technical team?",
+      "ms": 3440
+    },
+    {
+      "id": "human-verification",
+      "file": "human-verification.wav",
+      "speaker": "human",
+      "text": "Yes, this is broadband technical.",
+      "ms": 2408
+    },
+    {
+      "id": "agent-brief",
+      "file": "agent-brief.wav",
+      "speaker": "agent",
+      "text": "I'm calling about a broadband outage. The complaint is AIRTEL-4821. Please run a line test and note a three day credit.",
+      "ms": 9080
+    },
+    {
+      "id": "human-outcome",
+      "file": "human-outcome.wav",
+      "speaker": "human",
+      "text": "The line test is done. Your complaint id is AIRTEL-4821. The engineer will visit by 29 November.",
+      "ms": 8616
+    },
+    {
+      "id": "agent-close",
+      "file": "agent-close.wav",
+      "speaker": "agent",
+      "text": "Thank you, Priya.",
+      "ms": 1448
+    }
+  ]
+}
