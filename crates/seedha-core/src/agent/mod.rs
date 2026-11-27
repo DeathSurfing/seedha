@@ -11,6 +11,7 @@ use crate::menu::Menu;
 pub mod ask;
 pub mod belief;
 pub mod decision;
+pub mod eval;
 pub mod fast_path;
 pub mod guard;
 pub mod plan;
