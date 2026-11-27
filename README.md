@@ -6,10 +6,11 @@ The promise is not that the queue disappears. It is that you never sit in it, an
 
 ## Status
 
-The offline demo runs end to end with a live llama.cpp model, and falls back to a scripted model when llama.cpp is not running. 179 tests pass without a database. Five more Postgres integration tests run against a real database with `just test-db`.
+The offline demo runs end to end with a live llama.cpp model, and falls back to a scripted model when llama.cpp is not running. 194 tests pass without a database. Six more Postgres integration tests run against a real database with `just test-db`.
 
 - `seedha-core` has 154 passing tests across routing, menu parsing, the turn classifier, the leg state machine, the human detector, the call belief, the plan, the guard, the fast path, the ask registry, the brief, outcome extraction, and consent.
-- `seedha-adapters` and `seedha-worker` have 17 passing tests across the telephony and speech contracts, the leg runner, the supervisor, the event writer, and the trace replay. The replay reports 3 legs, 2 humans, first human at 90 s, one transfer, and zero wrong departments.
+- `seedha-adapters` and `seedha-worker` have 20 passing tests across the telephony and speech contracts, the leg runner, the supervisor, the event writer, and the trace replay. The replay reports 3 legs, 2 humans, first human at 90 s, one transfer, and zero wrong departments.
+- `seedha-api` has 12 passing tests. Nine are route integration tests: consent gating, request creation, the live request view, SSE resume, cancel, and graph list and update.
 - The core agent is pure. It owns the belief and returns a decision, a question, or done. The async model call stays in the worker.
 - `seedha-demo` has 8 passing tests. The model client speaks the OpenAI-compatible API, constrains the digit with a JSON schema, and still checks the digit against the menu before it acts.
 - The fast path fires on 38 of the 50 menu fixtures and never picks the wrong digit. The full model-backed eval lands with the worker.
@@ -94,7 +95,7 @@ Postgres 16 is part of the full stack. The schema, the Airtel seed graph, and th
 # one time: copy deploy/.env.example to deploy/.env and set POSTGRES_PASSWORD
 just db        # start Postgres 16 on localhost:5433
 just migrate   # apply migrations/0001 and 0002
-just test-db   # five Postgres integration tests
+just test-db   # six Postgres integration tests
 ```
 
 `just test-db` uses `TEST_DATABASE_URL`, then `DATABASE_URL`, then `postgres://seedha:seedha@localhost:5433/seedha`. Use `localhost`, not `127.0.0.1`; Podman's Windows port forward does not answer on the IPv4 loopback. For a direct run:
@@ -105,6 +106,21 @@ cargo test -p seedha-adapters --test store_ranking -- --ignored
 ```
 
 The database has seven tables plus `_sqlx_migrations`. The seed inserts Airtel and five broadband outage entry points across the front line, nodal, and appellate levels. Ranking reads the p50 wait from observations in the last 30 days where a human was reached, and falls back to `expected_wait_s` when there are none.
+
+## Run the API
+
+The API is the Postgres path. It owns the store, the supervisor, the event bus, and the live runtime in one process.
+
+```powershell
+$env:DATABASE_URL = "postgres://seedha:seedha@localhost:5433/seedha"
+$env:TELEPHONY = "mock"
+$env:MOCK_SPEED = "20"
+cargo run -p seedha-api
+```
+
+`POST /api/requests` takes a consent flag. The mock trace is pinned to the three seeded front-line channels. The SSE stream supports `Last-Event-ID`. The live view lands in phase 4B.
+
+The API emits `human_detected` with the target department. It does not claim the department is verified; that check is phase 5 and 6.
 
 ## What the demo shows
 

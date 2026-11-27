@@ -19,7 +19,7 @@ The business is per-call routing, not a cut of a refund. Start with Airtel broad
 - `seedha-core` has 154 tests across routing, menu parsing, the turn classifier, the leg state machine, the human detector, the call belief, the plan, the guard, the fast path, the ask registry, the brief, outcome extraction, consent, and the navigation eval.
 - `seedha-adapters` and `seedha-worker` have 20 tests across the mock telephony and speech contracts, the leg runner, the supervisor, the event writer, and the replay. The Airtel trace replays to 3 legs, 2 humans, first human at 90 s, one transfer, and zero wrong departments.
 - `seedha-demo` has 8 tests, serves a live view at `http://localhost:8080`, runs the whole Airtel call, and streams events over SSE.
-- `seedha-api` serves request intake, the live request view, SSE with `Last-Event-ID` resume, and the graph routes. It owns Postgres, the supervisor, the event bus, and the in-memory runtime. Its 9 integration tests use a fake store.
+- `seedha-api` serves request intake, the live request view, SSE with `Last-Event-ID` resume, and the graph routes. It owns Postgres, the supervisor, the event bus, and the in-memory runtime. It has 9 integration tests and 3 unit tests; the integration tests use a fake store.
 - Postgres has the seven-table schema, the Airtel seed with five broadband outage entry points, and a `PostgresStore` that ranks by the observed p50 wait. Six integration tests run with `just test-db`.
 - The demo was verified end to end on this PC with a live llama.cpp server and `Qwen3.5-4B-Q4_K_M`: 32 events, two strategist decisions (544 ms and 819 ms), a human, a verification, a bridge, and an outcome.
 - The model client speaks the OpenAI-compatible API at `/v1/chat/completions`, reads the loaded model from `/v1/models`, constrains the digit with a JSON schema, and falls back to the scripted model when llama.cpp is unreachable.
@@ -36,6 +36,7 @@ The business is per-call routing, not a cut of a refund. Start with Airtel broad
 - `seedha-api` has no live view yet. The root page says the live view lands in the next PR. Phase 4B wires the browser to the SSE stream.
 - The offline demo still does not use Postgres. Its events stay in memory. The API is the Postgres path.
 - The API does not persist call legs or call events in phase 4A. Live legs and the event history stay in memory; the writer is wired to the runner but not to Postgres.
+- The API emits `human_detected` only. It does not emit or claim `verified`; department verification is phase 5 and 6.
 - The full agent loop in `seedha-core` is not wired into `seedha-demo`. The demo calls the model directly and has its own scripted narrative.
 - The SSE endpoint replays history on every connection. A page refresh mid-demo can duplicate log lines. The visual state is still correct because `started` resets the UI.
 
@@ -205,8 +206,8 @@ seedha/
   crates/
     seedha-core/                  domain, routing, menu, leg machine, agent (154 tests)
     seedha-adapters/              telephony, speech, model, store, mock adapters, PostgresStore (5 DB tests)
-    seedha-api/                   request API, SSE, graph routes, runtime
-    seedha-worker/                leg runner, supervisor, writer, replay, migrate (17 adapter and worker tests)
+    seedha-api/                   request API, SSE, graph routes, runtime (12 tests)
+    seedha-worker/                leg runner, supervisor, writer, replay, migrate (20 adapter and worker tests)
     seedha-demo/                  the offline demo (8 tests)
       src/main.rs                 axum server, SSE, start and reset
       src/state.rs                in-memory event bus
