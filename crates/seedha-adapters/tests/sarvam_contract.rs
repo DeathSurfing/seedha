@@ -144,6 +144,27 @@ async fn an_empty_voice_uses_the_default_speaker() {
 }
 
 #[tokio::test]
+async fn pcm_audio_is_sent_in_a_wav_container() {
+    let http = Arc::new(FakeSarvamHttp::new(TRANSCRIBE_CASSETTE, SYNTHESIZE_BODY));
+    let speech = SarvamSpeech::with_http(config(), http.clone());
+    let pcm = vec![0x01, 0x00, 0x02, 0x00];
+    let mut audio = chunk();
+    audio.encoding = AudioEncoding::Pcm16Le;
+    audio.bytes = pcm.clone();
+
+    speech.transcribe(audio).await.expect("transcribe");
+
+    let sent = http.sent_transcribe().audio;
+    assert_eq!(&sent[..4], b"RIFF");
+    assert_eq!(&sent[8..12], b"WAVE");
+    assert_eq!(u32::from_le_bytes(sent[24..28].try_into().expect("rate")), 8_000);
+    assert_eq!(u16::from_le_bytes(sent[22..24].try_into().expect("channels")), 1);
+    assert_eq!(sent.len(), 44 + pcm.len());
+    assert_eq!(&sent[44..], pcm.as_slice());
+    assert_ne!(sent, pcm);
+}
+
+#[tokio::test]
 async fn a_response_without_audio_is_rejected() {
     let http = Arc::new(FakeSarvamHttp::new(TRANSCRIBE_CASSETTE, r#"{"audios":[]}"#));
     let speech = SarvamSpeech::with_http(config(), http);
