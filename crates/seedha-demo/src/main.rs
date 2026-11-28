@@ -246,5 +246,7 @@ mod tests {
         assert!(body.contains("id=\"start\""));
         assert!(body.contains("DEMO OUTCOME"));
         assert!(body.contains("body.result-open .orb-meta"));
+        assert!(body.contains("drawer-tool"));
+        assert!(body.contains("case \"tool\":"));
     }
 }
