@@ -62,7 +62,7 @@ just e2e
 
 `just e2e` runs `cargo test -p seedha-demo --test two_agent_e2e -- --ignored --nocapture`. The test is ignored by default, so `cargo test --workspace` does not need a model. It runs two independent message histories: the prober, an AI assistant calling Airtel support for a customer, and Priya, an Airtel AI support agent. Each side sees its own previous lines as `assistant` and the other side's lines as `user`. Neither side is scripted and there is no fallback. If the model is down, the test fails.
 
-The test asserts that the prober opens by asking whether it is speaking with an AI or a human, that Priya discloses she is an AI assistant, and that Priya either gives `AIRTEL-4821` or offers a human transfer. It fails if Priya gives the complaint ID before the prober agrees to the visit, if she ever claims to be human, or if the call runs past eight prober turns. On start it reads `/v1/models` and rejects a missing alias, the 9B, and any inkling or looped-transformer name (`inkling`, `loop`, `looped`, `ouro`, `huginn`, `rwkv`).
+The test asserts that the prober opens by asking whether it is speaking with an AI or a human, that Priya asks for the registered mobile and the prober gives it, that Priya discloses she is an AI assistant, and that Priya either gives `AIRTEL-4821` or offers a human transfer. It fails if Priya gives the complaint ID before the prober agrees to the visit, if she ever claims to be human, or if the call runs past eight prober turns. On start it reads `/v1/models` and rejects a missing alias, the 9B, and any inkling or looped-transformer name (`inkling`, `loop`, `looped`, `ouro`, `huginn`, `rwkv`).
 
 ### Start the app
 
