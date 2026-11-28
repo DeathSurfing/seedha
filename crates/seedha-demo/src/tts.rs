@@ -9,10 +9,10 @@ use std::{
 
 use serde_json::json;
 
-const ORPHEUS_DEFAULT_URL: &str = "http://127.0.0.1:11500";
-const ORPHEUS_TIMEOUT: Duration = Duration::from_secs(180);
+const TTS_DEFAULT_URL: &str = "http://127.0.0.1:11500";
+const TTS_TIMEOUT: Duration = Duration::from_secs(180);
 
-/// The tags Orpheus performs as sound. Anything else is left alone.
+/// The tags Orpheus performs as sound. Chatterbox strips them instead. Anything else is left alone.
 const EXPRESSION_TAGS: &[&str] = &[
     "sigh", "chuckle", "laugh", "gasp", "cough", "sniffle", "groan", "yawn",
 ];
@@ -38,7 +38,7 @@ impl Voice {
         }
     }
 
-    fn orpheus_voice(self) -> &'static str {
+    fn sidecar_voice(self) -> &'static str {
         match self {
             Self::Danny => "dan",
             Self::Kathleen => "tara",
@@ -55,9 +55,17 @@ pub fn generated_dir() -> PathBuf {
     std::env::temp_dir().join("seedha-tts")
 }
 
-/// Orpheus first, Piper when the sidecar is down or returns something unusable.
+/// `TTS_URL` points the demo at a sidecar. `ORPHEUS_TTS_URL` is the earlier name
+/// and still works for the optional Orpheus mode.
+fn tts_url() -> String {
+    std::env::var("TTS_URL")
+        .or_else(|_| std::env::var("ORPHEUS_TTS_URL"))
+        .unwrap_or_else(|_| TTS_DEFAULT_URL.to_string())
+}
+
+/// The TTS sidecar first, Piper when it is down or returns something unusable.
 pub async fn synthesize(text: &str, voice: Voice) -> Option<GeneratedAudio> {
-    if let Some(audio) = synthesize_orpheus(text, voice).await {
+    if let Some(audio) = synthesize_sidecar(text, voice).await {
         return Some(audio);
     }
 
@@ -68,24 +76,19 @@ pub async fn synthesize(text: &str, voice: Voice) -> Option<GeneratedAudio> {
         .flatten()
 }
 
-fn orpheus_client() -> Option<&'static reqwest::Client> {
+fn sidecar_client() -> Option<&'static reqwest::Client> {
     static CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
     CLIENT
-        .get_or_init(|| {
-            reqwest::Client::builder()
-                .timeout(ORPHEUS_TIMEOUT)
-                .build()
-                .ok()
-        })
+        .get_or_init(|| reqwest::Client::builder().timeout(TTS_TIMEOUT).build().ok())
         .as_ref()
 }
 
-async fn synthesize_orpheus(text: &str, voice: Voice) -> Option<GeneratedAudio> {
-    let base = std::env::var("ORPHEUS_TTS_URL").unwrap_or_else(|_| ORPHEUS_DEFAULT_URL.to_string());
+async fn synthesize_sidecar(text: &str, voice: Voice) -> Option<GeneratedAudio> {
+    let base = tts_url();
     let url = format!("{}/tts", base.trim_end_matches('/'));
-    let client = orpheus_client()?;
+    let client = sidecar_client()?;
     let spoken = spoken_form(text);
-    let voice_name = voice.orpheus_voice();
+    let voice_name = voice.sidecar_voice();
 
     let response = match client
         .post(&url)
@@ -95,7 +98,7 @@ async fn synthesize_orpheus(text: &str, voice: Voice) -> Option<GeneratedAudio> 
     {
         Ok(response) => response,
         Err(error) => {
-            tracing::warn!(%error, %url, "orpheus unreachable, falling back to piper");
+            tracing::warn!(%error, %url, "tts sidecar unreachable, falling back to piper");
             return None;
         }
     };
@@ -103,20 +106,20 @@ async fn synthesize_orpheus(text: &str, voice: Voice) -> Option<GeneratedAudio> 
     let status = response.status();
     if !status.is_success() {
         let body = response.text().await.unwrap_or_default();
-        tracing::warn!(%status, %body, %url, "orpheus rejected the request, falling back to piper");
+        tracing::warn!(%status, %body, %url, "tts sidecar rejected the request, falling back to piper");
         return None;
     }
 
     let bytes = match response.bytes().await {
         Ok(bytes) => bytes,
         Err(error) => {
-            tracing::warn!(%error, "cannot read the orpheus wav, falling back to piper");
+            tracing::warn!(%error, "cannot read the sidecar wav, falling back to piper");
             return None;
         }
     };
 
     let Some(ms) = wav_duration_ms(&bytes).filter(|ms| *ms > 0) else {
-        tracing::warn!("orpheus returned an invalid wav, falling back to piper");
+        tracing::warn!("the sidecar returned an invalid wav, falling back to piper");
         return None;
     };
 
@@ -124,11 +127,11 @@ async fn synthesize_orpheus(text: &str, voice: Voice) -> Option<GeneratedAudio> 
     fs::create_dir_all(&dir).ok()?;
     let file = format!("reply-{}.wav", uuid::Uuid::new_v4());
     if let Err(error) = fs::write(dir.join(&file), &bytes) {
-        tracing::warn!(%error, "cannot write the orpheus wav, falling back to piper");
+        tracing::warn!(%error, "cannot write the sidecar wav, falling back to piper");
         return None;
     }
 
-    tracing::info!(voice = voice_name, ms, "orpheus tts");
+    tracing::info!(voice = voice_name, ms, "sidecar tts");
     Some(GeneratedAudio {
         url: format!("/audio/generated/{file}"),
         ms,
