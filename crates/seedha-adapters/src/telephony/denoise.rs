@@ -195,8 +195,8 @@ fn lowpass_taps() -> Vec<f32> {
             let n = index as f32 - delay;
             let angle = 2.0 * std::f32::consts::PI * cutoff * n;
             let sinc = if n == 0.0 { 1.0 } else { angle.sin() / angle };
-            let window = 0.54
-                - 0.46 * (2.0 * std::f32::consts::PI * index as f32 / (TAPS - 1) as f32).cos();
+            let window =
+                0.54 - 0.46 * (2.0 * std::f32::consts::PI * index as f32 / (TAPS - 1) as f32).cos();
             2.0 * cutoff * sinc * window
         })
         .collect();

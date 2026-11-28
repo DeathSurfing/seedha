@@ -103,11 +103,7 @@ struct UnusedModel;
 
 #[async_trait]
 impl ModelClient for UnusedModel {
-    async fn decide(
-        &self,
-        _: &CallBelief,
-        _: Option<&Menu>,
-    ) -> Result<Decision, ModelError> {
+    async fn decide(&self, _: &CallBelief, _: Option<&Menu>) -> Result<Decision, ModelError> {
         panic!("a human turn must not ask the model");
     }
 }
@@ -160,7 +156,10 @@ async fn the_runner_cleans_a_pcm_media_chunk_before_transcribing_it() {
     let telephony = Arc::new(TestTelephony::new());
     let speech = Arc::new(RecordingSpeech::default());
     let noisy = noise(8_000, 300.0);
-    let bytes: Vec<u8> = noisy.iter().flat_map(|sample| sample.to_le_bytes()).collect();
+    let bytes: Vec<u8> = noisy
+        .iter()
+        .flat_map(|sample| sample.to_le_bytes())
+        .collect();
 
     let runner = LegRunner::new(
         Uuid::new_v4(),
@@ -222,11 +221,7 @@ async fn the_runner_cleans_a_pcm_media_chunk_before_transcribing_it() {
     assert_eq!(chunk.at_ms, 500);
     assert_eq!(chunk.bytes.len(), bytes.len());
     assert_ne!(chunk.bytes, bytes, "the chunk must be cleaned");
-    assert!(
-        chunk.speech < 0.2,
-        "noise-only VAD was {:.3}",
-        chunk.speech
-    );
+    assert!(chunk.speech < 0.2, "noise-only VAD was {:.3}", chunk.speech);
     assert!(
         rms(&chunk.bytes) < rms(&bytes) * 0.5,
         "cleaned RMS {:.1} should be well under the noisy {:.1}",

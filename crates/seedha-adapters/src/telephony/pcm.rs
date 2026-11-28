@@ -71,8 +71,7 @@ pub fn parse_wav_pcm16(bytes: &[u8]) -> Option<WavPcm> {
                 }
                 let audio_format = u16::from_le_bytes(bytes[start..start + 2].try_into().ok()?);
                 let channels = u16::from_le_bytes(bytes[start + 2..start + 4].try_into().ok()?);
-                let sample_rate =
-                    u32::from_le_bytes(bytes[start + 4..start + 8].try_into().ok()?);
+                let sample_rate = u32::from_le_bytes(bytes[start + 4..start + 8].try_into().ok()?);
                 let bits = u16::from_le_bytes(bytes[start + 14..start + 16].try_into().ok()?);
                 format = Some((audio_format, channels, sample_rate, bits));
             }
@@ -172,7 +171,10 @@ mod tests {
 
     #[test]
     fn mulaw_decodes_the_complemented_extremes() {
-        assert_eq!(decode_mulaw(&[0xff, 0x7f, 0x80, 0x00]), vec![0, 0, 32_124, -32_124]);
+        assert_eq!(
+            decode_mulaw(&[0xff, 0x7f, 0x80, 0x00]),
+            vec![0, 0, 32_124, -32_124]
+        );
         assert_eq!(decode_mulaw(&[]), Vec::<i16>::new());
     }
 
@@ -196,11 +198,7 @@ mod tests {
             None
         );
 
-        let mut wav = chunk(
-            AudioEncoding::Pcm16Le,
-            encode_pcm16_le(&[1, 2, 3, 4]),
-        )
-        .wav_bytes();
+        let mut wav = chunk(AudioEncoding::Pcm16Le, encode_pcm16_le(&[1, 2, 3, 4])).wav_bytes();
         let header = u32::from_le_bytes(wav[4..8].try_into().expect("header size")) + 8;
         wav.truncate(header as usize - 1);
         assert_eq!(parse_wav_pcm16(&wav), None);

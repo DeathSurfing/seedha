@@ -66,10 +66,7 @@ fn rms(samples: &[i16]) -> f64 {
 }
 
 fn frame_rms(samples: &[i16]) -> Vec<f64> {
-    samples
-        .chunks_exact(80)
-        .map(rms)
-        .collect()
+    samples.chunks_exact(80).map(rms).collect()
 }
 
 fn frame_db(samples: &[i16], clean: &[i16], quiet: bool) -> f64 {
@@ -77,7 +74,13 @@ fn frame_db(samples: &[i16], clean: &[i16], quiet: bool) -> f64 {
     let powers: Vec<f64> = frame_rms(samples)
         .into_iter()
         .zip(clean)
-        .filter(|(_, clean)| if quiet { *clean < 1_000.0 } else { *clean > 4_000.0 })
+        .filter(|(_, clean)| {
+            if quiet {
+                *clean < 1_000.0
+            } else {
+                *clean > 4_000.0
+            }
+        })
         .map(|(frame, _)| frame * frame)
         .collect();
 
@@ -163,8 +166,7 @@ fn the_vad_separates_a_noisy_utterance_from_plain_noise() {
         .collect();
     let mut denoiser = Denoiser::new();
 
-    let (_, speech_activity): (AudioChunk, Activity) =
-        denoiser.process(pcm_chunk(&speech, 0));
+    let (_, speech_activity): (AudioChunk, Activity) = denoiser.process(pcm_chunk(&speech, 0));
     let (_, noise_activity) = denoiser.process(pcm_chunk(&only_noise, 0));
 
     println!(
