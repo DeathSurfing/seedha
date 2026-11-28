@@ -46,15 +46,17 @@ The model handles the semantic gap. The parser handles the grammar. Together the
 
 ## The pipeline
 
+Current state: only the denoise and Sarvam request shaping are built. `Denoiser::process` handles 8 kHz mono PCM16, mu-law, and PCM16 WAV with RNNoise at 48 kHz; text chunks pass through. The Twilio media path, the 800 to 1200 ms buffering, and a turn-level segmenter are not built, and the demo has no inbound PCM. The mock trace supplies transcript text plus fixture `speech` and `music` levels.
+
 ### 1. Capture
 
-Twilio Media Streams send 8 kHz mulaw frames over a WebSocket. The worker buffers 800 to 1200 ms and forwards the chunk to Sarvam Saaras v4 in `codemix` mode. The REST endpoint accepts up to 30 seconds per request, so a rolling chunk is safe. Move to the streaming WebSocket if the turn latency exceeds 1.5 seconds.
+Twilio Media Streams would send 8 kHz mulaw frames over a WebSocket. The worker buffers 800 to 1200 ms and forwards the chunk to Sarvam Saaras v4 in `codemix` mode. The REST endpoint accepts up to 30 seconds per request, so a rolling chunk is safe. Move to the streaming WebSocket if the turn latency exceeds 1.5 seconds.
 
 Keep a 300 ms pre-roll so the first syllable is not clipped.
 
 ### 2. Segment
 
-An IVR prompt is a burst of speech followed by silence. Use a simple energy gate to find the end of the prompt, then send one chunk rather than streaming every frame. This cuts ASR cost and makes the transcript stable before the model sees it.
+An IVR prompt is a burst of speech followed by silence. The implemented inbound stage uses RNNoise's per-frame VAD as the chunk's speech level (90th percentile), so a noisy line does not look like speech and the turn classifier sees a cleaned level. A turn-level gate that finds the end of the prompt is not built; the mock trace already supplies one media chunk per utterance.
 
 If the audio is continuous and has no speech, classify it as hold music and do not call the model.
 
@@ -257,7 +259,7 @@ Do not build the model loop before the DTMF spike passes. The model is useless i
 | Step | Budget | Notes |
 |---|---|---|
 | Media to worker | 50 ms | same region |
-| Chunk and VAD | 100 ms | 800 to 1200 ms buffer |
+| Chunk and VAD | 100 ms | 800 to 1200 ms buffer; the RNNoise VAD is in the worker, the live chunker is not built |
 | ASR | 400 ms | streaming partial, or REST |
 | Parse | 5 ms | pure Rust |
 | Model | 500 ms | p50, small model, cache on repeat |
