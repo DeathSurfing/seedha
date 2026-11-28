@@ -406,6 +406,8 @@ pub async fn run_demo(state: AppState, request: String) {
     state
         .emit(DemoEvent::Human {
             leg: "technical".into(),
+            name: "Priya".into(),
+            department: "broadband technical".into(),
             text: "Priya joined the broadband technical line.".into(),
         })
         .await;

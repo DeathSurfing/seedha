@@ -59,7 +59,16 @@ pub enum DemoEvent {
     },
     Human {
         leg: String,
+        name: String,
+        department: String,
         text: String,
+    },
+    Transfer {
+        from: String,
+        to: String,
+        department: String,
+        wait_s: u32,
+        note: String,
     },
     Verified {
         leg: String,
@@ -102,5 +111,54 @@ impl OptionView {
             digit: digit.to_string(),
             label: label.to_string(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_transfer_event_serializes_the_handoff() {
+        let event = DemoEvent::Transfer {
+            from: "Neha".into(),
+            to: "Priya".into(),
+            department: "broadband technical".into(),
+            wait_s: 30,
+            note: "Short hold.".into(),
+        };
+
+        assert_eq!(
+            serde_json::to_value(&event).expect("serializable"),
+            serde_json::json!({
+                "kind": "transfer",
+                "from": "Neha",
+                "to": "Priya",
+                "department": "broadband technical",
+                "wait_s": 30,
+                "note": "Short hold.",
+            })
+        );
+    }
+
+    #[test]
+    fn a_human_event_names_the_agent_and_department() {
+        let event = DemoEvent::Human {
+            leg: "technical".into(),
+            name: "Suresh".into(),
+            department: "billing and retention".into(),
+            text: "Suresh joined the billing line.".into(),
+        };
+
+        assert_eq!(
+            serde_json::to_value(&event).expect("serializable"),
+            serde_json::json!({
+                "kind": "human",
+                "leg": "technical",
+                "name": "Suresh",
+                "department": "billing and retention",
+                "text": "Suresh joined the billing line.",
+            })
+        );
     }
 }

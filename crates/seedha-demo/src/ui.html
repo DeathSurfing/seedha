@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="icon" href="data:," />
-<title>Seedha · two-agent call study</title>
+<title>Seedha · transfer call study</title>
 <style>
   :root {
     --bg: #04070c;
@@ -367,12 +367,12 @@
     --listen: #ffd9b0;
     --listen-glow: rgba(244, 163, 93, 0.5);
   }
-  #priya-wrap[data-live="false"] .orb {
+  #care-wrap[data-live="false"] .orb {
     opacity: 0.12;
     filter: grayscale(0.7) brightness(0.5);
     transform: scale(0.78);
   }
-  #priya-wrap[data-live="false"] .orb-meta { opacity: 0.35; }
+  #care-wrap[data-live="false"] .orb-meta { opacity: 0.35; }
   .orb-field[data-active="ivr"] .orb { opacity: 0.38; filter: saturate(0.4) brightness(0.7); }
 
   .orb-meta {
@@ -380,7 +380,7 @@
     transition: opacity 320ms cubic-bezier(0.32, 0.72, 0, 1), visibility 320ms;
   }
   body.result-open .orb-meta { opacity: 0; visibility: hidden; }
-  body.result-open #priya-wrap .orb-meta { opacity: 0; }
+  body.result-open #care-wrap .orb-meta { opacity: 0; }
   .orb-name { font-family: var(--mono); font-size: 10px; letter-spacing: 0.22em; font-weight: 700; }
   .orb-role { font-family: var(--mono); font-size: 8.5px; letter-spacing: 0.04em; color: var(--dim); }
 
@@ -399,7 +399,7 @@
     transition: background 0.4s ease, width 0.4s ease;
   }
   .caption[data-speaker="agent"] { --accent: var(--cyan); }
-  .caption[data-speaker="human"] { --accent: var(--amber); }
+  .caption[data-speaker="human"], .caption[data-speaker="neha"], .caption[data-speaker="priya"], .caption[data-speaker="suresh"] { --accent: var(--amber); }
   .caption[data-speaker="ivr"] { --accent: #8fa4b5; }
   .sr-only {
     position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
@@ -433,7 +433,7 @@
   .history-item .who { font-size: 8px; letter-spacing: 0.12em; font-weight: 700; flex: none; }
   .history-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .history-item.agent .who { color: var(--cyan); }
-  .history-item.human .who { color: var(--amber); }
+  .history-item.human .who, .history-item.neha .who, .history-item.priya .who, .history-item.suresh .who { color: var(--amber); }
   .history-item.ivr .who { color: #8fa4b5; }
   @keyframes line-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 
@@ -518,12 +518,15 @@
   .drawer-turn { display: grid; grid-template-columns: 48px 1fr; gap: 8px; }
   .drawer-who { font-family: var(--mono); font-size: 8px; letter-spacing: 0.1em; font-weight: 700; padding-top: 2px; }
   .drawer-turn.agent .drawer-who { color: var(--cyan); }
-  .drawer-turn.human .drawer-who { color: var(--amber); }
+  .drawer-turn.human .drawer-who, .drawer-turn.neha .drawer-who, .drawer-turn.priya .drawer-who, .drawer-turn.suresh .drawer-who { color: var(--amber); }
   .drawer-turn.ivr .drawer-who { color: #8fa4b5; }
+  .drawer-turn.transfer { grid-template-columns: 64px 1fr; }
+  .drawer-turn.transfer .drawer-who { color: #c9b8ff; }
   .drawer-said { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
   .drawer-text { margin: 0; font-size: 12.5px; line-height: 1.5; color: #ccd8df; overflow-wrap: anywhere; }
   .drawer-badge { font-family: var(--mono); font-size: 8px; color: var(--dim); }
-  .drawer-turn.agent .drawer-badge, .drawer-turn.human .drawer-badge { color: var(--muted); }
+  .drawer-turn.agent .drawer-badge, .drawer-turn.human .drawer-badge,
+  .drawer-turn.neha .drawer-badge, .drawer-turn.priya .drawer-badge, .drawer-turn.suresh .drawer-badge { color: var(--muted); }
   .drawer-tool .drawer-who { color: var(--muted); }
   .drawer-tool-text {
     margin: 0; font-family: var(--mono); font-size: 10px; line-height: 1.5;
@@ -624,14 +627,14 @@
 
 <main class="stage" inert>
   <header class="topbar">
-    <div class="brand"><span class="brand-mark">SEEDHA</span><span class="brand-sub">two-agent call study</span></div>
+    <div class="brand"><span class="brand-mark">SEEDHA</span><span class="brand-sub">transfer call study</span></div>
     <div class="status-pill" id="status" data-tone="idle" role="status" aria-live="polite">
       <span class="status-dot"></span><span id="status-text">READY</span>
     </div>
     <div class="lines-chip" id="lines-chip">0 lines opened · 0 closed</div>
   </header>
 
-  <section class="orb-field" id="orb-field" data-active="none" aria-label="Two-agent call stage">
+  <section class="orb-field" id="orb-field" data-active="none" aria-label="Care call stage">
     <svg class="arc" id="arc" viewBox="0 0 1000 520" preserveAspectRatio="none" aria-hidden="true">
       <defs>
         <linearGradient id="arc-gradient" x1="0" y1="0" x2="1" y2="0">
@@ -656,14 +659,14 @@
       <div class="orb-meta"><span class="orb-name">ASSISTANT</span><span class="orb-role">caller's AI</span></div>
     </div>
 
-    <div class="orb-wrap" data-side="priya" id="priya-wrap" data-live="false">
+    <div class="orb-wrap" data-side="priya" id="care-wrap" data-live="false">
       <div class="orb orb-priya" id="orb-human" data-state="idle" role="img" aria-label="PRIYA idle" style="--level:0">
         <span class="orb-core"></span>
         <canvas class="orb-canvas" id="orb-canvas-human" aria-hidden="true"></canvas>
         <span class="orb-listen" aria-hidden="true"><i></i><i></i><i></i></span>
         <span class="orb-ring"></span>
       </div>
-      <div class="orb-meta"><span class="orb-name">PRIYA</span><span class="orb-role">Airtel broadband technical</span></div>
+      <div class="orb-meta"><span class="orb-name" id="orb-name-human">PRIYA</span><span class="orb-role" id="orb-role-human">Airtel broadband technical</span></div>
     </div>
 
     <div class="keypad" id="keypad" role="group" aria-label="IVR keypad" aria-hidden="true">
@@ -675,7 +678,7 @@
   <section class="caption" id="caption" data-speaker="none" aria-live="polite">
     <span id="caption-speaker" class="sr-only">STANDBY</span>
     <span id="caption-source" class="sr-only">no live call</span>
-    <p id="caption-text">Describe the request, then connect the agent. The IVR and hold are recorded; the care agent and the assistant are generated locally.</p>
+    <p id="caption-text">Describe the request, then connect the agent. The IVR and hold are recorded; the care agents and the assistant are generated locally.</p>
   </section>
 
   <section class="history" id="history" aria-label="Recent lines"></section>
@@ -685,7 +688,7 @@
       <button id="start" class="primary" aria-haspopup="dialog">Start</button>
       <button id="mute" class="ghost" aria-pressed="false">Mute</button>
     </div>
-    <p class="footer-note">Synthetic Airtel-style IVR and hold are recorded. The care agent and assistant are generated. No live call is placed.</p>
+    <p class="footer-note">Synthetic Airtel-style IVR and hold are recorded. The care agents and assistant are generated. No live call is placed.</p>
     <button id="transcript-button" class="ghost" aria-haspopup="dialog" aria-controls="drawer" aria-expanded="false">Transcript</button>
   </footer>
 </main>
@@ -718,7 +721,7 @@
     <span class="meta-chip" id="brief-chip">brief: waiting</span>
     <span class="meta-chip" id="request-chip">request: waiting</span>
   </div>
-  <p class="drawer-note">The care agent and the assistant are both generated locally. The IVR and hold audio are recorded. No live call is placed.</p>
+  <p class="drawer-note">The care agents and the assistant are both generated locally. The IVR and hold audio are recorded. No live call is placed.</p>
   <div class="drawer-path">
     <span class="drawer-label">Technical IVR path</span>
     <div class="crumbs" id="drawer-path-crumbs"><span class="crumb">Root</span></div>
@@ -731,8 +734,9 @@
 <script>
   const $ = (id) => document.getElementById(id);
   const voice = $("voice");
-  const SPEAKERS = { agent: "ASSISTANT", human: "PRIYA", ivr: "IVR" };
-  const SPEAKER_SHORT = { agent: "AI", human: "PRIYA", ivr: "IVR" };
+  const SPEAKERS = { agent: "ASSISTANT", neha: "NEHA", priya: "PRIYA", suresh: "SURESH", human: "PRIYA", ivr: "IVR" };
+  const SPEAKER_SHORT = { agent: "AI", neha: "NEHA", priya: "PRIYA", suresh: "SURESH", human: "PRIYA", ivr: "IVR" };
+  const CARE_SPEAKERS = new Set(["human", "neha", "priya", "suresh"]);
   const LEGS = ["retention", "technical", "care"];
   const KEYPAD_KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#"];
   const DTMF = {
@@ -764,6 +768,7 @@
   let pressedTimer = null;
   let intakeTrigger = null;
   let orbLineTimer = null;
+  let careName = "PRIYA";
 
   // Vanilla WebGL2 port of the React Bits Orb (MIT). The page has no React,
   // so the shader and CSS live here instead of behind a component wrapper.
@@ -1075,7 +1080,7 @@ void main() {
     const element = side === "agent" ? $("orb-agent") : $("orb-human");
     if (element.dataset.state !== state) {
       element.dataset.state = state;
-      element.setAttribute("aria-label", (side === "agent" ? "ASSISTANT" : "PRIYA") + " " + state);
+      element.setAttribute("aria-label", (side === "agent" ? "ASSISTANT" : careName) + " " + state);
     }
     if (orbs[side]) orbs[side].setState(state);
   }
@@ -1093,13 +1098,20 @@ void main() {
     $("lines-chip").textContent = linesOpened + " lines opened · " + linesClosed + " closed";
   }
 
-  function setPriyaLive(live) {
-    $("priya-wrap").dataset.live = String(live);
+  function setCareLive(live) {
+    $("care-wrap").dataset.live = String(live);
     if (!live) {
       setOrbState("human", "idle");
     } else if (activeSpeaker === "agent") {
       setOrbState("human", "listening");
     }
+  }
+
+  function setCareAgent(name, department) {
+    careName = String(name || "AGENT").toUpperCase();
+    $("orb-name-human").textContent = careName;
+    $("orb-role-human").textContent = department || "Airtel care";
+    $("orb-human").setAttribute("aria-label", careName + " " + $("orb-human").dataset.state);
   }
 
   function setActive(side) {
@@ -1109,13 +1121,16 @@ void main() {
     $("orb-human").style.setProperty("--level", "0");
     setOrbLevel("agent", 0);
     setOrbLevel("human", 0);
-    const priyaLive = $("priya-wrap").dataset.live === "true";
+    const careLive = $("care-wrap").dataset.live === "true";
     if (activeSpeaker === "agent") {
       setOrbState("agent", "speaking");
-      setOrbState("human", priyaLive ? "listening" : "idle");
+      setOrbState("human", careLive ? "listening" : "idle");
     } else if (activeSpeaker === "human") {
       setOrbState("human", "speaking");
       setOrbState("agent", "listening");
+    } else if (activeSpeaker === "hold") {
+      setOrbState("agent", "listening");
+      setOrbState("human", "idle");
     } else {
       setOrbState("agent", "idle");
       setOrbState("human", "idle");
@@ -1273,7 +1288,7 @@ void main() {
   }
 
   function appendTool(agent, name, args, result) {
-    const kind = agent === "PRIYA" ? "human" : "agent";
+    const kind = agent === "ASSISTANT" ? "agent" : agent.toLowerCase();
     const item = document.createElement("li");
     item.className = "drawer-turn drawer-tool " + kind;
     const who = document.createElement("span");
@@ -1286,6 +1301,31 @@ void main() {
     body.textContent = "TOOL " + name + " → " + result;
     body.title = args ? name + "(" + args + ")" : name;
     said.append(body);
+    item.append(who, said);
+
+    const list = $("drawer-turns");
+    if (list.querySelector(".drawer-empty")) list.innerHTML = "";
+    list.append(item);
+    list.scrollTop = list.scrollHeight;
+    list.classList.toggle("scrolled", list.scrollTop > 4);
+  }
+
+  function appendTransfer(event) {
+    const item = document.createElement("li");
+    item.className = "drawer-turn transfer";
+    const who = document.createElement("span");
+    who.className = "drawer-who";
+    who.textContent = "TRANSFER";
+    const said = document.createElement("div");
+    said.className = "drawer-said";
+    const body = document.createElement("p");
+    body.className = "drawer-text";
+    body.textContent = event.from + " \u2192 " + event.to + ", " + event.department + ", "
+      + event.wait_s + " s hold";
+    const note = document.createElement("span");
+    note.className = "drawer-badge";
+    note.textContent = event.note || "hold";
+    said.append(body, note);
     item.append(who, said);
 
     const list = $("drawer-turns");
@@ -1404,8 +1444,8 @@ void main() {
   function showLine(speaker, text, source, latency, url, ms) {
     appendTurn(speaker, text, source, latency);
     setCaption(speaker, text, source, latency);
-    const side = speaker === "human" ? "human" : speaker === "ivr" ? "ivr" : "agent";
-    if (side === "human") setPriyaLive(true);
+    const side = speaker === "agent" ? "agent" : speaker === "ivr" ? "ivr" : "human";
+    if (CARE_SPEAKERS.has(speaker)) setCareLive(true);
     setActive(side);
     if (side === "ivr") {
       setIvr(true);
@@ -1450,7 +1490,8 @@ void main() {
     voice.removeAttribute("src");
     setStatus("READY", "idle");
     setActive("none");
-    setPriyaLive(false);
+    setCareLive(false);
+    setCareAgent("PRIYA", "Airtel broadband technical");
     setIvr(false);
     hideKeypad();
     clearTimeout(pressedTimer);
@@ -1468,7 +1509,7 @@ void main() {
     $("caption").dataset.speaker = "none";
     $("caption-speaker").textContent = "STANDBY";
     $("caption-source").textContent = "no live call";
-    $("caption-text").textContent = "Describe the request, then connect the agent. The IVR and hold are recorded; the care agent and the assistant are generated locally.";
+    $("caption-text").textContent = "Describe the request, then connect the agent. The IVR and hold are recorded; the care agents and the assistant are generated locally.";
     $("history").innerHTML = "";
     $("drawer-turns").innerHTML = '<li class="drawer-empty">Press Start to open the call.</li>';
     $("drawer-turns").classList.remove("scrolled");
@@ -1644,9 +1685,21 @@ void main() {
 
       case "human":
         hideKeypad();
-        setPriyaLive(true);
         setIvr(false);
-        setStatus("PRIYA CONNECTED", "human");
+        setCareAgent(event.name, event.department);
+        setCareLive(true);
+        setActive("hold");
+        setStatus((event.name || "AGENT").toUpperCase() + " CONNECTED", "human");
+        break;
+
+      case "transfer":
+        hideKeypad();
+        setIvr(false);
+        setCareLive(false);
+        setActive("hold");
+        setArcFlowing(false);
+        setStatus("TRANSFERRING", "human");
+        appendTransfer(event);
         break;
 
       case "tool":
