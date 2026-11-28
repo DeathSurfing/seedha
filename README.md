@@ -175,7 +175,7 @@ detector tail is included.
 
 ### Verification
 
-- `cargo test --workspace` passes. The core has 138 tests; the protocol 4;
+- `cargo test --workspace` passes. The core has 139 tests; the protocol 4;
   the line 8; the two agents 5; the e2e 4; the adapters, worker, and API remain
   green. There are 8 ignored tests: seven Postgres and the live two-agent e2e.
 - `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all

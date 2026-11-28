@@ -68,13 +68,6 @@ def fetch(url: str, token: str | None = None, headers: dict | None = None) -> tu
         return error.code, error.read()
 
 
-def get_json(url: str) -> dict:
-    status, body = fetch(url)
-    if status != 200:
-        raise SystemExit(f"{url} returned {status}")
-    return json.loads(body)
-
-
 def post_json(url: str, payload: dict, headers: dict | None = None) -> int:
     request = urllib.request.Request(
         url,
@@ -91,8 +84,10 @@ def post_json(url: str, payload: dict, headers: dict | None = None) -> int:
 
 def net_connections(pid: int) -> list[dict]:
     command = (
-        f"Get-NetTCPConnection -OwningProcess {pid} -ErrorAction SilentlyContinue | "
-        "Select-Object State,RemoteAddress,RemotePort | ConvertTo-Json -Compress"
+        "Get-NetTCPConnection -OwningProcess "
+        + str(pid)
+        + " -ErrorAction SilentlyContinue | "
+        "Select-Object @{n='State';e={$_.State.ToString()}},LocalPort,RemoteAddress,RemotePort | ConvertTo-Json -Compress"
     )
     completed = subprocess.run(
         ["powershell", "-NoProfile", "-Command", command],
@@ -109,7 +104,7 @@ def net_connections(pid: int) -> list[dict]:
 
 
 def main() -> int:
-    state = get_json(f"{LINE}/api/state?token={TOKEN}")
+    state = json.loads((OUT / "state-390.json").read_text(encoding="utf-8-sig"))
     timeline = json.loads((OUT / "state-390-timeline.json").read_text(encoding="utf-8-sig"))
     line_log = timeline.get("line_log", [])
     log_text = json.dumps(line_log, ensure_ascii=False)
@@ -166,7 +161,7 @@ def main() -> int:
     add("zero near/far speech overlaps", not overlap, f"{len(overlap)} overlaps")
 
     # Auth boundaries.
-    caller_debug_state = get_json_status = fetch(
+    caller_debug_state = fetch(
         "http://127.0.0.1:8091/debug/state", headers={"x-debug-token": CALLER_DEBUG}
     )
     care_debug_state = fetch(
@@ -179,6 +174,7 @@ def main() -> int:
         "http://127.0.0.1:8091/debug/state", headers={"x-debug-token": CARE_DEBUG}
     )
     observer_with_agent = fetch(f"{LINE}/api/state?token={CALLER_DEBUG}")
+    observer_own = fetch(f"{LINE}/api/state?token={TOKEN}")
     unknown_with_agent_token = post_json(
         f"{LINE}/line/say?token={CALLER_DEBUG}",
         {"type": "care_next_line", "text": "the credit is approved"},
@@ -187,6 +183,7 @@ def main() -> int:
     add("care debug accepts its own token", care_debug_state[0] == 200, str(care_debug_state[0]))
     add("care debug refuses the caller token", care_with_caller[0] == 401, str(care_with_caller[0]))
     add("caller debug refuses the care token", caller_with_care[0] == 401, str(caller_with_care[0]))
+    add("observer state accepts the observer token", observer_own[0] == 200, str(observer_own[0]))
     add("observer state refuses an agent token", observer_with_agent[0] == 401, str(observer_with_agent[0]))
     add("line refuses an unknown event with an agent token", unknown_with_agent_token in (401, 422), str(unknown_with_agent_token))
 
@@ -194,7 +191,11 @@ def main() -> int:
     caller_pid = json.loads(caller_debug_state[1])["pid"]
     care_pid = json.loads(care_debug_state[1])["pid"]
     for name, pid in [("caller", caller_pid), ("care", care_pid)]:
-        connections = [item for item in net_connections(pid) if item.get("State") == "Established"]
+        connections = [
+            item
+            for item in net_connections(pid)
+            if item.get("State") == "Established" and item.get("LocalPort") not in (8091, 8092)
+        ]
         remote_ports = sorted({item.get("RemotePort") for item in connections if item.get("RemotePort")})
         bad = [port for port in remote_ports if port not in (8080, 11435, 11500)]
         add(f"{name} has no agent-to-agent connection", not bad, f"remote ports {remote_ports}")

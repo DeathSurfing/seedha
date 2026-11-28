@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """Run the demo dialogue N times and report the median realism score.
 
-Start the demo with the text-only knobs first:
+Start the line and the two agents with the text-only knobs first:
 
     $env:DEMO_NO_AUDIO = "1"
     $env:DEMO_HOLD_SCALE = "0"
-    cargo run -p seedha-demo
+    cargo run -p seedha-line
+    cargo run -p seedha-caller
+    cargo run -p seedha-care
 
 Then:
 
-    python tools/realism_run.py --runs 3
+    python tools/realism_run.py --runs 3 --token text-harness
 
 The runner posts /api/demo/start, waits for the finished event, saves the full
 /api/state JSON per run, and scores each transcript with realism_eval. Hold
