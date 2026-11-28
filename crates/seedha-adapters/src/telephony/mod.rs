@@ -8,6 +8,7 @@ use tokio::sync::broadcast;
 use uuid::Uuid;
 
 pub mod mock;
+pub mod pcm;
 pub mod trace;
 pub mod twilio;
 
