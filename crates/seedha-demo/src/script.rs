@@ -62,12 +62,24 @@ const FIXED_CLIP_IDS: &[&str] = &["agent-disclosure", "ivr-root", "ivr-technical
 const ROOT_OPTIONS: &[(char, &str)] = &[
     ('1', "new connections"),
     ('2', "existing services"),
-    ('3', "billing"),
+    ('3', "billing and payments"),
+    ('4', "recharge and plans"),
+    ('5', "broadband and internet"),
+    ('6', "DTH and TV"),
+    ('7', "complaint status"),
+    ('8', "change of address"),
+    ('9', "a human"),
 ];
 const TECHNICAL_OPTIONS: &[(char, &str)] = &[
-    ('1', "sales"),
-    ('2', "technical support"),
-    ('3', "account changes"),
+    ('1', "mobile services"),
+    ('2', "broadband technical support"),
+    ('3', "DTH and TV"),
+    ('4', "billing and payments"),
+    ('5', "new connection status"),
+    ('6', "complaint status"),
+    ('7', "change of address or plan"),
+    ('8', "a human"),
+    ('9', "repeat this menu"),
 ];
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1778,6 +1790,6 @@ mod tests {
         assert_eq!(choice.digit, '2');
         assert_eq!(choice.source, "fast path");
         assert_eq!(choice.confidence, 1.0);
-        assert_eq!(choice.assessment, "fast path: technical support");
+        assert_eq!(choice.assessment, "fast path: broadband technical support");
     }
 }

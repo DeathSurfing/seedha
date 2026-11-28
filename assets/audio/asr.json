@@ -1,6 +1,6 @@
 ﻿{
-    "agent-disclosure":  "This call is assisted by Seatha. The assistant is not a human.",
-    "ivr-root":  "Thank you for calling the C2 Test Line. For new connections, press 1. For existing services, press 2. For billing, press 3.",
-    "ivr-technical":  "For sales, press one. For technical support, press two. For account changes, press three.",
-    "hold":  "Your call is important to us. Please continue to hold."
+    "hold":  "Your call is important to us. Please continue to hold.",
+    "ivr-root":  "Thank you for calling Artil Broadband Support. For new connections, press 1. For existing services, press 2. For billing and payments, press 3. For recharge and plans, press 4. For broadband and internet, press 5. For DTH and TV, press 6. For complaint status, press 7. For change of address, press 8. To talk to a human, press 9.",
+    "ivr-technical":  "For mobile services, press 1. For broadband technical support, press 2. For DTH and TV, press 3. For billing and payments, press 4. For new connection status, press 5. For complaint status, press 6. For change of address or plan, press 7. To talk to a human, press 8. To repeat this menu, press 9.",
+    "agent-disclosure":  "This call is assisted by CTA. The assistant is not a human."
 }

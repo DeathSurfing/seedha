@@ -525,15 +525,15 @@
 
   @media (max-width: 980px) {
     .keypad {
-      display: flex; align-items: center; gap: 9px;
-      width: auto; max-width: calc(100vw - 28px);
-      padding: 7px 8px; bottom: 0;
+      display: block;
+      width: 190px; max-width: calc(100vw - 28px);
+      padding: 8px; bottom: 0;
     }
-    .keypad-head { margin: 0; }
+    .keypad-head { margin: 0 2px 7px; }
     .keypad-head > span:first-child { display: none; }
     #keypad-status { font-size: 8px; }
-    .keypad-grid { display: flex; gap: 4px; }
-    .keypad-key { width: 42px; height: 34px; }
+    .keypad-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+    .keypad-key { width: auto; height: 34px; }
     .keypad-key:not(.valid) { display: none; }
   }
   @media (max-width: 560px) {
@@ -680,7 +680,7 @@
       <button id="start" class="primary" aria-haspopup="dialog">Start</button>
       <button id="mute" class="ghost" aria-pressed="false">Mute</button>
     </div>
-    <p class="footer-note">Recorded IVR and hold. Generated care agent and assistant. No live call is placed.</p>
+    <p class="footer-note">Synthetic Airtel-style IVR and hold are recorded. The care agent and assistant are generated. No live call is placed.</p>
     <button id="transcript-button" class="ghost" aria-haspopup="dialog" aria-controls="drawer" aria-expanded="false">Transcript</button>
   </footer>
 </main>
