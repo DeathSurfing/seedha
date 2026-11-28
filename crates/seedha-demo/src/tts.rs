@@ -71,8 +71,17 @@ fn tts_url() -> String {
         .unwrap_or_else(|_| TTS_DEFAULT_URL.to_string())
 }
 
+/// `DEMO_NO_AUDIO=1` is the dev-only text harness. The dialogue still runs and
+/// emits text, but no generated line is synthesized.
+pub fn audio_disabled() -> bool {
+    std::env::var("DEMO_NO_AUDIO").is_ok_and(|value| value.trim() == "1")
+}
+
 /// The TTS sidecar first, Piper when it is down or returns something unusable.
 pub async fn synthesize(text: &str, voice: Voice) -> Option<GeneratedAudio> {
+    if audio_disabled() {
+        return None;
+    }
     if let Some(audio) = synthesize_sidecar(text, voice).await {
         return Some(audio);
     }

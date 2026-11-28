@@ -38,7 +38,6 @@ const MAX_TOOL_ROUNDS: usize = 3;
 const MAX_REPLY_CHARS: usize = 400;
 const DEMO_TEMPERATURE: f32 = 0.3;
 const GAP: Duration = Duration::from_millis(350);
-const TRANSFER_HOLD: Duration = Duration::from_millis(1200);
 const CALL_START: &str = "The call just connected. Greet the caller.";
 const PROBER_OPENING: &str =
     "Neha from the Airtel front office has greeted you. Call lookup_customer, then state the customer's Airtel broadband outage and the red light in your first spoken line. Do not greet her back.";
@@ -158,7 +157,13 @@ impl Turn {
         self.audio
             .as_ref()
             .map(|audio| audio.ms)
-            .unwrap_or_else(|| tts::estimate_ms(&self.text))
+            .unwrap_or_else(|| {
+                if tts::audio_disabled() {
+                    0
+                } else {
+                    tts::estimate_ms(&self.text)
+                }
+            })
     }
 }
 
@@ -616,6 +621,7 @@ pub async fn run_demo(state: AppState, request: String) {
             };
             transfers += 1;
             total_wait_s += hold_s;
+            sleep_until(turn_end + GAP).await;
             state
                 .emit(DemoEvent::Transfer {
                     from: phase.name().into(),
@@ -625,7 +631,10 @@ pub async fn run_demo(state: AppState, request: String) {
                     note: format!("{hold_s} s hold. {} joins the call.", next.name()),
                 })
                 .await;
-            pause(TRANSFER_HOLD.as_millis() as u64).await;
+            let hold = scaled_hold_ms(hold_s, hold_scale());
+            if hold > 0 {
+                sleep(Duration::from_millis(hold)).await;
+            }
             phase = next;
             let brief = match phase {
                 Phase::Technical => technical_brief(&issue_line),
@@ -1510,8 +1519,24 @@ async fn pause(millis: u64) {
     sleep(Duration::from_millis(millis)).await;
 }
 
+/// The declared carrier wait, scaled for development. The live demo keeps 1.0.
+fn hold_scale() -> f64 {
+    std::env::var("DEMO_HOLD_SCALE")
+        .ok()
+        .and_then(|value| value.trim().parse::<f64>().ok())
+        .filter(|value| value.is_finite() && *value >= 0.0)
+        .unwrap_or(1.0)
+}
+
+fn scaled_hold_ms(wait_s: u32, scale: f64) -> u64 {
+    (f64::from(wait_s) * scale * 1000.0).round() as u64
+}
+
+/// `DEMO_NO_AUDIO=1` is the text-only harness. It skips recorded and generated
+/// audio, so the dialogue can be scored without waiting for playback.
 async fn clip_gap(clip: &Clip) {
-    sleep(Duration::from_millis(clip.ms) + GAP).await;
+    let ms = if tts::audio_disabled() { 0 } else { clip.ms };
+    sleep(Duration::from_millis(ms) + GAP).await;
 }
 
 async fn open(state: &AppState, leg: &str, department: &str, channel: &str, expected_wait_s: u32) {
@@ -1581,13 +1606,21 @@ async fn play_clip(state: &AppState, leg: &str, clip: &Clip) -> u64 {
             leg: leg.into(),
             speaker: clip.speaker.clone(),
             text: clip.text.clone(),
-            url: Some(format!("/audio/{}", clip.file)),
+            url: if tts::audio_disabled() {
+                None
+            } else {
+                Some(format!("/audio/{}", clip.file))
+            },
             ms: clip.ms,
             source: "recorded".into(),
             latency_ms: 0,
         })
         .await;
-    clip.ms
+    if tts::audio_disabled() {
+        0
+    } else {
+        clip.ms
+    }
 }
 
 async fn speech(state: &AppState, leg: &str, clip: &Clip) {
@@ -1691,6 +1724,14 @@ mod tests {
         assert!(BILLING_SYSTEM_PROMPT.contains("You are Suresh"));
         assert!(BILLING_SYSTEM_PROMPT.contains("issue_credit"));
         assert!(BILLING_SYSTEM_PROMPT.contains("credit reference"));
+    }
+
+    #[test]
+    fn the_hold_scale_keeps_the_declared_wait() {
+        assert_eq!(scaled_hold_ms(30, 1.0), 30_000);
+        assert_eq!(scaled_hold_ms(90, 1.0), 90_000);
+        assert_eq!(scaled_hold_ms(30, 0.0), 0);
+        assert_eq!(scaled_hold_ms(90, 0.1), 9_000);
     }
 
     #[test]

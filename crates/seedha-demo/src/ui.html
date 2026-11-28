@@ -730,10 +730,12 @@
 </aside>
 
 <audio id="voice" preload="auto"></audio>
+<audio id="hold-audio" preload="auto" src="/audio/hold.wav" loop></audio>
 
 <script>
   const $ = (id) => document.getElementById(id);
   const voice = $("voice");
+  const holdAudio = $("hold-audio");
   const SPEAKERS = { agent: "ASSISTANT", neha: "NEHA", priya: "PRIYA", suresh: "SURESH", human: "PRIYA", ivr: "IVR" };
   const SPEAKER_SHORT = { agent: "AI", neha: "NEHA", priya: "PRIYA", suresh: "SURESH", human: "PRIYA", ivr: "IVR" };
   const CARE_SPEAKERS = new Set(["human", "neha", "priya", "suresh"]);
@@ -770,6 +772,7 @@
   let orbLineTimer = null;
   let careName = "PRIYA";
   let bridgedOnce = false;
+  let holdLooping = false;
 
   // Vanilla WebGL2 port of the React Bits Orb (MIT). The page has no React,
   // so the shader and CSS live here instead of behind a component wrapper.
@@ -1442,10 +1445,30 @@ void main() {
     });
   }
 
+  function startHoldAudio() {
+    if (!audioArmed || !holdAudio) return;
+    if (window.speechSynthesis) speechSynthesis.cancel();
+    holdLooping = true;
+    holdAudio.muted = muted;
+    holdAudio.volume = 0.85;
+    holdAudio.currentTime = 0;
+    holdAudio.play().catch(() => {
+      holdLooping = false;
+    });
+  }
+
+  function stopHoldAudio() {
+    holdLooping = false;
+    if (!holdAudio) return;
+    holdAudio.pause();
+    holdAudio.currentTime = 0;
+  }
+
   function showLine(speaker, text, source, latency, url, ms) {
     appendTurn(speaker, text, source, latency);
     setCaption(speaker, text, source, latency);
     const side = speaker === "agent" ? "agent" : speaker === "ivr" ? "ivr" : "human";
+    if (CARE_SPEAKERS.has(speaker) && holdLooping) stopHoldAudio();
     if (CARE_SPEAKERS.has(speaker)) setCareLive(true);
     setActive(side);
     if (side === "ivr") {
@@ -1486,6 +1509,7 @@ void main() {
 
   function resetUi() {
     stopAnalyser();
+    stopHoldAudio();
     if (window.speechSynthesis) speechSynthesis.cancel();
     voice.pause();
     voice.removeAttribute("src");
@@ -1703,6 +1727,7 @@ void main() {
         setArcFlowing(false);
         setStatus("TRANSFERRING", "human");
         appendTransfer(event);
+        startHoldAudio();
         break;
 
       case "tool":
@@ -1730,12 +1755,14 @@ void main() {
         break;
 
       case "outcome":
+        stopHoldAudio();
         setStatus("OUTCOME", "done");
         showResult(event);
         break;
 
       case "finished":
         hideKeypad();
+        stopHoldAudio();
         clearTimeout(orbLineTimer);
         setStatus("CALL ENDED", "done");
         setActive("none");
@@ -1761,6 +1788,7 @@ void main() {
   $("mute").addEventListener("click", () => {
     muted = !muted;
     voice.muted = muted;
+    if (holdAudio) holdAudio.muted = muted;
     $("mute").textContent = muted ? "Unmute" : "Mute";
     $("mute").setAttribute("aria-pressed", String(muted));
     if (muted && window.speechSynthesis) speechSynthesis.cancel();

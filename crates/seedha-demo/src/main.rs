@@ -245,6 +245,9 @@ mod tests {
         assert!(body.contains("AudioContext"));
         assert!(body.contains("id=\"start\""));
         assert!(body.contains("DEMO OUTCOME"));
+        assert!(body.contains("id=\"hold-audio\""));
+        assert!(body.contains("startHoldAudio"));
+        assert!(body.contains("stopHoldAudio"));
         assert!(body.contains("body.result-open .orb-meta"));
         assert!(body.contains("drawer-tool"));
         assert!(body.contains("case \"tool\":"));
