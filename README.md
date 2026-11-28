@@ -20,6 +20,16 @@ other's prompts, tools, history, model output, telemetry, or future lines.
 `cargo tree -p seedha-caller` and `-p seedha-care` show only the protocol
 crate, and the smoke test checks it.
 
+The caller is also independent at the prompt and tool level. Its prompt
+contains the customer's facts, the intake, and the goal in the customer's
+order (fault fixed, engineer visit, complaint ID, three-day credit reference).
+It contains no care name, department, transfer count, visit window, AI/human
+label, or credit order. It learns each agent's name and department from the
+greeting, and AI versus human from the line's `TurnContext.connected` and the
+greeting. `check_complaint` returns only status and booked visit;
+`check_credit` confirms a complaint/credit pair the caller supplies. Neither
+tool reveals a reference the caller has not heard.
+
 The line serves the UI and the line API on `8080`. The caller and care debug
 endpoints are on `8091` and `8092` with separate tokens. The System 1 detector
 is on `11502`, llama.cpp is on `11435`, and the Chatterbox TTS sidecar is on
@@ -63,8 +73,9 @@ The old hand-authored `classify(transcript, speech, music)` path remains as a
 | Speech | Silero VAD 6.3 | MIT | ~2 MB |
 | Music | YAMNet (AudioSet), TensorFlow Hub | Apache-2.0 (AudioSet) | 4.0 MB model |
 
-YAMNet is the model that ran. It uses a 960 ms window and a 480 ms hop, so the
-music decision takes about 1.0 s to 1.5 s. The line requires two consecutive
+YAMNet is the model that ran. It uses a 960 ms window and a 240 ms hop in the
+final config, so the music decision takes about 1.2 s. The hop is configurable
+with `SYSTEM1_HOP_MS`; the window is fixed. The line requires two consecutive
 music windows before `HOLD`. PANNs CNN14 (Apache-2.0, ~320 MB) is the intended
 fallback, but its Python package expects a `wget` helper and downloads its
 labels and checkpoint externally; the import failed on this Windows machine, so
@@ -79,10 +90,16 @@ the first TensorFlow Hub cache, it runs offline.
 
 ### The detector result
 
-The frozen set is 32 segments built by concatenating generated TTS, the
-recorded IVR, the hold music bed, known silence and noise, a human-style
-mid-turn pause, and a barge-in. The true boundaries are exact. The final config
-is `tools/detection/config.json`:
+The frozen set is 44 segments built by concatenating generated TTS, the
+recorded IVR, the hold music bed, known silence and noise, DTMF, and the hard
+cases. The true boundaries are exact because every segment is built by
+concatenation; `fixtures/hashes.json` freezes all 44 files before a measurement
+starts. Twelve conditions are hard: speech over hold music, music with vocals,
+speech at about -18 dBFS, clipped speech, a 300 ms backchannel followed by a
+continuation, human pauses at 600/900/1200 ms, a 200 ms DTMF tone, a 200 ms
+music-to-speech crossfade, a noise burst, and a second barge-in.
+
+The final config is `tools/detection/config.json`:
 
 ```json
 {
@@ -91,26 +108,56 @@ is `tools/detection/config.json`:
   "min_silence_ms": 200,
   "music_confidence": 0.2,
   "music_windows": 2,
+  "hop_ms": 240,
   "ai_gap_ms": 650,
-  "human_gap_ms": 1050
+  "human_gap_ms": 1050,
+  "reprompt_ms": 6000,
+  "close_ms": 12000
 }
 ```
 
 | Metric | Target | Final |
 |---|---|---|
 | Fixture accuracy | 100% | 100% (6/6) |
-| Segment classification | 100% | 100% (32/32) |
-| Turn-decision F1 | >= 0.95 | 1.000 |
+| Segment classification | 100% | 100% (44/44) |
+| Turn-decision F1 | >= 0.95 | 1.000 (27 tp) |
 | False-early rate | 0 | 0% |
 | Overlaps | 0 | 0 |
-| Decision latency p95 after the speech end | < 300 ms | 11 ms |
-| Hold start latency p95 | < 2 s | 1749 ms |
-| Hold end latency p95 | < 2 s | 900 ms |
-| Per-frame / per-window inference p95 | report | 0.80 ms / 3.78 ms |
+| Decision latency p95 after the speech end | < 300 ms | 20 ms |
+| Hold start latency p95 | < 2 s | 1200 ms |
+| Hold end latency p95 | < 2 s | 785 ms |
+| Per-frame / per-window inference p95 | report | 0.82 ms / 3.37 ms |
 
-The hill-climb ran the baseline plus eight one-knob iterations and kept one
-(650/1050 ms gaps, same latency, more safety). `tools/detection/README.md` has
-the curve; `.audit/detection/decision.tsv` is the local decision log.
+Per condition, from `.audit/detection/hard-final.json`:
+
+| Condition | Segments | Correct | Turns | Early | Overlaps |
+|---|---|---|---|---|---|
+| speech | 19 | 19 | 19/19 | 0 | 0 |
+| hold | 7 | 7 | - | 0 | 0 |
+| silence | 5 | 5 | - | 0 | 0 |
+| speech-over-music | 1 | 1 | 1/1 | 0 | 0 |
+| music-vocals | 1 | 1 | - | 0 | 0 |
+| quiet-18db | 1 | 1 | 1/1 | 0 | 0 |
+| clipped | 1 | 1 | 1/1 | 0 | 0 |
+| backchannel-300 | 1 | 1 | 1/1 | 0 | 0 |
+| human-pause-600 | 1 | 1 | 1/1 | 0 | 0 |
+| human-pause-900 | 1 | 1 | 1/1 | 0 | 0 |
+| human-pause-1200 | 1 | 1 | 1/1 | 0 | 0 |
+| dtmf | 1 | 1 | - | 0 | 0 |
+| crossfade-200 | 1 | 1 | 1/1 | 0 | 0 |
+| noise-burst | 1 | 1 | - | 0 | 0 |
+| barge-in | 1 | 1 | - | 0 | 0 |
+| barge-in-2 | 1 | 1 | - | 0 | 0 |
+
+The hill-climb ran the baseline plus 11 iterations. It kept the 0.36 s hop
+(hold start 3360 -> 1320 ms), the 0.24 s hop (1320 -> 1200 ms), and the
+650/1050 ms gaps. It reverted music confidence 0.25 (hold start 2880 ms, target
+failed) and 0.15, VAD 0.55 and 0.45, min silence 150 and 250 ms, min speech
+100 ms (numerically identical), and three music windows (hold start 6480 ms,
+target failed). The 0.24 s hop was chosen instead of the two-stage energy gate.
+`eval.py` returns exit 1 when any line of the gate is missed.
+`tools/detection/README.md` has the curve; `.audit/detection/decision.tsv` is
+the local decision log.
 
 ### The line, the holds, and the transfers
 
@@ -122,18 +169,21 @@ queue. The retention and care menus are visual losing legs only.
 The initial queue hold plays the recorded hold message and music for its
 natural 11 s. The two transfer holds play the same `hold.wav` from 05:00, after
 the spoken hold message, so the detector hears the music bed. The declared
-waits stay 30 s and 90 s. The detector confirms the music in about 1.4 s; the
+waits stay 30 s and 90 s. The detector confirms the music in about 1.2 s; the
 `HOLD` state then runs for the full 30 s or 90 s. The browser hold and the
-far-end tap run for the lead-in plus the declared wait (about 31.4 s and
-91.4 s). The result card reports the declared 120 s wait and two transfers.
+far-end tap include the confirmation lead-in before the pill starts, while the
+pill itself measured 30.0 s and 90.0 s. The result card reports the declared
+120 s wait and two transfers.
 
 Neha and Priya are AI. Suresh is human: his greeting drops the AI disclosure,
 uses a natural mid-turn pause, and says "uh, let me pull that up" before the
 credit reference. His greeting is sent as two segments. The line classifies the
 connected kind from the greeting transcript, not from audio: an AI disclosure
 is a veto, and a name-plus-department greeting with no disclosure reads as a
-person. Audio alone cannot separate a person from a cloned TTS voice, and the
-docs say so. The same `HumanDetector` is used by the production trace path.
+person. The caller receives only the line's connected kind and the greeting; it
+is not told who is who in its prompt. Audio alone cannot separate a person from
+a cloned TTS voice, and the docs say so. The same `HumanDetector` is used by
+the production trace path.
 
 ### The negative controls
 
@@ -151,43 +201,38 @@ The evidence is in `state-control-a*`, `state-control-b*`, and
 
 ### The live runs
 
-The full 1280x800 call took 318.4 s (5:18) with real holds; the 390x667 call
-took 320.0 s. Both reached `AIRTEL-4821`, 29 November 2026, 10:00-12:00,
+The full 1280x800 call took 331.0 s (5:31) with real holds; the 390x667 call
+took 327.5 s (5:27). Both reached `AIRTEL-4821`, 29 November 2026, 10:00-12:00,
 `CR-3DAY-4821`, 2 transfers, and 120 s. The pill held `HOLD 0:30` and
-`HOLD 1:30` for 30.22 s and 90.26 s at 1280, and 30.22 s and 90.29 s at 390.
-The detector timeline shows 30 000 ms and 90 000 ms HOLD state intervals. The
-prober's first line after each hold starts after the greeting's VAD end plus
-the chosen gap (3.6 s and 3.0 s after the due time, including the model and TTS
-generation); there are 5 caller and 9 far-end speech records and zero overlaps.
-The realism eval scored the 1280 transcript 100/100 and the 390 transcript
-99.26/100. There were zero console errors and no horizontal overflow.
+`HOLD 1:30` for 29.96 s and 90.04 s at 1280, and 30.21 s and 90.07 s at 390.
+The detector timeline shows 30 000 ms and 90 000 ms HOLD state intervals. Both
+runs have the 11 s initial queue hold (11.07 s and 11.32 s). There are 5 caller
+and 9 far-end speech records and zero overlaps in each run. The realism eval
+scored the 1280 transcript 94/100 and the 390 transcript 90/100. There were
+zero console errors and no horizontal overflow.
 
 The screenshots, state JSON, status logs, and timelines are
 `state-1280-*.png`, `state-390-*.png`, `state-1280.json`, `state-390.json`,
 `state-1280-status.json`, `state-390-status.json`, `state-1280-timeline.json`,
 and `state-390-timeline.json` in `C:\Users\vikk\AppData\Local\Temp\opencode`.
-The 1280 run is `state-1280-ivr`, `-hold30`, `-suresh`, and `-result`; the 390
-run also has `-neha`, `-priya`, and `-hold90`. The 1280 initial queue hold was
-cut at 5 s by a pre-fix loop and is not part of the 30/90 assertion; the 390
-run has the corrected 11 s queue hold. The hold records carry 30 000 and
-90 000 ms; the state intervals are about 31 s and 91 s because the final 1 s
-detector tail is included.
+Both runs have `-ivr`, `-neha`, `-hold30`, `-priya`, `-hold90`, and `-result`.
+The hold records carry 30 000 and 90 000 ms.
 
 ### Verification
 
-- `cargo test --workspace` passes. The core has 139 tests; the protocol 4;
-  the line 8; the two agents 5; the e2e 4; the adapters, worker, and API remain
-  green. There are 8 ignored tests: seven Postgres and the live two-agent e2e.
+- `cargo test --workspace` passes. The core has 139 tests; the line 10; the
+  caller 13; the care 6; the protocol 4; the e2e 6 independence tests plus the
+  ignored live call; the adapters, worker, and API remain green. There are 8
+  ignored tests: seven Postgres and the live two-agent e2e.
 - `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all
   -- --check` are clean.
-- The live two-agent e2e passed three times through the real line protocol
-  (214.6 s, 231.7 s, 203.6 s, with the 0.05 hold scale). It runs with the fast
-  model, the TTS sidecar, and the System 1 sidecar; it is not part of the
-  default suite.
-- The text-only harness, `DEMO_NO_AUDIO=1` and `DEMO_HOLD_SCALE=0`, scored
-  84/84/84 (median 84) across three runs. It is a dev harness: it bypasses the
-  audio and the detector, and the line logs that bypass. The live transcript,
-  not the harness, is the 100/99.26 evidence.
+- The live two-agent e2e passed three times on the final code (211.1 s,
+  214.6 s, 211.1 s) with the 0.05 hold scale. It runs with the fast model, the
+  TTS sidecar, and the System 1 sidecar; it is not part of the default suite.
+- The text-only harness, `DEMO_NO_AUDIO=1` and `DEMO_HOLD_SCALE=0`, last scored
+  78/78/64 (median 78) on the goal-only prompt. It is a dev harness: it
+  bypasses the audio and the detector, and the line logs that bypass. The live
+  transcript, not the harness, is the 94/90 evidence.
 
 ## Run the line demo
 
@@ -250,7 +295,7 @@ The status pill shows the detected line state: `IVR`, `TRANSFERRING`, `HOLD
 m:ss`, `OTHER SPEAKING`, `LISTENING`, `WAITING`, `YOUR TURN`, `SPEAKING`, `AI
 CONNECTED`, `HUMAN CONNECTED`, and `ENDED`.
 
-A full call takes about 5:18 with the real 30 s and 90 s holds. The dev-only
+A full call takes about 5:30 with the real 30 s and 90 s holds. The dev-only
 `DEMO_HOLD_SCALE=0` and `DEMO_NO_AUDIO=1` bypass the detector; the line logs
 that. `DEMO_DETECTOR=off` (or `LINE_DETECTOR=off`) is for unit tests only. A
 live run logs that the detector was on. `LINE_HOLD_SILENT=1`,
@@ -280,12 +325,28 @@ The only shared crate is `seedha-line-protocol`, a types-only crate. The
 - Private prompt, config, and intake strings do not appear in the line log or
   the other side's received transcript. The spoken request and the complaint
   and credit IDs are excluded.
+- A static scan of the caller's prompt, tool descriptions, guard, and fallback
+  finds no care name, department, transfer count, visit window, AI/human label,
+  `AIRTEL-` prefix, or `CR-3DAY` prefix. The same scan of the care sources
+  finds no raw intake.
+- `lookup_customer` and `check_complaint` return no credit. `check_credit`
+  refuses without the credit ID and returns only `{valid:true}` for the pair
+  the caller supplied; no tool reveals an ID the caller did not supply.
+- The caller guard validates spoken complaint and credit tokens against
+  `care_said`, not a constant. The scripted fallback has no care names.
+- The caller learns AI versus human only from `TurnContext.connected` and the
+  greeting; the prompt names no role.
 - The care debug endpoint refuses the caller's token and the caller's endpoint
   refuses the care token. The observer API refuses an agent token.
 - Each agent's established connections go only to the line and its own
   model/TTS; there is no agent-to-agent port.
 - An unknown line event is rejected by the protocol and the line.
 - The call completes with 2 transfers, 2 minutes, and no overlap.
+
+The caller's model is a transcriber, so a one-character slip (`AIRTTEL-4821`)
+is corrected to a reference the far end actually said; a reference the far end
+never said (`AIRTEL-0000`) is still rejected. The correction uses only the
+caller's own heard transcript.
 
 The UI may see both agents' self-reported telemetry for the drawer's tool
 lines. It is a privileged observer with its own token; no agent can read it.
@@ -324,17 +385,25 @@ starting after the spoken message.
   classifier is faked.
 - YAMNet is the only music model measured. PANNs CNN14 did not install its
   package data on this Windows machine; the fallback is reported as not run.
-- The detector needs about 1.0 s to 1.5 s of music to confirm a hold. The
-  `HOLD` state starts after that confirmation. The browser hold and the
-  detector tap include that lead-in, so the total hold is about 31.4 s and
-  91.4 s while the state and the result card use the declared 30 s and 90 s.
-- The 1280 run's initial queue hold was cut at 5 s by a pre-fix loop. The
-  30/90 transfer holds are unaffected; the 390 run has the fixed 11 s queue
-  hold.
-- The live call is 5:18, not the earlier 4:35 target. The real holds, the
-  detector lead-in, and the model/TTS generation account for the difference.
+- The frozen set is synthetic and small (44 segments). The 100% is on that set,
+  not a claim of universal detector accuracy.
+- The detector needs about 1.2 s of music to confirm a hold. The `HOLD` state
+  starts after that confirmation. The browser hold and the detector tap include
+  that lead-in, while the state and the result card use the declared 30 s and
+  90 s.
+- Both live runs have the fixed 11 s initial queue hold; the 30/90 transfer
+  holds are unaffected.
+- The live call is 5:31 at 1280 and 5:27 at 390, not the earlier 4:35 target.
+  The real holds, the detector lead-in, and the model/TTS generation account
+  for the difference.
 - The e2e uses a 0.05 hold scale to keep the suite fast; it is not the 30/90
   real-hold evidence. The 1280/390 live runs are.
+- The caller's close is detected from a natural sign-off after the credit. A
+  caller that never signs off ends at the line's turn budget instead of
+  producing an outcome.
+- If the model is unreachable, the scripted fallback speaks generically and
+  does not exercise `check_complaint` or `check_credit`; it is a safety net,
+  not the verified path.
 - The line log and the other side's transcript are checked; the privileged
   observer state is not part of the leak scan because the UI is allowed to see
   the request and tool telemetry.
