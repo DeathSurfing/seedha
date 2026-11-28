@@ -6,7 +6,7 @@ use seedha_core::menu::MenuItem;
 use serde_json::{Map, Value};
 use thiserror::Error;
 
-use super::{AudioChunk, LegHandle, TelephonyEvent};
+use super::{AudioChunk, AudioEncoding, LegHandle, TelephonyEvent};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum TraceEvent {
@@ -55,6 +55,8 @@ impl TraceEvent {
                 chunk: AudioChunk {
                     bytes: transcript.as_bytes().to_vec(),
                     sample_rate: 8_000,
+                    channels: 1,
+                    encoding: AudioEncoding::Text,
                     at_ms,
                     speech: *speech,
                     music: *music,

@@ -5,7 +5,7 @@ use seedha_adapters::speech::sarvam::{
     SarvamConfig, SarvamHttp, SarvamSpeech, SynthesizeRequest, TranscribeRequest,
 };
 use seedha_adapters::speech::{Speech, SpeechError, Transcript, Voice};
-use seedha_adapters::telephony::{AudioChunk, AudioClip};
+use seedha_adapters::telephony::{AudioChunk, AudioClip, AudioEncoding};
 
 const TRANSCRIBE_CASSETTE: &str = include_str!("cassettes/sarvam_transcribe.json");
 const SYNTHESIZE_BODY: &str = r#"{"request_id":"tts-1","audios":["aGVsbG8="]}"#;
@@ -65,6 +65,8 @@ fn chunk() -> AudioChunk {
     AudioChunk {
         bytes: vec![0x52, 0x49, 0x46, 0x46],
         sample_rate: 8_000,
+        channels: 1,
+        encoding: AudioEncoding::Wav,
         at_ms: 120,
         speech: 0.93,
         music: 0.02,
