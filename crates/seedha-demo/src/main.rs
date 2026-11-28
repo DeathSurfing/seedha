@@ -248,5 +248,9 @@ mod tests {
         assert!(body.contains("body.result-open .orb-meta"));
         assert!(body.contains("drawer-tool"));
         assert!(body.contains("case \"tool\":"));
+        assert!(!body.contains("request-strip"));
+        assert!(!body.contains("caption-meta"));
+        assert!(body.contains("class=\"sr-only\""));
+        assert!(body.contains("id=\"caption-speaker\""));
     }
 }

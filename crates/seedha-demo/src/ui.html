@@ -150,23 +150,11 @@
   #connect:hover .primary-icon { transform: translateX(3px); }
   #connect:active .primary-icon { transform: translateX(1px) scale(0.96); }
 
-  .request-strip {
-    display: flex; align-items: center; gap: 10px;
-    width: min(860px, calc(100vw - 28px)); margin: 0 auto;
-    padding: 7px 13px;
-    border: 1px solid var(--line); border-radius: 999px;
-    background: rgba(7, 13, 20, 0.55);
-    font-family: var(--mono); font-size: 9.5px; color: var(--muted);
-    min-width: 0;
-  }
-  .request-strip-label { flex: none; color: var(--cyan); letter-spacing: 0.16em; }
-  #request-strip-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
   .stage {
     position: relative; z-index: 1;
     min-height: 100dvh;
     display: grid;
-    grid-template-rows: auto auto minmax(320px, 1fr) auto auto auto;
+    grid-template-rows: auto minmax(320px, 1fr) auto auto auto;
     gap: 12px;
     padding: 20px clamp(16px, 4vw, 54px) 18px;
     max-width: 1440px;
@@ -413,15 +401,9 @@
   .caption[data-speaker="agent"] { --accent: var(--cyan); }
   .caption[data-speaker="human"] { --accent: var(--amber); }
   .caption[data-speaker="ivr"] { --accent: #8fa4b5; }
-  .caption-meta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-  #caption-speaker {
-    font-family: var(--mono); font-size: 9px; letter-spacing: 0.2em; font-weight: 700;
-    color: var(--accent, var(--muted));
-  }
-  .caption-badge {
-    font-family: var(--mono); font-size: 8.5px; letter-spacing: 0.05em;
-    color: var(--muted); border: 1px solid var(--line); border-radius: 999px;
-    padding: 3px 7px; background: rgba(7, 13, 20, 0.55);
+  .sr-only {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
   }
   #caption-text {
     margin: 9px 0 0;
@@ -574,12 +556,7 @@
     .intake-actions .primary { flex: 1; justify-content: space-between; }
   }
   @media (max-width: 760px) {
-    .stage { padding: 14px 14px 12px; gap: 10px; grid-template-rows: auto auto minmax(280px, 1fr) auto auto auto; }
-    .request-strip { align-items: flex-start; padding: 8px 12px; border-radius: 16px; }
-    #request-strip-text {
-      display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
-      white-space: normal;
-    }
+    .stage { padding: 14px 14px 12px; gap: 10px; grid-template-rows: auto minmax(280px, 1fr) auto auto auto; }
     .topbar { grid-template-columns: 1fr auto; }
     .status-pill { grid-column: 1 / -1; grid-row: 2; justify-self: start; }
     .lines-chip { grid-column: 1 / -1; grid-row: 3; justify-self: start; }
@@ -654,11 +631,6 @@
     <div class="lines-chip" id="lines-chip">0 lines opened · 0 closed</div>
   </header>
 
-  <div class="request-strip" id="request-strip">
-    <span class="request-strip-label">REQUEST</span>
-    <span id="request-strip-text">waiting for your request</span>
-  </div>
-
   <section class="orb-field" id="orb-field" data-active="none" aria-label="Two-agent call stage">
     <svg class="arc" id="arc" viewBox="0 0 1000 520" preserveAspectRatio="none" aria-hidden="true">
       <defs>
@@ -701,10 +673,8 @@
   </section>
 
   <section class="caption" id="caption" data-speaker="none" aria-live="polite">
-    <div class="caption-meta">
-      <span id="caption-speaker">STANDBY</span>
-      <span class="caption-badge" id="caption-source">no live call</span>
-    </div>
+    <span id="caption-speaker" class="sr-only">STANDBY</span>
+    <span id="caption-source" class="sr-only">no live call</span>
     <p id="caption-text">Describe the request, then connect the agent. The IVR and hold are recorded; the care agent and the assistant are generated locally.</p>
   </section>
 
@@ -1505,8 +1475,6 @@ void main() {
     $("brief-chip").textContent = "brief: waiting";
     $("request-chip").textContent = "request: waiting";
     $("request-chip").removeAttribute("title");
-    $("request-strip-text").textContent = "waiting for your request";
-    $("request-strip-text").removeAttribute("title");
     $("result").classList.remove("show");
     $("result").setAttribute("aria-hidden", "true");
     $("start").hidden = false;
@@ -1632,8 +1600,6 @@ void main() {
         currentRequest = event.issue || currentRequest;
         $("request-chip").textContent = "request: " + currentRequest;
         $("request-chip").title = currentRequest;
-        $("request-strip-text").textContent = currentRequest;
-        $("request-strip-text").title = currentRequest;
         setStatus("DIALING", "live");
         if (event.model) $("model-chip").textContent = "model: " + event.model;
         break;
