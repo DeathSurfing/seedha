@@ -206,6 +206,7 @@
     position: absolute; inset: 0; width: 100%; height: 100%; display: block;
     transition: opacity 420ms ease; pointer-events: none;
   }
+  .orb:not([data-webgl="true"]) .orb-canvas { display: none; }
   .orb[data-webgl="true"] .orb-core { display: none; }
   .orb[data-webgl="true"] { box-shadow: none; }
   .orb-listen {
@@ -377,7 +378,7 @@
   }
 
   .result {
-    position: fixed; z-index: 15; left: 50%; bottom: 88px;
+    position: fixed; z-index: 15; left: 50%; bottom: var(--result-bottom, 88px);
     width: min(520px, calc(100vw - 28px));
     transform: translateX(-50%) translateY(18px);
     opacity: 0; visibility: hidden; pointer-events: none;
@@ -450,7 +451,7 @@
     .footer { gap: 8px; }
     .footer .ghost { padding: 7px 11px; font-size: 10px; }
     .disclosure { font-size: 9px; }
-    .result { bottom: 80px; padding: 16px; grid-template-columns: 1fr; grid-template-areas: "title" "grid" "actions"; gap: 14px; }
+    .result { bottom: var(--result-bottom, 80px); padding: 16px; grid-template-columns: 1fr; grid-template-areas: "title" "grid" "actions"; gap: 14px; }
     .result h2 { font-size: 24px; }
     .result-grid { grid-template-columns: 1.5fr 0.75fr 0.75fr; gap: 8px; }
     .result-grid dd { font-size: 13px; }
@@ -572,7 +573,7 @@
     <button id="result-replay" class="primary" type="button">Replay call</button>
   </div>
   <dl class="result-grid">
-    <div><dt>Engineer</dt><dd id="result-engineer">29 Nov</dd></div>
+    <div><dt>Visit</dt><dd id="result-engineer">29 Nov</dd></div>
     <div><dt>Wait</dt><dd id="result-wait">0 min</dd></div>
     <div><dt>Transfers</dt><dd id="result-transfers">0</dd></div>
   </dl>
@@ -812,7 +813,10 @@ void main() {
       depth: false,
       stencil: false,
     });
-    if (!gl) return null;
+    if (!gl || gl.isContextLost()) {
+      canvas.style.display = "none";
+      return null;
+    }
 
     const vertex = compileShader(gl, gl.VERTEX_SHADER, ORB_VERTEX);
     const fragment = compileShader(gl, gl.FRAGMENT_SHADER, ORB_FRAGMENT);
@@ -856,7 +860,15 @@ void main() {
     let last = 0;
     let frameRequest = 0;
 
+    canvas.addEventListener("webglcontextlost", (event) => {
+      event.preventDefault();
+      if (frameRequest) cancelAnimationFrame(frameRequest);
+      frameRequest = 0;
+      element.dataset.webgl = "false";
+    });
+
     const draw = (dt) => {
+      if (gl.isContextLost()) return;
       const speaking = state === "speaking";
       const targetWobble = reduceMotion ? 0.45 : speaking ? 1.35 + level * 1.5 : state === "idle" ? 0.8 : 0.55;
       const targetSpeed = reduceMotion ? 0 : speaking ? 1.15 : state === "idle" ? 0.42 : 0.22;
@@ -905,6 +917,7 @@ void main() {
     };
 
     const resize = () => {
+      if (gl.isContextLost()) return;
       const width = Math.max(1, element.clientWidth);
       const ratio = Math.min(window.devicePixelRatio || 1, 2);
       canvas.width = Math.max(1, Math.round(width * ratio));
@@ -1367,6 +1380,9 @@ void main() {
     $("result-engineer").textContent = String(event.promised || "").split(",")[0] || "—";
     $("result-wait").textContent = Number(event.user_wait_s) === 0 ? "0 min" : Math.round(Number(event.user_wait_s) / 60) + " min";
     $("result-transfers").textContent = String(event.transfers);
+    const captionTop = document.querySelector(".caption").getBoundingClientRect().top;
+    const bottom = Math.max(88, Math.round(window.innerHeight - captionTop + 12));
+    $("result").style.setProperty("--result-bottom", bottom + "px");
     $("result").classList.add("show");
     $("result").setAttribute("aria-hidden", "false");
     document.body.classList.add("result-open");
