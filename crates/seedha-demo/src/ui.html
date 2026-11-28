@@ -33,87 +33,53 @@
   button { font: inherit; }
   button:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
 
-  .grain, .vignette {
-    position: fixed; inset: 0; pointer-events: none; z-index: 0;
-  }
-  .grain {
-    opacity: 0.055;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.7'/%3E%3C/svg%3E");
-    background-size: 180px 180px;
-    mix-blend-mode: soft-light;
-  }
-  .vignette {
-    background: radial-gradient(ellipse at 50% 44%, transparent 32%, rgba(0, 0, 0, 0.62) 100%);
-  }
+  .vignette { position: fixed; inset: 0; pointer-events: none; z-index: 0; background: radial-gradient(ellipse at 50% 44%, transparent 32%, rgba(0, 0, 0, 0.62) 100%); }
 
   .intake {
     position: fixed; inset: 0; z-index: 30;
     display: none; place-items: center;
     padding: 24px;
-    background:
-      radial-gradient(56% 46% at 50% 42%, rgba(86, 224, 207, 0.07), transparent 72%),
-      rgba(2, 5, 10, 0.8);
-    backdrop-filter: blur(14px);
+    background: rgba(2, 5, 10, 0.82);
+    backdrop-filter: blur(12px);
   }
   .intake.open { display: grid; }
-  .intake-shell {
-    width: min(600px, 100%);
-    padding: 6px;
-    border: 1px solid rgba(255, 255, 255, 0.06);
-    border-radius: 30px;
-    background: rgba(255, 255, 255, 0.025);
-    box-shadow: 0 40px 120px rgba(0, 0, 0, 0.66);
-  }
   .intake-card {
-    padding: clamp(22px, 4vw, 34px);
+    width: min(520px, 100%);
+    padding: clamp(24px, 4vw, 32px);
     border: 1px solid rgba(120, 230, 220, 0.14);
-    border-radius: 24px;
-    background:
-      radial-gradient(120% 90% at 50% 0%, rgba(86, 224, 207, 0.06), transparent 58%),
-      linear-gradient(180deg, #09121a, #060c12);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
-    animation: intake-in 700ms cubic-bezier(0.16, 1, 0.3, 1) both;
+    border-radius: 22px;
+    background: #09121a;
+    box-shadow: 0 32px 90px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    animation: intake-in 640ms cubic-bezier(0.16, 1, 0.3, 1) both;
   }
   @keyframes intake-in {
-    from { opacity: 0; transform: translateY(18px) scale(0.985); }
+    from { opacity: 0; transform: translateY(16px) scale(0.99); }
     to { opacity: 1; transform: none; }
   }
-  .intake-eyebrow {
-    display: flex; align-items: center; gap: 9px;
-    font-family: var(--mono); font-size: 8.5px; letter-spacing: 0.2em; color: var(--muted);
-  }
-  .intake-eyebrow .dot {
-    width: 5px; height: 5px; border-radius: 50%;
-    background: var(--amber); box-shadow: 0 0 9px rgba(255, 178, 107, 0.7);
-  }
   .intake-card h1 {
-    margin: 14px 0 10px;
-    font-size: clamp(30px, 4.2vw, 44px);
+    margin: 0 0 20px;
+    font-size: clamp(28px, 4vw, 38px);
     font-weight: 600;
-    letter-spacing: -0.045em;
-    line-height: 1;
+    letter-spacing: -0.04em;
+    line-height: 1.06;
     text-wrap: balance;
-  }
-  .intake-sub {
-    margin: 0 0 24px;
-    color: var(--muted); font-size: 13.5px; line-height: 1.6; max-width: 48ch;
   }
   .intake-field-head {
     display: flex; align-items: baseline; justify-content: space-between;
     margin-bottom: 8px;
   }
   .intake-label {
-    font-family: var(--mono); font-size: 8.5px; letter-spacing: 0.18em;
+    font-family: var(--mono); font-size: 10px; letter-spacing: 0.16em;
     text-transform: uppercase; color: var(--ink);
   }
-  .intake-hint { font-family: var(--mono); font-size: 8.5px; color: var(--dim); }
+  .intake-hint { font-family: var(--mono); font-size: 10px; color: var(--dim); font-variant-numeric: tabular-nums; }
   #request {
     display: block;
-    width: 100%; min-height: 112px; resize: vertical;
-    padding: 14px 15px; border-radius: 14px;
+    width: 100%; min-height: 128px; resize: vertical;
+    padding: 14px 15px; border-radius: 12px;
     border: 1px solid var(--line);
     background: rgba(2, 6, 11, 0.72);
-    color: var(--ink); font: inherit; font-size: 14px; line-height: 1.6;
+    color: var(--ink); font: inherit; font-size: 15px; line-height: 1.6;
     caret-color: var(--cyan);
     transition: border-color 240ms cubic-bezier(0.32, 0.72, 0, 1), box-shadow 240ms cubic-bezier(0.32, 0.72, 0, 1);
   }
@@ -125,17 +91,10 @@
   }
   .intake-foot {
     display: flex; align-items: center; justify-content: space-between;
-    gap: 18px; margin-top: 18px;
-  }
-  .intake-note {
-    display: flex; align-items: center; gap: 7px;
-    font-family: var(--mono); font-size: 8.5px; color: var(--dim); line-height: 1.5;
-  }
-  .intake-note::before {
-    content: ""; width: 4px; height: 4px; border-radius: 50%;
-    background: var(--dim); flex: none;
+    gap: 16px; margin-top: 20px;
   }
   .intake-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+  .intake-foot .disclosure { flex: 0 1 auto; text-align: left; }
   #connect {
     display: inline-flex; align-items: center; gap: 10px;
     padding: 11px 12px 11px 20px;
@@ -154,42 +113,32 @@
     position: relative; z-index: 1;
     min-height: 100dvh;
     display: grid;
-    grid-template-rows: auto minmax(320px, 1fr) auto auto auto;
-    gap: 12px;
+    grid-template-rows: auto minmax(320px, 1fr) auto auto;
+    gap: 14px;
     padding: 20px clamp(16px, 4vw, 54px) 18px;
     max-width: 1440px;
     margin: 0 auto;
   }
 
   .topbar {
-    display: grid;
-    grid-template-columns: 1fr auto 1fr;
+    display: flex;
     align-items: center;
+    justify-content: space-between;
     gap: 16px;
   }
-  .brand { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
-  .brand-mark { font-family: var(--mono); font-size: 11px; letter-spacing: 0.26em; font-weight: 700; }
-  .brand-sub { font-family: var(--mono); font-size: 9px; letter-spacing: 0.12em; color: var(--dim); white-space: nowrap; }
+  .brand { font-family: var(--mono); font-size: 11px; letter-spacing: 0.26em; font-weight: 700; }
   .status-pill {
-    justify-self: center;
-    display: inline-flex; align-items: center; gap: 9px;
-    padding: 8px 14px; border: 1px solid var(--line); border-radius: 999px;
-    background: rgba(7, 13, 20, 0.72);
-    font-family: var(--mono); font-size: 9.5px; letter-spacing: 0.16em; text-transform: uppercase;
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 6px 11px; border: 1px solid var(--line); border-radius: 999px;
+    background: rgba(7, 13, 20, 0.6);
+    font-family: var(--mono); font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase;
     color: var(--muted); white-space: nowrap;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
   }
   .status-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--dim); flex: none; }
   #status[data-tone="live"] .status-dot { background: var(--cyan); box-shadow: 0 0 10px rgba(86, 224, 207, 0.65); }
   #status[data-tone="human"] .status-dot { background: var(--amber); box-shadow: 0 0 10px rgba(255, 178, 107, 0.65); }
   #status[data-tone="hold"] .status-dot { background: var(--muted); box-shadow: 0 0 8px rgba(130, 146, 163, 0.4); }
   #status[data-tone="done"] .status-dot { background: var(--ink); box-shadow: 0 0 10px rgba(233, 241, 245, 0.45); }
-  .lines-chip {
-    justify-self: end;
-    font-family: var(--mono); font-size: 9px; letter-spacing: 0.06em;
-    color: var(--muted); border: 1px solid var(--line); border-radius: 999px;
-    padding: 7px 11px; background: rgba(7, 13, 20, 0.5); white-space: nowrap;
-  }
 
   .orb-field {
     position: relative;
@@ -219,62 +168,6 @@
     opacity: 0.95;
   }
   @keyframes flow { to { stroke-dashoffset: -20; } }
-
-  .ivr-pill {
-    position: absolute; top: 7%; left: 50%; transform: translateX(-50%);
-    z-index: 3; display: none; align-items: center; gap: 9px;
-    border: 1px solid var(--line); border-radius: 999px;
-    background: rgba(6, 13, 20, 0.86); padding: 6px 11px;
-    font-family: var(--mono); font-size: 8.5px; letter-spacing: 0.2em; color: var(--muted);
-  }
-  .ivr-pill.show { display: inline-flex; }
-  .ivr-wave { display: inline-flex; align-items: center; gap: 2px; height: 10px; }
-  .ivr-wave i { display: block; width: 2px; height: 3px; border-radius: 2px; background: var(--cyan); opacity: 0.7; }
-  .ivr-pill.pulsing .ivr-wave i { animation: wave 0.9s ease-in-out infinite; }
-  .ivr-pill.pulsing .ivr-wave i:nth-child(2) { animation-delay: 0.12s; }
-  .ivr-pill.pulsing .ivr-wave i:nth-child(3) { animation-delay: 0.24s; }
-  .ivr-pill.pulsing .ivr-wave i:nth-child(4) { animation-delay: 0.06s; }
-  @keyframes wave { 0%, 100% { height: 3px; opacity: 0.45; } 50% { height: 10px; opacity: 1; } }
-
-  .keypad {
-    position: absolute; left: 50%; bottom: 1%; z-index: 4;
-    width: 190px; padding: 10px;
-    transform: translateX(-50%) translateY(10px);
-    border: 1px solid var(--line); border-radius: 16px;
-    background: linear-gradient(180deg, rgba(9, 18, 26, 0.92), rgba(4, 10, 16, 0.92));
-    backdrop-filter: blur(10px);
-    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.05);
-    opacity: 0; visibility: hidden; pointer-events: none;
-    transition: opacity 320ms cubic-bezier(0.32, 0.72, 0, 1), transform 320ms cubic-bezier(0.32, 0.72, 0, 1);
-  }
-  .keypad.show { opacity: 1; visibility: visible; pointer-events: auto; transform: translateX(-50%) translateY(0); }
-  .keypad-head {
-    display: flex; justify-content: space-between; align-items: center;
-    margin: 0 2px 8px;
-    font-family: var(--mono); font-size: 8.5px; letter-spacing: 0.14em; color: var(--dim);
-  }
-  #keypad-status {
-    display: inline-flex; align-items: center; gap: 5px;
-    color: var(--cyan); letter-spacing: 0.08em; white-space: nowrap;
-  }
-  #keypad-status::before {
-    content: ""; width: 4px; height: 4px; border-radius: 50%;
-    background: currentColor; box-shadow: 0 0 8px currentColor;
-  }
-  .keypad-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
-  .keypad-key {
-    height: 32px; border: 1px solid var(--line); border-radius: 8px;
-    background: rgba(255, 255, 255, 0.025); color: var(--muted);
-    font-family: var(--mono); font-size: 12.5px;
-    transition: background 160ms cubic-bezier(0.32, 0.72, 0, 1), border-color 160ms cubic-bezier(0.32, 0.72, 0, 1), color 160ms cubic-bezier(0.32, 0.72, 0, 1), transform 160ms cubic-bezier(0.32, 0.72, 0, 1), box-shadow 160ms cubic-bezier(0.32, 0.72, 0, 1);
-  }
-  .keypad-key.valid { color: var(--ink); border-color: rgba(86, 224, 207, 0.3); cursor: pointer; }
-  .keypad-key.valid:hover { border-color: rgba(86, 224, 207, 0.55); }
-  .keypad-key.pressed {
-    color: #04110f; background: var(--cyan); border-color: var(--cyan);
-    transform: scale(0.9);
-    box-shadow: 0 0 18px rgba(86, 224, 207, 0.55);
-  }
 
   .orb-wrap {
     position: relative; z-index: 2;
@@ -384,13 +277,15 @@
   .orb-name { font-family: var(--mono); font-size: 10px; letter-spacing: 0.22em; font-weight: 700; }
   .orb-role { font-family: var(--mono); font-size: 8.5px; letter-spacing: 0.04em; color: var(--dim); }
 
+  .orb-role { font-size: 9.5px; }
+
   .caption {
     position: relative;
     width: min(860px, 94vw);
     margin: 0 auto;
-    padding: 14px 18px 10px;
+    padding: 12px 18px 8px;
     border-top: 1px solid var(--line);
-    min-height: 96px;
+    min-height: 92px;
     transition: opacity 400ms ease, visibility 400ms ease;
   }
   .caption::before {
@@ -401,6 +296,7 @@
   .caption[data-speaker="agent"] { --accent: var(--cyan); }
   .caption[data-speaker="human"], .caption[data-speaker="neha"], .caption[data-speaker="priya"], .caption[data-speaker="suresh"] { --accent: var(--amber); }
   .caption[data-speaker="ivr"] { --accent: #8fa4b5; }
+  body.result-open .caption { opacity: 0; visibility: hidden; }
   .sr-only {
     position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
     overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
@@ -415,32 +311,50 @@
     text-wrap: pretty;
   }
 
-  .history {
-    display: flex; align-items: center; justify-content: flex-end; gap: 7px;
-    min-height: 30px; overflow: hidden;
-    transition: opacity 400ms ease, visibility 400ms ease;
+  .keypad {
+    position: absolute; left: 50%; bottom: 1%; z-index: 4;
+    width: 150px; padding: 9px;
+    transform: translateX(-50%) translateY(8px);
+    border: 1px solid var(--line); border-radius: 14px;
+    background: rgba(6, 13, 20, 0.94);
+    backdrop-filter: blur(10px);
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    opacity: 0; visibility: hidden; pointer-events: none;
+    transition: opacity 280ms cubic-bezier(0.32, 0.72, 0, 1), transform 280ms cubic-bezier(0.32, 0.72, 0, 1);
   }
-  body.result-open .caption, body.result-open .history { opacity: 0; visibility: hidden; }
-  .history-item {
-    display: inline-flex; align-items: baseline; gap: 7px;
-    border: 1px solid var(--line); border-radius: 999px;
-    padding: 5px 9px; background: rgba(7, 13, 20, 0.5);
-    font-family: var(--mono); font-size: 9px; color: var(--muted);
-    white-space: nowrap; max-width: 280px; overflow: hidden;
-    flex: 0 1 auto; min-width: 0; animation: line-in 240ms ease both;
+  .keypad.show { opacity: 1; visibility: visible; pointer-events: auto; transform: translateX(-50%) translateY(0); }
+  .keypad-head {
+    display: flex; justify-content: space-between; align-items: center;
+    margin: 0 1px 7px;
+    font-family: var(--mono); font-size: 10px; letter-spacing: 0.12em; color: var(--muted);
   }
-  .history-item:nth-last-child(n + 5) { display: none; }
-  .history-item .who { font-size: 8px; letter-spacing: 0.12em; font-weight: 700; flex: none; }
-  .history-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-  .history-item.agent .who { color: var(--cyan); }
-  .history-item.human .who, .history-item.neha .who, .history-item.priya .who, .history-item.suresh .who { color: var(--amber); }
-  .history-item.ivr .who { color: #8fa4b5; }
-  @keyframes line-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+  #keypad-status {
+    display: inline-flex; align-items: center; gap: 4px;
+    color: var(--cyan); letter-spacing: 0.04em; white-space: nowrap;
+  }
+  #keypad-status::before {
+    content: ""; width: 4px; height: 4px; border-radius: 50%;
+    background: currentColor; box-shadow: 0 0 8px currentColor;
+  }
+  .keypad-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+  .keypad-key {
+    height: 30px; border: 1px solid rgba(86, 224, 207, 0.22); border-radius: 7px;
+    background: rgba(255, 255, 255, 0.02); color: var(--ink);
+    font-family: var(--mono); font-size: 12px; cursor: pointer;
+    transition: background 160ms cubic-bezier(0.32, 0.72, 0, 1), border-color 160ms cubic-bezier(0.32, 0.72, 0, 1), color 160ms cubic-bezier(0.32, 0.72, 0, 1), transform 160ms cubic-bezier(0.32, 0.72, 0, 1), box-shadow 160ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  .keypad-key:hover { border-color: rgba(86, 224, 207, 0.55); background: rgba(86, 224, 207, 0.06); }
+  .keypad-key.pressed {
+    color: #04110f; background: var(--cyan); border-color: var(--cyan);
+    transform: scale(0.9);
+    box-shadow: 0 0 18px rgba(86, 224, 207, 0.55);
+  }
+  .orb-field { transition: padding-bottom 280ms cubic-bezier(0.32, 0.72, 0, 1); }
 
   .footer {
-    display: grid; grid-template-columns: 1fr auto 1fr;
-    align-items: center; gap: 14px;
-    border-top: 1px solid var(--line); padding-top: 13px;
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 14px;
+    border-top: 1px solid var(--line); padding-top: 12px;
   }
   .controls { display: flex; gap: 8px; align-items: center; }
   .primary {
@@ -451,39 +365,39 @@
   .primary:hover { filter: brightness(0.94); }
   .primary:active { transform: translateY(1px) scale(0.99); }
   .ghost {
-    border: 1px solid var(--line); border-radius: 999px; padding: 9px 14px;
+    border: 1px solid var(--line); border-radius: 999px; padding: 8px 14px;
     background: transparent; color: var(--muted); font-size: 11px; cursor: pointer;
     transition: color 160ms ease, border-color 160ms ease;
   }
   .ghost:hover { color: var(--ink); border-color: rgba(158, 190, 210, 0.32); }
-  .footer-note {
-    margin: 0; text-align: center; color: var(--dim);
-    font-family: var(--mono); font-size: 8.5px; letter-spacing: 0.04em; line-height: 1.5;
-    max-width: 54ch; justify-self: center;
+  .disclosure {
+    margin: 0; flex: 1; text-align: center;
+    font-family: var(--mono); font-size: 10px; letter-spacing: 0.02em; line-height: 1.4;
+    color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
-  .footer > .ghost { justify-self: end; }
 
   .result {
-    position: fixed; z-index: 15; left: 50%; bottom: 102px;
-    width: min(540px, calc(100vw - 28px));
-    transform: translateX(-50%) translateY(24px);
+    position: fixed; z-index: 15; left: 50%; bottom: 88px;
+    width: min(520px, calc(100vw - 28px));
+    transform: translateX(-50%) translateY(18px);
     opacity: 0; visibility: hidden; pointer-events: none;
-    display: grid; grid-template-columns: 1fr auto; gap: 14px 20px;
+    display: grid; grid-template-columns: 1fr auto;
+    grid-template-areas: "title actions" "grid grid";
+    gap: 16px 20px;
     padding: 18px 20px;
     background: rgba(6, 13, 20, 0.97);
     border: 1px solid rgba(120, 230, 220, 0.28);
-    border-radius: 18px;
+    border-radius: 16px;
     box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55);
     transition: opacity 500ms ease, transform 500ms cubic-bezier(0.16, 1, 0.3, 1), visibility 0s 500ms;
   }
   .result.show { opacity: 1; visibility: visible; transform: translateX(-50%) translateY(0); pointer-events: auto; transition: opacity 500ms ease, transform 500ms cubic-bezier(0.16, 1, 0.3, 1), visibility 0s; }
-  .result-eyebrow { font-family: var(--mono); font-size: 8px; letter-spacing: 0.2em; color: var(--dim); }
-  .result h2 { margin: 5px 0 0; font-size: 26px; letter-spacing: -0.03em; }
-  .result-grid { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 0; }
+  .result h2 { grid-area: title; margin: 0; font-size: 28px; letter-spacing: -0.03em; }
+  .result-grid { grid-area: grid; display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 0; }
   .result-grid div { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-  .result-grid dt { font-family: var(--mono); font-size: 8px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--dim); }
+  .result-grid dt { font-family: var(--mono); font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--dim); }
   .result-grid dd { margin: 0; font-size: 14px; color: var(--ink); }
-  .result-actions { display: flex; gap: 8px; align-self: start; justify-self: end; }
+  .result-actions { grid-area: actions; display: flex; gap: 8px; align-self: start; justify-self: end; }
 
   .scrim { position: fixed; inset: 0; z-index: 19; background: rgba(1, 4, 8, 0.6); backdrop-filter: blur(2px); }
   .drawer {
@@ -494,132 +408,98 @@
     transform: translateX(100%);
     visibility: hidden;
     transition: transform 360ms cubic-bezier(0.16, 1, 0.3, 1), visibility 0s 360ms;
-    display: flex; flex-direction: column; gap: 14px;
+    display: flex; flex-direction: column; gap: 18px;
     padding: 22px; overflow: hidden;
   }
   .drawer.open { transform: none; visibility: visible; transition: transform 360ms cubic-bezier(0.16, 1, 0.3, 1), visibility 0s; }
-  .drawer-head { display: flex; align-items: start; justify-content: space-between; gap: 12px; }
-  .drawer-head h2 { margin: 4px 0 0; font-size: 20px; letter-spacing: -0.02em; }
-  .drawer-meta { display: flex; flex-wrap: wrap; gap: 6px; }
-  .drawer-note { margin: 0; color: var(--dim); font-size: 11px; line-height: 1.5; max-width: 44ch; }
-  .meta-chip {
-    font-family: var(--mono); font-size: 8.5px; color: var(--muted);
-    border: 1px solid var(--line); border-radius: 999px; padding: 4px 8px;
-    max-width: 100%; min-width: 0;
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  }
-  .drawer-path { border-top: 1px solid var(--line); padding-top: 12px; }
-  .drawer-label { display: block; font-family: var(--mono); font-size: 8px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--dim); margin-bottom: 7px; }
-  .crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-family: var(--mono); font-size: 9px; color: var(--muted); }
-  .crumb { border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; color: var(--ink); background: rgba(12, 20, 30, 0.7); }
-  .crumb + .crumb::before { content: "›"; color: var(--dim); margin-right: 6px; }
-  .drawer-turns { list-style: none; margin: 0; padding: 0 4px 20px 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; flex: 1; }
+  .drawer-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .drawer-head h2 { margin: 0; font-size: 20px; letter-spacing: -0.02em; }
+  .drawer-turns { list-style: none; margin: 0; padding: 0 6px 24px 0; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; flex: 1; }
+  .drawer-turns:focus-visible { outline: 2px solid var(--cyan); outline-offset: -2px; }
   .drawer-turns.scrolled { mask-image: linear-gradient(to bottom, transparent 0, #000 18px); }
-  .drawer-turn { display: grid; grid-template-columns: 48px 1fr; gap: 8px; }
-  .drawer-who { font-family: var(--mono); font-size: 8px; letter-spacing: 0.1em; font-weight: 700; padding-top: 2px; }
+  .drawer-turn { display: grid; grid-template-columns: 64px 1fr; gap: 12px; }
+  .drawer-who { font-family: var(--mono); font-size: 10px; letter-spacing: 0.1em; font-weight: 700; padding-top: 2px; }
   .drawer-turn.agent .drawer-who { color: var(--cyan); }
   .drawer-turn.human .drawer-who, .drawer-turn.neha .drawer-who, .drawer-turn.priya .drawer-who, .drawer-turn.suresh .drawer-who { color: var(--amber); }
   .drawer-turn.ivr .drawer-who { color: #8fa4b5; }
-  .drawer-turn.transfer { grid-template-columns: 64px 1fr; }
+  .drawer-turn.transfer { grid-template-columns: 74px 1fr; }
   .drawer-turn.transfer .drawer-who { color: #c9b8ff; }
   .drawer-said { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-  .drawer-text { margin: 0; font-size: 12.5px; line-height: 1.5; color: #ccd8df; overflow-wrap: anywhere; }
-  .drawer-badge { font-family: var(--mono); font-size: 8px; color: var(--dim); }
-  .drawer-turn.agent .drawer-badge, .drawer-turn.human .drawer-badge,
-  .drawer-turn.neha .drawer-badge, .drawer-turn.priya .drawer-badge, .drawer-turn.suresh .drawer-badge { color: var(--muted); }
+  .drawer-text { margin: 0; font-size: 13px; line-height: 1.55; color: #ccd8df; overflow-wrap: anywhere; }
+  .drawer-badge { font-family: var(--mono); font-size: 10px; color: var(--dim); }
   .drawer-tool .drawer-who { color: var(--muted); }
   .drawer-tool-text {
-    margin: 0; font-family: var(--mono); font-size: 10px; line-height: 1.5;
+    margin: 0; font-family: var(--mono); font-size: 11px; line-height: 1.5;
     color: var(--muted); overflow-wrap: anywhere;
   }
   .drawer-empty { color: var(--dim); font-size: 12px; line-height: 1.5; }
 
-  @media (max-width: 980px) {
-    .keypad {
-      display: block;
-      width: 190px; max-width: calc(100vw - 28px);
-      padding: 8px; bottom: 0;
-    }
-    .keypad-head { margin: 0 2px 7px; }
-    .keypad-head > span:first-child { display: none; }
-    #keypad-status { font-size: 8px; }
-    .keypad-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
-    .keypad-key { width: auto; height: 34px; }
-    .keypad-key:not(.valid) { display: none; }
-  }
-  @media (max-width: 560px) {
-    .intake { padding: 14px; }
-    .intake-shell { border-radius: 24px; }
-    .intake-card { padding: 22px 18px 18px; border-radius: 19px; }
-    .intake-card h1 { font-size: 30px; }
-    .intake-sub { margin-bottom: 18px; font-size: 13px; }
-    #request { min-height: 120px; }
-    .intake-foot { align-items: stretch; flex-direction: column; gap: 14px; }
-    .intake-actions { width: 100%; }
-    .intake-actions .primary { flex: 1; justify-content: space-between; }
-  }
   @media (max-width: 760px) {
-    .stage { padding: 14px 14px 12px; gap: 10px; grid-template-rows: auto minmax(280px, 1fr) auto auto auto; }
-    .topbar { grid-template-columns: 1fr auto; }
-    .status-pill { grid-column: 1 / -1; grid-row: 2; justify-self: start; }
-    .lines-chip { grid-column: 1 / -1; grid-row: 3; justify-self: start; }
-    .brand-sub { display: none; }
+    .stage { padding: 14px 14px 12px; gap: 12px; grid-template-rows: auto minmax(280px, 1fr) auto auto; }
+    .status-pill { font-size: 9.5px; padding: 5px 9px; letter-spacing: 0.12em; }
+    .orb-role { font-size: 9px; }
     .orb-field { gap: 20px; }
+    .orb-field.keypad-open { padding-bottom: 142px; }
     .orb { --orb-size: clamp(124px, 34vw, 170px); }
     .orb-listen { gap: 7px; }
     .orb-listen i { width: 30px; height: 6px; }
     .orb-name { font-size: 9px; letter-spacing: 0.16em; }
     .orb-role { font-size: 7.5px; max-width: 150px; }
-    .caption { width: 100%; padding: 12px 4px 8px; }
+    .caption { width: 100%; padding: 10px 4px 6px; }
     #caption-text { font-size: clamp(17px, 5vw, 22px); }
-    .history { justify-content: flex-end; }
-    .history-item { max-width: 190px; font-size: 8px; }
-    .footer { grid-template-columns: 1fr auto; }
-    .footer-note { grid-column: 1 / -1; grid-row: 2; text-align: left; justify-self: start; max-width: none; }
-    .result { bottom: 136px; padding: 15px 16px; grid-template-columns: 1fr; }
-    .result-grid { grid-template-columns: repeat(3, 1fr); grid-row: 2; }
-    .result-actions { grid-row: 3; width: 100%; }
+    .footer { gap: 8px; }
+    .footer .ghost { padding: 7px 11px; font-size: 10px; }
+    .disclosure { font-size: 9px; }
+    .result { bottom: 80px; padding: 16px; grid-template-columns: 1fr; grid-template-areas: "title" "grid" "actions"; gap: 14px; }
+    .result h2 { font-size: 24px; }
+    .result-grid { grid-template-columns: 1.5fr 0.75fr 0.75fr; gap: 8px; }
+    .result-grid dd { font-size: 13px; }
+    .result-actions { width: 100%; justify-self: stretch; }
     .result-actions .ghost, .result-actions .primary { flex: 1; }
-    .drawer { padding: 18px 16px; }
+    .drawer { padding: 18px 16px; gap: 14px; }
+    .drawer-turn { grid-template-columns: 64px 1fr; gap: 10px; }
+    .drawer-turn.transfer { grid-template-columns: 74px 1fr; }
   }
   @media (max-width: 560px) {
-    .history-item { max-width: 175px; }
-    .history-item:nth-last-child(n + 3) { display: none; }
+    .intake { padding: 14px; }
+    .intake-card { padding: 22px 18px 18px; border-radius: 19px; }
+    .intake-card h1 { font-size: 28px; margin-bottom: 18px; }
+    #request { min-height: 120px; }
+    .intake-foot { align-items: stretch; flex-direction: column; gap: 14px; }
+    .intake-actions { width: 100%; }
+    .intake-actions .primary { flex: 1; justify-content: space-between; }
   }
   @media (max-width: 420px) {
     .orb-field { gap: 14px; }
     .orb { --orb-size: clamp(118px, 33vw, 148px); }
-    .keypad-key { width: 38px; height: 32px; }
+    .keypad { width: 146px; }
+  }
+  @media (max-width: 360px) {
     .result-grid { grid-template-columns: 1fr 1fr; }
   }
   @media (prefers-reduced-motion: reduce) {
-    .orb-wrap, .arc.flowing path, .ivr-pill.pulsing .ivr-wave i, .orb-listen i, .history-item { animation: none; }
+    .orb-wrap, .arc.flowing path, .orb-listen i { animation: none; }
     .orb, .orb-canvas, .orb-core, .orb-listen, .result, .drawer, .caption::before, .intake-card, .keypad { transition: none; animation: none; }
     .orb[data-state="listening"] .orb-listen i { opacity: 0.85; transform: none; }
   }
 </style>
 </head>
 <body class="intake-open">
-<div class="grain" aria-hidden="true"></div>
 <div class="vignette" aria-hidden="true"></div>
 
 <section class="intake open" id="intake" role="dialog" aria-modal="true" aria-labelledby="intake-title" aria-hidden="false">
-  <div class="intake-shell">
-    <div class="intake-card">
-      <div class="intake-eyebrow"><span class="dot"></span><span>SEEDHA VOICE AGENT · LOCAL</span></div>
-      <h1 id="intake-title">What should your agent handle?</h1>
-      <p class="intake-sub">Describe the issue in your own words. Your agent dials Airtel broadband, presses through the IVR, and hands you to a person who can fix it.</p>
-      <div class="intake-field-head">
-        <label class="intake-label" for="request">Your request</label>
-        <span class="intake-hint" id="request-count">0 / 280</span>
-      </div>
-      <textarea id="request" maxlength="280" rows="3" spellcheck="false" aria-describedby="request-count">My Airtel broadband has been down for three days, and the router shows a red light. I have restarted it twice. Please get me a line test and a credit note for the three days.</textarea>
-      <div class="intake-foot">
-        <span class="intake-note">Test IVR · no live call is placed</span>
-        <div class="intake-actions">
-          <button id="intake-close" class="ghost" type="button">Cancel</button>
-          <button id="connect" class="primary" type="button">Connect the agent<span class="primary-icon" aria-hidden="true">→</span></button>
-        </div>
+  <div class="intake-card">
+    <h1 id="intake-title">What should your agent handle?</h1>
+    <div class="intake-field-head">
+      <label class="intake-label" for="request">Your request</label>
+      <span class="intake-hint" id="request-count">0 / 280</span>
+    </div>
+    <textarea id="request" maxlength="280" rows="4" spellcheck="false" aria-describedby="request-count">My Airtel broadband has been down for three days, and the router shows a red light. I have restarted it twice. Please get me a line test and a credit note for the three days.</textarea>
+    <div class="intake-foot">
+      <p class="disclosure">Synthetic demo. No live call.</p>
+      <div class="intake-actions">
+        <button id="intake-close" class="ghost" type="button" hidden>Cancel</button>
+        <button id="connect" class="primary" type="button">Connect<span class="primary-icon" aria-hidden="true">→</span></button>
       </div>
     </div>
   </div>
@@ -627,11 +507,10 @@
 
 <main class="stage" inert>
   <header class="topbar">
-    <div class="brand"><span class="brand-mark">SEEDHA</span><span class="brand-sub">transfer call study</span></div>
+    <div class="brand">SEEDHA</div>
     <div class="status-pill" id="status" data-tone="idle" role="status" aria-live="polite">
       <span class="status-dot"></span><span id="status-text">READY</span>
     </div>
-    <div class="lines-chip" id="lines-chip">0 lines opened · 0 closed</div>
   </header>
 
   <section class="orb-field" id="orb-field" data-active="none" aria-label="Care call stage">
@@ -644,10 +523,6 @@
       </defs>
       <path id="arc-path" d="M 250 280 C 390 120, 610 120, 750 280"></path>
     </svg>
-
-    <div class="ivr-pill" id="ivr-pill" aria-hidden="true">
-      <span>IVR</span><span class="ivr-wave"><i></i><i></i><i></i><i></i></span>
-    </div>
 
     <div class="orb-wrap" data-side="assistant">
       <div class="orb orb-assistant" id="orb-agent" data-state="idle" role="img" aria-label="ASSISTANT idle" style="--level:0">
@@ -670,7 +545,7 @@
     </div>
 
     <div class="keypad" id="keypad" role="group" aria-label="IVR keypad" aria-hidden="true">
-      <div class="keypad-head"><span>IVR KEYPAD</span><span id="keypad-status">WAITING</span></div>
+      <div class="keypad-head"><span>IVR</span><span id="keypad-status">WAITING</span></div>
       <div class="keypad-grid" id="keypad-grid"></div>
     </div>
   </section>
@@ -678,26 +553,20 @@
   <section class="caption" id="caption" data-speaker="none" aria-live="polite">
     <span id="caption-speaker" class="sr-only">STANDBY</span>
     <span id="caption-source" class="sr-only">no live call</span>
-    <p id="caption-text">Describe the request, then connect the agent. The IVR and hold are recorded; the care agents and the assistant are generated locally.</p>
+    <p id="caption-text">The IVR and hold are recorded. The agents are generated.</p>
   </section>
-
-  <section class="history" id="history" aria-label="Recent lines"></section>
 
   <footer class="footer">
     <div class="controls">
-      <button id="start" class="primary" aria-haspopup="dialog">Start</button>
       <button id="mute" class="ghost" aria-pressed="false">Mute</button>
     </div>
-    <p class="footer-note">Synthetic Airtel-style IVR and hold are recorded. The care agents and assistant are generated. No live call is placed.</p>
+    <p class="disclosure">Synthetic demo. No live call.</p>
     <button id="transcript-button" class="ghost" aria-haspopup="dialog" aria-controls="drawer" aria-expanded="false">Transcript</button>
   </footer>
 </main>
 
 <section class="result" id="result" aria-hidden="true" inert>
-  <div class="result-top">
-    <span class="result-eyebrow">DEMO OUTCOME</span>
-    <h2 id="result-complaint">AIRTEL-4821</h2>
-  </div>
+  <h2 id="result-complaint">AIRTEL-4821</h2>
   <div class="result-actions">
     <button id="result-new" class="ghost" type="button">New request</button>
     <button id="result-replay" class="primary" type="button">Replay call</button>
@@ -712,21 +581,10 @@
 <div class="scrim" id="scrim" hidden></div>
 <aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" aria-hidden="true" inert>
   <div class="drawer-head">
-    <div><span class="result-eyebrow">CALL RECORD</span><h2 id="drawer-title">Transcript</h2></div>
+    <h2 id="drawer-title">Transcript</h2>
     <button id="drawer-close" class="ghost">Close</button>
   </div>
-  <div class="drawer-meta">
-    <span class="meta-chip" id="model-chip">model: checking</span>
-    <span class="meta-chip">ASR: Qwen3-ASR 0.6B</span>
-    <span class="meta-chip" id="brief-chip">brief: waiting</span>
-    <span class="meta-chip" id="request-chip">request: waiting</span>
-  </div>
-  <p class="drawer-note">The care agents and the assistant are both generated locally. The IVR and hold audio are recorded. No live call is placed.</p>
-  <div class="drawer-path">
-    <span class="drawer-label">Technical IVR path</span>
-    <div class="crumbs" id="drawer-path-crumbs"><span class="crumb">Root</span></div>
-  </div>
-  <ol class="drawer-turns" id="drawer-turns"><li class="drawer-empty">Press Start to open the call.</li></ol>
+  <ol class="drawer-turns" id="drawer-turns" tabindex="0" aria-label="Call transcript"><li class="drawer-empty">No call yet.</li></ol>
 </aside>
 
 <audio id="voice" preload="auto"></audio>
@@ -737,15 +595,13 @@
   const voice = $("voice");
   const holdAudio = $("hold-audio");
   const SPEAKERS = { agent: "ASSISTANT", neha: "NEHA", priya: "PRIYA", suresh: "SURESH", human: "PRIYA", ivr: "IVR" };
-  const SPEAKER_SHORT = { agent: "AI", neha: "NEHA", priya: "PRIYA", suresh: "SURESH", human: "PRIYA", ivr: "IVR" };
   const CARE_SPEAKERS = new Set(["human", "neha", "priya", "suresh"]);
   const LEGS = ["retention", "technical", "care"];
-  const KEYPAD_KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#"];
+  const KEYPAD_KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
   const DTMF = {
     "1": [697, 1209], "2": [697, 1336], "3": [697, 1477],
     "4": [770, 1209], "5": [770, 1336], "6": [770, 1477],
     "7": [852, 1209], "8": [852, 1336], "9": [852, 1477],
-    "*": [941, 1209], "0": [941, 1336], "#": [941, 1477],
   };
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -759,14 +615,7 @@
   let audioArmed = false;
   let activeSpeaker = "none";
   let lastClip = null;
-  let linesOpened = 0;
-  let linesClosed = 0;
-  let outcome = null;
-  let pathSteps = [];
-  let optionsByLeg = {};
-  let turnCount = 0;
   let currentRequest = "";
-  let keypadOptions = new Set();
   let pressedTimer = null;
   let intakeTrigger = null;
   let orbLineTimer = null;
@@ -1098,10 +947,6 @@ void main() {
     $("status").dataset.tone = tone || "idle";
   }
 
-  function setLines() {
-    $("lines-chip").textContent = linesOpened + " lines opened · " + linesClosed + " closed";
-  }
-
   function setCareLive(live) {
     $("care-wrap").dataset.live = String(live);
     if (!live) {
@@ -1141,19 +986,6 @@ void main() {
     }
   }
 
-  function setIvr(visible) {
-    $("ivr-pill").classList.toggle("show", visible);
-  }
-
-  function pulseIvr(ms) {
-    const pill = $("ivr-pill");
-    pill.classList.remove("pulsing");
-    void pill.offsetWidth;
-    pill.classList.add("pulsing");
-    clearTimeout(pulseIvr.timer);
-    pulseIvr.timer = setTimeout(() => pill.classList.remove("pulsing"), Math.max(600, ms || 1500));
-  }
-
   function setArcFlowing(flow) {
     $("arc").classList.toggle("flowing", flow);
   }
@@ -1166,29 +998,24 @@ void main() {
       button.dataset.key = digit;
       button.textContent = digit;
       button.setAttribute("aria-label", "Press " + digit);
-      button.addEventListener("click", () => {
-        if (keypadOptions.has(digit)) pressKey(digit, "YOU");
-      });
+      button.addEventListener("click", () => pressKey(digit, "YOU"));
       $("keypad-grid").append(button);
     });
   }
 
-  function showKeypad(options) {
-    keypadOptions = new Set((options || []).map((option) => option.digit));
-    document.querySelectorAll(".keypad-key").forEach((key) => {
-      const valid = keypadOptions.has(key.dataset.key);
-      key.classList.toggle("valid", valid);
-      key.disabled = !valid;
-    });
+  function showKeypad() {
     $("keypad-status").textContent = "AGENT CHOOSING";
     $("keypad").classList.add("show");
     $("keypad").setAttribute("aria-hidden", "false");
+    $("orb-field").classList.add("keypad-open");
   }
 
   function hideKeypad() {
+    clearTimeout(pressedTimer);
     $("keypad").classList.remove("show");
     $("keypad").setAttribute("aria-hidden", "true");
     $("keypad-status").textContent = "WAITING";
+    $("orb-field").classList.remove("keypad-open");
     document.querySelectorAll(".keypad-key.pressed").forEach((key) => key.classList.remove("pressed"));
   }
 
@@ -1250,7 +1077,6 @@ void main() {
   }
 
   function appendTurn(speaker, text, source, latency) {
-    turnCount += 1;
     const kind = SPEAKERS[speaker] ? speaker : "ivr";
     const badge = sourceLabel(source, latency, kind);
 
@@ -1275,20 +1101,6 @@ void main() {
     list.append(item);
     list.scrollTop = list.scrollHeight;
     list.classList.toggle("scrolled", list.scrollTop > 4);
-
-    const chip = document.createElement("span");
-    chip.className = "history-item " + kind;
-    chip.title = text;
-    const chipWho = document.createElement("span");
-    chipWho.className = "who";
-    chipWho.textContent = SPEAKER_SHORT[kind];
-    const chipText = document.createElement("span");
-    chipText.className = "history-text";
-    chipText.textContent = text.length > 64 ? text.slice(0, 61).trimEnd() + "..." : text;
-    chip.append(chipWho, chipText);
-    const history = $("history");
-    history.append(chip);
-    while (history.children.length > 6) history.firstChild.remove();
   }
 
   function appendTool(agent, name, args, result) {
@@ -1471,10 +1283,6 @@ void main() {
     if (CARE_SPEAKERS.has(speaker) && holdLooping) stopHoldAudio();
     if (CARE_SPEAKERS.has(speaker)) setCareLive(true);
     setActive(side);
-    if (side === "ivr") {
-      setIvr(true);
-      pulseIvr(ms);
-    }
     playLine(url, ms, text);
     clearTimeout(orbLineTimer);
     if (side === "agent" || side === "human") {
@@ -1483,28 +1291,6 @@ void main() {
         if (activeSpeaker === side) setOrbState(side, "idle");
       }, duration + 220);
     }
-  }
-
-  function renderPath() {
-    const path = $("drawer-path-crumbs");
-    path.innerHTML = "";
-    const root = document.createElement("span");
-    root.className = "crumb";
-    root.textContent = "Root";
-    path.append(root);
-    pathSteps.forEach((step) => {
-      const crumb = document.createElement("span");
-      crumb.className = "crumb";
-      crumb.textContent = step;
-      path.append(crumb);
-    });
-  }
-
-  function pushPath(digit) {
-    const options = optionsByLeg.technical || [];
-    const chosen = options.find((option) => option.digit === digit);
-    pathSteps.push(digit + " " + (chosen ? chosen.label : "option " + digit));
-    renderPath();
   }
 
   function resetUi() {
@@ -1517,57 +1303,37 @@ void main() {
     setActive("none");
     setCareLive(false);
     setCareAgent("PRIYA", "Airtel broadband technical");
-    setIvr(false);
     hideKeypad();
     clearTimeout(pressedTimer);
     clearTimeout(orbLineTimer);
     bridgedOnce = false;
     setArcFlowing(false);
-    linesOpened = 0;
-    linesClosed = 0;
-    setLines();
-    outcome = null;
     lastClip = null;
-    pathSteps = [];
-    optionsByLeg = {};
-    turnCount = 0;
-    renderPath();
     $("caption").dataset.speaker = "none";
     $("caption-speaker").textContent = "STANDBY";
     $("caption-source").textContent = "no live call";
-    $("caption-text").textContent = "Describe the request, then connect the agent. The IVR and hold are recorded; the care agents and the assistant are generated locally.";
-    $("history").innerHTML = "";
-    $("drawer-turns").innerHTML = '<li class="drawer-empty">Press Start to open the call.</li>';
+    $("caption-text").textContent = "The IVR and hold are recorded. The agents are generated.";
+    $("drawer-turns").innerHTML = '<li class="drawer-empty">No call yet.</li>';
     $("drawer-turns").classList.remove("scrolled");
-    $("brief-chip").textContent = "brief: waiting";
-    $("request-chip").textContent = "request: waiting";
-    $("request-chip").removeAttribute("title");
     $("result").classList.remove("show");
     $("result").setAttribute("aria-hidden", "true");
-    $("start").hidden = false;
-    $("start").textContent = "Start";
     $("mute").textContent = muted ? "Unmute" : "Mute";
     document.body.classList.remove("result-open");
   }
 
-  function valueOrDash(value) {
-    return value === undefined || value === null || value === "" ? "—" : value;
-  }
-
   function showResult(event) {
-    outcome = event;
     $("result-complaint").textContent = event.complaint_id;
     $("result-engineer").textContent = String(event.promised || "").split(",")[0] || "—";
     $("result-wait").textContent = Number(event.user_wait_s) === 0 ? "0 min" : Math.round(Number(event.user_wait_s) / 60) + " min";
     $("result-transfers").textContent = String(event.transfers);
     $("result").classList.add("show");
     $("result").setAttribute("aria-hidden", "false");
-    $("start").hidden = true;
     document.body.classList.add("result-open");
   }
 
   function openIntake() {
     intakeTrigger = document.activeElement;
+    $("intake-close").hidden = !$("result").classList.contains("show");
     if (currentRequest) $("request").value = currentRequest;
     syncRequestCount();
     $("intake").classList.add("open");
@@ -1587,7 +1353,7 @@ void main() {
     const inResult = intakeTrigger && intakeTrigger.closest("#result");
     const resultShowing = $("result").classList.contains("show");
     const canRestore = intakeTrigger && intakeTrigger !== document.body && !intakeTrigger.closest("[inert]") && !(inResult && !resultShowing) && intakeTrigger.getClientRects().length > 0 && getComputedStyle(intakeTrigger).visibility !== "hidden";
-    const target = canRestore ? intakeTrigger : $("start");
+    const target = canRestore ? intakeTrigger : $("transcript-button");
     if (!target || target.hidden) return;
     requestAnimationFrame(() => {
       if (!target.hidden && !target.closest("[inert]")) target.focus();
@@ -1663,55 +1429,34 @@ void main() {
       case "started":
         resetUi();
         closeIntake();
-        $("start").hidden = true;
         currentRequest = event.issue || currentRequest;
-        $("request-chip").textContent = "request: " + currentRequest;
-        $("request-chip").title = currentRequest;
         setStatus("DIALING", "live");
-        if (event.model) $("model-chip").textContent = "model: " + event.model;
-        break;
-
-      case "leg_opened":
-        linesOpened += 1;
-        setLines();
         break;
 
       case "prompt":
-        optionsByLeg[event.leg] = event.options || [];
         if (event.leg !== "technical") break;
-        showKeypad(event.options || []);
+        showKeypad();
         setStatus("IVR", "live");
-        setIvr(true);
         setActive("ivr");
         if (event.audio) {
           appendTurn("ivr", event.text, "recorded", 0);
           setCaption("ivr", event.text, "recorded", 0);
           playLine(event.audio.url, event.audio.ms, event.text);
-          pulseIvr(event.audio.ms);
         }
         break;
 
-      case "thinking":
+      case "decision":
+        if (event.leg === "technical" && event.digit) pressKey(event.digit);
         break;
-
-      case "decision": {
-        if (event.leg !== "technical") break;
-        if (event.digit) pressKey(event.digit);
-        if (event.digit) pushPath(event.digit);
-        break;
-      }
 
       case "holding":
         hideKeypad();
         setStatus("HOLD", "hold");
-        setIvr(true);
         setActive("ivr");
-        pulseIvr(Number(event.seconds) * 1000);
         break;
 
       case "human":
         hideKeypad();
-        setIvr(false);
         setCareAgent(event.name, event.department);
         setCareLive(true);
         setActive("hold");
@@ -1721,7 +1466,6 @@ void main() {
 
       case "transfer":
         hideKeypad();
-        setIvr(false);
         setCareLive(false);
         setActive("hold");
         setArcFlowing(false);
@@ -1742,16 +1486,10 @@ void main() {
         bridgedOnce = true;
         setStatus("BRIDGED", "live");
         setArcFlowing(true);
-        $("brief-chip").textContent = "brief: delivered";
         break;
 
       case "speech":
         showLine(event.speaker, event.text, event.source, event.latency_ms, event.url || "", event.ms);
-        break;
-
-      case "cancelled":
-        linesClosed += 1;
-        setLines();
         break;
 
       case "outcome":
@@ -1766,21 +1504,16 @@ void main() {
         clearTimeout(orbLineTimer);
         setStatus("CALL ENDED", "done");
         setActive("none");
-        setIvr(false);
         break;
     }
   }
 
   buildKeypad();
 
-  $("start").addEventListener("click", openIntake);
   $("connect").addEventListener("click", startDemo);
   $("intake-close").addEventListener("click", () => closeIntake(true));
   $("result-replay").addEventListener("click", replayDemo);
-  $("result-new").addEventListener("click", () => {
-    resetUi();
-    openIntake();
-  });
+  $("result-new").addEventListener("click", openIntake);
   $("request").addEventListener("input", syncRequestCount);
   $("request").addEventListener("keydown", (event) => {
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) startDemo();
@@ -1799,29 +1532,38 @@ void main() {
   $("drawer-turns").addEventListener("scroll", () => {
     $("drawer-turns").classList.toggle("scrolled", $("drawer-turns").scrollTop > 4);
   }, { passive: true });
-  function drawerFocusables() {
-    return Array.from($("drawer").querySelectorAll(
-      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+  function focusables(container) {
+    return Array.from(container.querySelectorAll(
+      'button:not([disabled]):not([hidden]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
     )).filter((el) => el.getClientRects().length > 0);
   }
 
+  function trapFocus(event, container) {
+    const items = focusables(container);
+    if (!items.length) return;
+    const first = items[0];
+    const last = items[items.length - 1];
+    const inside = container.contains(document.activeElement);
+    if (!inside || (!event.shiftKey && document.activeElement === last) || (event.shiftKey && document.activeElement === first)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+    }
+  }
+
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Tab" && $("drawer").classList.contains("open")) {
-      const items = drawerFocusables();
-      if (items.length) {
-        const first = items[0];
-        const last = items[items.length - 1];
-        const inside = $("drawer").contains(document.activeElement);
-        if (!inside || (!event.shiftKey && document.activeElement === last) || (event.shiftKey && document.activeElement === first)) {
-          event.preventDefault();
-          (event.shiftKey ? last : first).focus();
-        }
-      }
+    const drawerOpen = $("drawer").classList.contains("open");
+    const intakeOpen = $("intake").classList.contains("open");
+    if (event.key === "Tab" && drawerOpen) {
+      trapFocus(event, $("drawer"));
+      return;
+    }
+    if (event.key === "Tab" && intakeOpen) {
+      trapFocus(event, $("intake"));
       return;
     }
     if (event.key !== "Escape") return;
-    if ($("drawer").classList.contains("open")) closeDrawer();
-    else if ($("intake").classList.contains("open")) closeIntake(true);
+    if (drawerOpen) closeDrawer();
+    else if (intakeOpen && !$("intake-close").hidden) closeIntake(true);
   });
 
   syncRequestCount();
@@ -1831,13 +1573,6 @@ void main() {
   voice.addEventListener("pause", stopAnalyser);
   voice.addEventListener("ended", stopAnalyser);
   voice.addEventListener("error", stopAnalyser);
-
-  fetch("/api/state")
-    .then((response) => response.json())
-    .then((data) => {
-      if (data.model) $("model-chip").textContent = "model: " + data.model;
-    })
-    .catch(() => {});
 
   const eventSource = new EventSource("/api/events");
   eventSource.addEventListener("demo", (message) => {

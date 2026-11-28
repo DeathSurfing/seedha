@@ -243,8 +243,22 @@ mod tests {
         assert!(body.contains("playDtmf"));
         assert!(body.contains("createAnalyser"));
         assert!(body.contains("AudioContext"));
-        assert!(body.contains("id=\"start\""));
-        assert!(body.contains("DEMO OUTCOME"));
+        assert!(body.contains("id=\"result-complaint\""));
+        assert!(body.contains("id=\"result-replay\""));
+        assert!(body.contains("id=\"result-new\""));
+        assert!(body.contains("class=\"disclosure\""));
+        assert!(body.contains("Synthetic demo. No live call."));
+        assert!(body.contains(
+            "const KEYPAD_KEYS = [\"1\", \"2\", \"3\", \"4\", \"5\", \"6\", \"7\", \"8\", \"9\"];"
+        ));
+        assert!(!body.contains("id=\"start\""));
+        assert!(!body.contains("lines-chip"));
+        assert!(!body.contains("class=\"history\""));
+        assert!(!body.contains("id=\"ivr-pill\""));
+        assert!(!body.contains("meta-chip"));
+        assert!(!body.contains("drawer-path"));
+        assert!(!body.contains("intake-sub"));
+        assert!(!body.contains("DEMO OUTCOME"));
         assert!(body.contains("id=\"hold-audio\""));
         assert!(body.contains("startHoldAudio"));
         assert!(body.contains("stopHoldAudio"));
