@@ -164,14 +164,20 @@ fn the_vad_separates_a_noisy_utterance_from_plain_noise() {
         .into_iter()
         .map(|sample| sample.round() as i16)
         .collect();
+    let loud_noise: Vec<i16> = noise(INPUT_RATE as usize, 3_000.0, 7)
+        .into_iter()
+        .map(|sample| sample.round() as i16)
+        .collect();
     let mut denoiser = Denoiser::new();
+    let mut loud_denoiser = Denoiser::new();
 
     let (_, speech_activity): (AudioChunk, Activity) = denoiser.process(pcm_chunk(&speech, 0));
     let (_, noise_activity) = denoiser.process(pcm_chunk(&only_noise, 0));
+    let (_, loud_activity) = loud_denoiser.process(pcm_chunk(&loud_noise, 0));
 
     println!(
-        "VAD noisy speech {:.3}, noise only {:.3}",
-        speech_activity.speech, noise_activity.speech
+        "VAD noisy speech {:.3}, quiet noise {:.3}, loud noise {:.3}",
+        speech_activity.speech, noise_activity.speech, loud_activity.speech
     );
 
     assert!(
@@ -181,8 +187,13 @@ fn the_vad_separates_a_noisy_utterance_from_plain_noise() {
     );
     assert!(
         noise_activity.speech < 0.2,
-        "noise-only VAD was {:.3}",
+        "quiet noise-only VAD was {:.3}",
         noise_activity.speech
+    );
+    assert!(
+        loud_activity.speech < 0.2,
+        "loud noise-only VAD was {:.3}",
+        loud_activity.speech
     );
 }
 

@@ -10,9 +10,12 @@ const FRAME: usize = DenoiseState::FRAME_SIZE;
 const TAPS: usize = 191;
 const CUTOFF_HZ: f32 = 3_400.0;
 const DELAY: usize = (TAPS - 1) / 2;
+const SPEECH_FLOOR: f32 = 0.5;
 
 /// The denoised speech and music levels for one inbound audio chunk. `speech`
-/// comes from the RNNoise VAD, not from an energy gate.
+/// comes from the RNNoise VAD, not from an energy gate. A VAD probability below
+/// 0.5 is treated as no speech, so loud call-center noise cannot look like a
+/// person.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Activity {
     pub speech: f32,
@@ -104,8 +107,10 @@ impl Denoiser {
             .into_iter()
             .map(|sample| sample.round().clamp(-32_768.0, 32_767.0) as i16)
             .collect();
+        let speech = percentile(&probabilities, 0.9);
+        let speech = if speech < SPEECH_FLOOR { 0.0 } else { speech };
 
-        (output, percentile(&probabilities, 0.9))
+        (output, speech)
     }
 
     /// Interpolates 8 kHz to 48 kHz. Zero stuffing loses a factor of six of

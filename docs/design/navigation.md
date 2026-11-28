@@ -56,7 +56,7 @@ Keep a 300 ms pre-roll so the first syllable is not clipped.
 
 ### 2. Segment
 
-An IVR prompt is a burst of speech followed by silence. The implemented inbound stage uses RNNoise's per-frame VAD as the chunk's speech level (90th percentile), so a noisy line does not look like speech and the turn classifier sees a cleaned level. A turn-level gate that finds the end of the prompt is not built; the mock trace already supplies one media chunk per utterance.
+An IVR prompt is a burst of speech followed by silence. The implemented inbound stage uses RNNoise's per-frame VAD as the chunk's speech level (90th percentile, gated below 0.5), so a noisy line does not look like speech and the turn classifier sees a cleaned level. A turn-level gate that finds the end of the prompt is not built; the mock trace already supplies one media chunk per utterance. The denoiser filters each chunk independently, so utterance-sized chunks are the contract; carrying FIR state across 20 ms frames is not built.
 
 If the audio is continuous and has no speech, classify it as hold music and do not call the model.
 
