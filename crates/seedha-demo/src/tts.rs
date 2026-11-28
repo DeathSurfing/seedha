@@ -220,7 +220,8 @@ fn synthesize_piper(text: &str, voice: Voice) -> Option<GeneratedAudio> {
     fs::create_dir_all(&dir).ok()?;
     let file = format!("reply-{}.wav", uuid::Uuid::new_v4());
     let path = dir.join(&file);
-    let spoken = spoken_form(text);
+    // Piper cannot perform the tags, so it speaks the cleaned line instead of the tag names.
+    let spoken = spoken_form(&strip_expression_tags(text));
 
     let mut child = Command::new(&piper)
         .arg("--model")
