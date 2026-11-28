@@ -40,6 +40,7 @@ e2e:
     cargo test -p seedha-demo --test two_agent_e2e -- --ignored --nocapture
 
 # Chatterbox 0.5B TTS sidecar on 127.0.0.1:11500. The demo falls back to Piper when it is down.
+[env('PYTHONIOENCODING', 'utf-8')]
 tts:
     "{{chatterbox_python}}" tools/chatterbox_tts_server.py
 

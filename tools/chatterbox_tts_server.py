@@ -160,7 +160,7 @@ def tts(request: TtsRequest):
             cfg_weight=CFG_WEIGHT,
         )
     audio = wav_bytes(samples.cpu().numpy(), model.sr)
-    seconds = len(np.asarray(samples).reshape(-1)) / float(model.sr)
+    seconds = int(samples.numel()) / float(model.sr)
     log.info(
         "voice=%s chars=%d audio=%.2fs synth=%.2fs",
         request.voice,
