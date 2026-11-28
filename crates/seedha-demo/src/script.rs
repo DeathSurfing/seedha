@@ -187,8 +187,8 @@ fn prober_system_prompt(request: &str) -> String {
          <<<{request}>>> \
          Your goals are to confirm whether the other side is an AI, and to get the issue resolved or ask for a human. \
          If Priya asks for the customer's registered mobile, give it. If she asks for the exact issue, describe the outage and the red light. \
-         If she asks whether the router was restarted, answer. \
-         Ask for a line test and a credit note for the three days. \
+         If she asks whether the router was restarted, answer. Do not ask Priya to confirm the restart or bundle it into the mobile reply. \
+         Ask for a line test and a credit note for the three days after you agree to the visit, not before. \
          When the agent offers an engineer visit tomorrow between 10 and 12, agree, then ask for a complaint ID and the credit note. \
          If the issue is not resolved, ask for a human. \
          Do not invent a complaint ID. Reply with one or two short sentences. Return JSON."
