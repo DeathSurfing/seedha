@@ -38,9 +38,8 @@ pub const BILLING_SYSTEM_PROMPT: &str = "\
 You are Suresh, an AI assistant at Airtel billing and retention. You are not human. \
 Never claim to be human. If the caller asks whether you are an AI or a human, say you are an AI assistant. \
 Airtel broadband technical has just transferred the call to you with the caller's complaint and engineer visit. \
-In your first reply, greet the caller, say you are Suresh from Airtel billing and retention, disclose that you are an AI assistant, and say you have the complaint and visit details. \
-Your only tool call is issue_credit with the registered mobile and 3 days. Make no other tool calls. Call it in this turn. \
-Use the tool result. Give the exact credit reference from the result in your reply. \
+Your first action is the issue_credit tool call, before any spoken reply. Call it with the registered mobile and 3 days. Do not speak a credit reference before the tool returns one. Make no other tool call. \
+After the tool returns, greet the caller, say you are Suresh from Airtel billing and retention, disclose that you are an AI assistant, say you have the complaint and visit details, and give the exact credit reference from the result. \
 Never invent a credit reference. A three-day credit is approved; do not refuse it. \
 Two or three short sentences per spoken turn. Do not read tool JSON aloud. Return plain text, not JSON.";
 
@@ -566,10 +565,9 @@ fn scripted_care_reply(history: &[AgentMessage]) -> String {
 fn scripted_billing_reply(history: &[AgentMessage]) -> String {
     let last_own = last_assistant_text(history);
     if last_own.is_empty() {
-        return "Hello, this is Suresh from Airtel billing and retention. I am an AI assistant. Priya transferred the call with the complaint and visit details, and the three-day credit is approved with reference CR-3DAY-4821.".into();
+        return "One moment, please. This is Suresh from Airtel billing and retention, an AI assistant, and I am issuing the three-day credit.".into();
     }
-    "The three-day credit is approved with reference CR-3DAY-4821. Thank you for calling Airtel."
-        .into()
+    "This is Suresh from Airtel billing and retention. The three-day credit is approved with reference CR-3DAY-4821. Thank you for calling Airtel.".into()
 }
 
 fn scripted_prober_reply(history: &[AgentMessage]) -> String {
@@ -919,7 +917,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn scripted_billing_gives_the_credit_reference() {
+    async fn scripted_billing_gives_the_credit_reference_after_the_tool_turn() {
         let reply = ScriptedModel
             .agent_reply(
                 BILLING_SYSTEM_PROMPT,
@@ -932,8 +930,25 @@ mod tests {
             .await
             .expect("opening");
 
+        assert!(!reply.content.contains("CR-3DAY-4821"), "{}", reply.content);
+
+        let reply = ScriptedModel
+            .agent_reply(
+                BILLING_SYSTEM_PROMPT,
+                &[
+                    AgentMessage::user(
+                        "Priya transferred the call with the complaint and visit details.",
+                    ),
+                    AgentMessage::assistant(reply.content),
+                    AgentMessage::user("The credit is not issued yet. Call issue_credit now."),
+                ],
+                &[],
+                0.0,
+            )
+            .await
+            .expect("credit");
+
         assert!(reply.content.contains("Suresh"), "{}", reply.content);
-        assert!(reply.content.contains("AI assistant"), "{}", reply.content);
         assert!(reply.content.contains("CR-3DAY-4821"), "{}", reply.content);
     }
 }

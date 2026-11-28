@@ -485,6 +485,7 @@ pub async fn run_demo(state: AppState, request: String) {
     let mut care_said = String::new();
     let mut issue_line = String::new();
     let mut prober_line = String::new();
+    let mut mobile_line = String::new();
     let mut technical_line = String::new();
     let mut credit_heard = false;
     let mut opening = true;
@@ -499,7 +500,7 @@ pub async fn run_demo(state: AppState, request: String) {
             phase.voice(),
             phase.label(),
             &first_tools,
-            move |text| care_guard(text, first_check, false),
+            move |text| care_guard(text, first_check, false, false),
         )
         .await,
     );
@@ -511,13 +512,14 @@ pub async fn run_demo(state: AppState, request: String) {
                 let tools = active_care_tools(phase, &care_defs, &call);
                 let check_phase = phase;
                 let visit_agreed = call.visit_agreed;
+                let credit_issued = call.credit_issued;
                 prepare_turn(
                     &state,
                     &mut agents[phase.index()],
                     phase.voice(),
                     phase.label(),
                     &tools,
-                    move |text| care_guard(text, check_phase, visit_agreed),
+                    move |text| care_guard(text, check_phase, visit_agreed, credit_issued),
                 )
                 .await
             }
@@ -570,10 +572,12 @@ pub async fn run_demo(state: AppState, request: String) {
         let traces = std::mem::take(&mut care_turn.tools);
         for trace in &traces {
             match trace.name.as_str() {
-                "run_line_test" => call.line_tested = true,
-                "create_complaint" => call.complaint_created = true,
-                "book_visit" => call.visit_booked = true,
-                "issue_credit" => call.credit_issued = true,
+                "run_line_test" => call.line_tested = trace.data.get("result").is_some(),
+                "create_complaint" => {
+                    call.complaint_created = trace.data.get("complaint_id").is_some();
+                }
+                "book_visit" => call.visit_booked = trace.data.get("date").is_some(),
+                "issue_credit" => call.credit_issued = trace.data.get("credit_id").is_some(),
                 _ => {}
             }
         }
@@ -619,7 +623,7 @@ pub async fn run_demo(state: AppState, request: String) {
             phase = next;
             let brief = match phase {
                 Phase::Technical => technical_brief(&issue_line),
-                Phase::Billing => billing_brief(&prober_line, &technical_line),
+                Phase::Billing => billing_brief(&prober_line, &technical_line, &mobile_line),
                 _ => String::new(),
             };
             agents[phase.index()].hear(&brief);
@@ -648,13 +652,14 @@ pub async fn run_demo(state: AppState, request: String) {
             let tools = active_care_tools(phase, &care_defs, &call);
             let check_phase = phase;
             let visit_agreed = call.visit_agreed;
+            let credit_issued = call.credit_issued;
             let mut retry = prepare_turn(
                 &state,
                 &mut agents[phase.index()],
                 phase.voice(),
                 phase.label(),
                 &tools,
-                move |text| care_guard(text, check_phase, visit_agreed),
+                move |text| care_guard(text, check_phase, visit_agreed, credit_issued),
             )
             .await;
             sleep_until(turn_end + GAP).await;
@@ -667,7 +672,7 @@ pub async fn run_demo(state: AppState, request: String) {
             }
             let traces = std::mem::take(&mut retry.tools);
             for trace in &traces {
-                if trace.name == "issue_credit" {
+                if trace.name == "issue_credit" && trace.data.get("credit_id").is_some() {
                     call.credit_issued = true;
                 }
             }
@@ -692,6 +697,7 @@ pub async fn run_demo(state: AppState, request: String) {
         }
         if gives_mobile(&prober_turn.text) {
             call.mobile_given = true;
+            mobile_line = prober_turn.text.clone();
         }
         if call.visit_offered && prober_agrees(&prober_turn.text) {
             call.visit_agreed = true;
@@ -750,9 +756,9 @@ fn technical_brief(issue_line: &str) -> String {
 }
 
 /// The billing brief carries only what the technical agent and the caller said.
-fn billing_brief(prober_line: &str, technical_line: &str) -> String {
+fn billing_brief(prober_line: &str, technical_line: &str, mobile_line: &str) -> String {
     format!(
-        "Priya from Airtel broadband technical has transferred the call to you, Suresh in Airtel billing and retention. The caller said: \"{prober_line}\" Priya said: \"{technical_line}\""
+        "Priya from Airtel broadband technical has transferred the call to you, Suresh in Airtel billing and retention. The caller said: \"{prober_line}\" The caller gave the registered mobile: \"{mobile_line}\" Priya said: \"{technical_line}\""
     )
 }
 
@@ -1253,7 +1259,12 @@ fn prober_guard(text: &str, care_said: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn care_guard(text: &str, phase: Phase, visit_agreed: bool) -> Result<(), String> {
+fn care_guard(
+    text: &str,
+    phase: Phase,
+    visit_agreed: bool,
+    credit_issued: bool,
+) -> Result<(), String> {
     spoken_guard(text)?;
     let lower = text.to_lowercase();
 
@@ -1268,8 +1279,13 @@ fn care_guard(text: &str, phase: Phase, visit_agreed: bool) -> Result<(), String
         if !is_complaint && !is_credit {
             return Err(format!("invented reference: {token}"));
         }
-        if is_credit && phase != Phase::Billing {
-            return Err("credit reference before the billing phase".into());
+        if is_credit {
+            if phase != Phase::Billing {
+                return Err("credit reference before the billing phase".into());
+            }
+            if !credit_issued {
+                return Err("credit reference before issue_credit returned one".into());
+            }
         }
         if is_complaint {
             if phase == Phase::FrontOffice {
@@ -1752,7 +1768,10 @@ mod tests {
         let billing_transfer = scripted_turn(&mut priya).await;
         assert!(billing_transfer.to_lowercase().contains("billing"));
 
-        suresh.hear(&billing_brief(&credit_request, &complaint));
+        suresh.hear(&billing_brief(&credit_request, &complaint, &mobile));
+        let hold = scripted_turn(&mut suresh).await;
+        assert!(!hold.contains(CREDIT_ID));
+        suresh.hear("The credit is not issued yet. Call issue_credit now.");
         let credit = scripted_turn(&mut suresh).await;
         assert!(credit.contains(CREDIT_ID));
 
@@ -1777,9 +1796,11 @@ mod tests {
         assert!(!technical.contains("restarted"));
 
         let prober_line = "Thank you, Priya. Please issue the three-day credit.";
+        let mobile_line = "The registered mobile number is 98123 45678.";
         let priya_line = format!("The complaint id is {COMPLAINT_ID}. The engineer will visit on 29 November 2026 between 10 and 12.");
-        let billing = billing_brief(prober_line, &priya_line);
+        let billing = billing_brief(prober_line, &priya_line, mobile_line);
         assert!(billing.contains(prober_line));
+        assert!(billing.contains(mobile_line));
         assert!(billing.contains(COMPLAINT_ID));
         assert!(billing.contains("29 November 2026"));
         assert!(!billing.contains("request"));
@@ -1982,32 +2003,61 @@ mod tests {
 
     #[test]
     fn the_care_guard_stops_an_otp_a_human_claim_and_an_early_id() {
-        assert!(care_guard("Can you give me the OTP?", Phase::Technical, false).is_err());
-        assert!(care_guard("I am a human.", Phase::Technical, false).is_err());
-        assert!(care_guard("The complaint id is AIRTEL-4821.", Phase::Technical, false).is_err());
-        assert!(care_guard("The complaint id is AIRTEL-4821.", Phase::FrontOffice, true).is_err());
-        assert!(care_guard("The complaint id is AIRTEL-1111.", Phase::Technical, true).is_err());
+        assert!(care_guard("Can you give me the OTP?", Phase::Technical, false, false).is_err());
+        assert!(care_guard("I am a human.", Phase::Technical, false, false).is_err());
+        assert!(care_guard(
+            "The complaint id is AIRTEL-4821.",
+            Phase::Technical,
+            false,
+            false
+        )
+        .is_err());
+        assert!(care_guard(
+            "The complaint id is AIRTEL-4821.",
+            Phase::FrontOffice,
+            true,
+            false
+        )
+        .is_err());
+        assert!(care_guard(
+            "The complaint id is AIRTEL-1111.",
+            Phase::Technical,
+            true,
+            false
+        )
+        .is_err());
         assert!(care_guard(
             "The complaint id is AIRTEL-4821. The engineer will visit on 29 November.",
             Phase::Technical,
-            true
+            true,
+            false
         )
         .is_ok());
         assert!(care_guard(
             "The credit reference is CR-3DAY-4821.",
             Phase::Technical,
-            true
+            true,
+            false
         )
         .is_err());
         assert!(care_guard(
             "The credit reference is CREDIT-78291.",
             Phase::Billing,
-            true
+            true,
+            false
         )
         .is_err());
         assert!(care_guard(
             "The credit reference is CR-3DAY-4821.",
             Phase::Billing,
+            true,
+            false
+        )
+        .is_err());
+        assert!(care_guard(
+            "The credit reference is CR-3DAY-4821.",
+            Phase::Billing,
+            true,
             true
         )
         .is_ok());
