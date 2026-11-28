@@ -6,6 +6,7 @@ pub mod leg;
 pub mod menu;
 pub mod outcome;
 pub mod routing;
+pub mod tools;
 pub mod turn;
 
 pub use agent::ask::{AskRegistry, InputType, UserQuestion};
@@ -27,4 +28,5 @@ pub use leg::{EndReason, LegAction, LegEvent, LegState, LegStateMachine};
 pub use menu::{parse as parse_menu, Menu, MenuItem};
 pub use outcome::{extract_outcome, Outcome};
 pub use routing::{plan_for, EntryPoint, EscalationLevel, IssueKind, RoutePlan};
+pub use tools::{care_tools, prober_tools, DemoTools, FunctionDefinition, ToolDefinition};
 pub use turn::classify as classify_turn;
