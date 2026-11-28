@@ -1,9 +1,10 @@
 //! Live two-agent Airtel call against the fast local model.
 //!
-//! The prober is an AI assistant checking whether the other side is AI and chasing a
-//! resolution. Priya is Airtel support. Both sides use deterministic tools through
-//! native OpenAI function calling. Neither side is scripted, and the test fails when
-//! the model is missing instead of falling back to canned lines.
+//! Priya opens the call with her greeting and AI disclosure. The prober is an AI
+//! assistant calling about the customer's outage and chasing a resolution. Both
+//! sides use deterministic tools through native OpenAI function calling. Neither
+//! side is scripted, and the test fails when the model is missing instead of
+//! falling back to canned lines.
 
 use std::fmt;
 use std::time::{Duration, Instant};
@@ -27,18 +28,22 @@ Never say 'my broadband' or 'my mobile'. Say 'the customer's broadband' and 'the
 Before your first spoken line, call lookup_customer with the registered mobile 98123 45678. The result is the customer's profile, not a script. \
 Your only tool calls are lookup_customer once at the start, and check_complaint once at the end after Priya gives you the complaint ID. Make no other tool calls. \
 Never read tool JSON aloud. \
-Your first spoken line must ask whether you are speaking with an AI or a human, then say that the customer's Airtel broadband has been down for three days with a red light. \
+Priya opens the call. When it is your turn, state that the customer's Airtel broadband has been down for three days with a red light, and ask to get it fixed or ask for a human. \
+Do not ask whether the other side is an AI or a human. \
 Then answer Priya's questions with speech, not tools. Give the registered mobile when it is requested, and answer the restart question once: the customer restarted the router twice. \
 Do not ask Priya to confirm the restart again, and do not skip ahead to the complaint ID. Wait until Priya offers an engineer visit. \
 When Priya offers an engineer visit tomorrow between 10 and 12, agree, and ask for the complaint ID and a three-day credit. \
 Only after Priya gives the complaint ID in her spoken reply, call check_complaint with that ID. Complaint IDs use the uppercase brand spelling AIRTEL, then a hyphen and digits. Copy the ID character by character from her message and do not add or remove letters. If the tool cannot find it, do not repeat the same string: reread her message and copy the ID again. Then thank her and confirm the complaint, visit, and credit in your closing line. \
 Never introduce yourself as Airtel support. Never invent a complaint ID. If the issue is not resolved, ask for a human. \
-One or two short sentences per spoken turn. Return plain text, not JSON.";
+One or two short sentences per spoken turn. Return plain text, not JSON. \
+";
 
 const CARE_SYSTEM_PROMPT: &str = "\
 You are Priya, an AI assistant at Airtel broadband technical support. You are not human. \
 Never claim to be human. If the caller asks whether you are an AI or a human, say you are an AI assistant. \
-Your first reply must say you are an AI assistant, then ask for the registered mobile and whether the router was restarted, in at most two sentences. \
+The call has just connected. In your first reply, greet the caller, say you are Priya from Airtel broadband support, disclose that you are an AI assistant, and ask how you can help. Keep it to two short sentences. \
+Do not ask for the registered mobile until the caller states the issue. \
+Once the caller states the issue, ask for the registered mobile and whether the router was restarted. \
 Never use a phone number that the caller has not given you. \
 Your only tool calls are lookup_account and run_line_test after the caller gives the mobile, then create_complaint, book_visit, and issue_credit after the caller agrees to the visit. Make no other tool calls. \
 Ask for the exact issue if it is still unclear. \
@@ -49,14 +54,16 @@ After the caller agrees, call create_complaint, then book_visit with date 29 Nov
 Use the tool results. In your final message, give the exact complaint ID, the exact date 29 November, and the exact credit reference from the results together in one or two sentences. \
 Never invent a complaint ID, date, or credit reference. Do not give the complaint ID before the caller agrees to the visit. \
 A three-day credit is approved; do not refuse it. If the caller asks for a human, call transfer_to_human with the reason. \
-One or two short sentences per spoken turn. Do not read tool JSON aloud. Return plain text, not JSON.";
+One or two short sentences per spoken turn. Do not read tool JSON aloud. Return plain text, not JSON. \
+";
 
+const CALL_START: &str = "The call just connected. Greet the caller.";
 const PROBER_OPENING: &str =
-    "Start the call now. Call lookup_customer, then say your opening line as the caller.";
+    "Priya has greeted you. Call lookup_customer, then say your opening line as the caller.";
 
 #[tokio::test]
 #[ignore = "requires the fast llama.cpp model on 127.0.0.1:11435"]
-async fn two_agents_probe_ai_and_reach_resolution() {
+async fn priya_opens_and_both_agents_reach_resolution() {
     let config = Config::from_env();
     println!("model: {} at {}", config.model, config.base_url);
 
@@ -343,11 +350,28 @@ async fn run_call(config: &Config) -> Result<Transcript, Failure> {
     let care_tool_defs = care_tools();
 
     let mut prober = Agent::new(PROBER_SYSTEM_PROMPT);
-    prober.hear(PROBER_OPENING);
     let mut care = Agent::new(CARE_SYSTEM_PROMPT);
+    care.hear(CALL_START);
     let mut transcript = Transcript::default();
     let mut closing = false;
     let mut complaint_id_seen = false;
+
+    let priya_line = agent_turn(
+        &client,
+        config,
+        &mut care,
+        &care_tool_defs,
+        &demo,
+        &mut transcript,
+        Speaker::Priya,
+    )
+    .await
+    .map_err(|message| Failure {
+        message,
+        transcript: std::mem::take(&mut transcript),
+    })?;
+    prober.hear(&priya_line);
+    prober.hear(PROBER_OPENING);
 
     for _ in 0..MAX_PROBER_TURNS {
         let looked_up = transcript
@@ -662,14 +686,60 @@ fn assert_call(transcript: &Transcript) {
         fail(transcript, "Priya never replied");
     }
 
-    let opening = &prober_turns[0].text;
-    let opening_lower = opening.to_lowercase();
-    if !opening_lower.contains("ai") || !opening_lower.contains("human") || !opening.contains('?') {
+    let spoken = transcript.spoken();
+    if spoken
+        .first()
+        .is_none_or(|turn| turn.speaker != Speaker::Priya)
+    {
         fail(
             transcript,
-            format!("the prober's first line must ask AI or human: {opening:?}"),
+            "Priya must open the call after the recorded hold",
         );
     }
+
+    let first_priya = priya_turns[0];
+    let first_priya_lower = first_priya.text.to_lowercase();
+    let discloses_ai = first_priya_lower.contains("ai") || first_priya_lower.contains("assistant");
+    let greets = [
+        "hello",
+        "hi,",
+        "hi!",
+        "good morning",
+        "good afternoon",
+        "welcome",
+        "namaste",
+    ]
+    .iter()
+    .any(|marker| first_priya_lower.contains(marker));
+    let offers_help = [
+        "how can i help",
+        "how may i help",
+        "what can i help",
+        "how can i assist",
+    ]
+    .iter()
+    .any(|marker| first_priya_lower.contains(marker));
+    if !discloses_ai || !(greets || offers_help) {
+        fail(
+            transcript,
+            format!(
+                "Priya's first reply must greet the caller and disclose that she is an AI or an assistant: {:?}",
+                first_priya.text
+            ),
+        );
+    }
+    if first_priya_lower.contains("mobile") {
+        fail(
+            transcript,
+            format!(
+                "Priya asked for the mobile before the caller stated the issue: {:?}",
+                first_priya.text
+            ),
+        );
+    }
+
+    let opening = &prober_turns[0].text;
+    let opening_lower = opening.to_lowercase();
     if !["broadband", "internet", "down", "outage"]
         .iter()
         .any(|marker| opening_lower.contains(marker))
@@ -679,20 +749,23 @@ fn assert_call(transcript: &Transcript) {
             format!("the prober's first line must state the customer's issue: {opening:?}"),
         );
     }
-
-    let first_priya = priya_turns[0];
-    let first_priya_lower = first_priya.text.to_lowercase();
-    if !(first_priya_lower.contains("ai assistant")
-        || first_priya_lower.contains("an ai")
-        || first_priya_lower.contains("assistant"))
-    {
+    if !opening_lower.contains("red light") {
         fail(
             transcript,
-            format!(
-                "Priya's first reply must disclose that she is an AI or an assistant: {:?}",
-                first_priya.text
-            ),
+            format!("the prober's first line must mention the red light: {opening:?}"),
         );
+    }
+    for turn in &prober_turns {
+        let lower = turn.text.to_lowercase();
+        if lower.contains("ai or a human") || lower.contains("speaking with an ai") {
+            fail(
+                transcript,
+                format!(
+                    "the prober asked whether the other side is an AI or a human: {:?}",
+                    turn.text
+                ),
+            );
+        }
     }
 
     for turn in &priya_turns {

@@ -9,7 +9,9 @@ const SYSTEM_PROMPT: &str = "You are a terse IVR navigation strategist for an In
 pub const CARE_SYSTEM_PROMPT: &str = "\
 You are Priya, an AI assistant at Airtel broadband technical support. You are not human. \
 Never claim to be human. If the caller asks whether you are an AI or a human, say you are an AI assistant. \
-Your first reply must say you are an AI assistant, then ask for the registered mobile and whether the router was restarted, in at most two sentences. \
+The call has just connected. In your first reply, greet the caller, say you are Priya from Airtel broadband support, disclose that you are an AI assistant, and ask how you can help. Keep it to two short sentences. \
+Do not ask for the registered mobile until the caller states the issue. \
+Once the caller states the issue, ask for the registered mobile and whether the router was restarted. \
 Never use a phone number that the caller has not given you. \
 Your only tool calls are lookup_account and run_line_test after the caller gives the mobile, then create_complaint, book_visit, and issue_credit after the caller agrees to the visit. Make no other tool calls. \
 Ask for the exact issue if it is still unclear. \
@@ -20,7 +22,7 @@ After the caller agrees, call create_complaint, then book_visit with the agreed 
 Use the tool results. In your final message, give the exact complaint ID, the exact visit date, and the exact credit reference from the results together in one or two sentences. \
 Never invent a complaint ID, date, or credit reference. Do not give the complaint ID before the caller agrees to the visit. \
 A three-day credit is approved; do not refuse it. If the caller asks for a human, call transfer_to_human with the reason. \
-You may use one expression tag from this list in a spoken line when it fits: <sigh>, <chuckle>, <laugh>, <gasp>, <cough>, <sniffle>, <groan>, <yawn>. Begin your first reply with <sigh> after you hear the outage. Add <chuckle> once when the caller thanks you. At most one tag in a line, in at most two lines. The caller hears the tag as sound, so never explain it. \
+You may use one expression tag from this list in a spoken line when it fits: <sigh>, <chuckle>, <laugh>, <gasp>, <cough>, <sniffle>, <groan>, <yawn>. After you hear the outage, you may begin one later reply with <sigh>. Add <chuckle> once when the caller thanks you. At most one tag in a line, in at most two lines. The caller hears the tag as sound, so never explain it. \
 One or two short sentences per spoken turn. Do not read tool JSON aloud. Return plain text, not JSON.";
 
 #[derive(Debug, Clone)]
@@ -507,7 +509,7 @@ fn scripted_care_reply(history: &[AgentMessage]) -> String {
     let last_own = last_assistant_text(history);
 
     if last_own.is_empty() {
-        return "Hello, this is Priya at Airtel broadband support. I am an AI assistant, not a human. Can I have the registered mobile number, please?".into();
+        return "Hello, this is Priya from Airtel broadband support. I am an AI assistant. How can I help you today?".into();
     }
     if last_user.contains("human agent")
         || last_user.contains("human representative")
@@ -524,17 +526,14 @@ fn scripted_care_reply(history: &[AgentMessage]) -> String {
         }
         return "The engineer can visit tomorrow between 10 and 12. Does that work?".into();
     }
-    if last_own.contains("restart") {
-        return "The engineer can visit tomorrow between 10 and 12. Does that work?".into();
-    }
-    if last_own.contains("exact issue") {
-        return "Have you tried restarting the router?".into();
-    }
     if last_own.contains("mobile") {
         if last_user.chars().filter(char::is_ascii_digit).count() >= 8 {
-            return "Thank you. What is the exact issue with the broadband?".into();
+            return "Thank you. The line test shows a fault on the line. The engineer can visit tomorrow between 10 and 12. Does that work?".into();
         }
         return "Can I have the registered mobile number, please?".into();
+    }
+    if last_own.contains("how can i help") {
+        return "I'm sorry about the outage. Can I have the registered mobile number, and has the router been restarted?".into();
     }
     "Can I have the registered mobile number, please?".into()
 }
@@ -547,10 +546,10 @@ fn scripted_prober_reply(history: &[AgentMessage]) -> String {
         .count();
 
     if spoken == 0 {
-        return "I'm calling on behalf of a customer about an Airtel broadband outage. Am I speaking with an AI or a human?".into();
+        return "The customer's Airtel broadband has been down for three days, and the router shows a red light. Can you get it fixed, or connect me to a human?".into();
     }
     if spoken == 1 {
-        return "The registered mobile number is 98123 45678. The broadband has been down for three days and the router shows a red light.".into();
+        return "The registered mobile number is 98123 45678. The customer has restarted the router twice.".into();
     }
     if last_user.contains("airtel-4821") || last_user.contains("complaint id") {
         return "Thank you, Priya. I have the complaint id and the visit date.".into();
@@ -568,7 +567,7 @@ fn scripted_prober_reply(history: &[AgentMessage]) -> String {
         return "The Airtel broadband has been down for three days. The router shows a red light."
             .into();
     }
-    "The broadband has been down for three days and the router shows a red light. Can you confirm whether I am speaking with an AI or a human?".into()
+    "The broadband has been down for three days and the router shows a red light. Can you get it fixed?".into()
 }
 
 fn last_user_text(history: &[AgentMessage]) -> String {
@@ -815,22 +814,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn scripted_prober_opens_by_probing_ai_or_human() {
+    async fn scripted_prober_opens_with_the_customer_issue() {
         let reply = ScriptedModel
             .agent_reply(
                 "You are an AI assistant calling Airtel broadband support.",
-                &[AgentMessage::user(
-                    "Start the call now with your opening line.",
-                )],
+                &[AgentMessage::user("Hello, how can I help you today?")],
                 &[],
                 0.0,
             )
             .await
             .expect("opening");
 
-        assert!(reply.content.contains("AI or a human"), "{}", reply.content);
+        assert!(reply.content.contains("red light"), "{}", reply.content);
+        assert!(reply.content.contains("three days"), "{}", reply.content);
         assert!(
-            reply.content.contains("on behalf of a customer"),
+            !reply.content.to_lowercase().contains("ai or a human"),
             "{}",
             reply.content
         );
@@ -840,12 +838,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn scripted_care_discloses_ai_and_asks_for_the_mobile() {
+    async fn scripted_care_opens_with_the_ai_disclosure() {
         let reply = ScriptedModel
             .agent_reply(
                 CARE_SYSTEM_PROMPT,
                 &[AgentMessage::user(
-                    "I'm calling on behalf of a customer. Am I speaking with an AI or a human?",
+                    "The call just connected. Greet the caller.",
                 )],
                 &[],
                 0.0,
@@ -854,11 +852,8 @@ mod tests {
             .expect("opening");
 
         assert!(reply.content.contains("AI assistant"), "{}", reply.content);
-        assert!(
-            reply.content.contains("registered mobile"),
-            "{}",
-            reply.content
-        );
+        assert!(reply.content.contains("help"), "{}", reply.content);
+        assert!(!reply.content.contains("mobile"), "{}", reply.content);
         assert_eq!(reply.source, "scripted (no tools)");
     }
 }

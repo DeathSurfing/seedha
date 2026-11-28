@@ -34,8 +34,9 @@ const MAX_TOOL_ROUNDS: usize = 3;
 const MAX_REPLY_CHARS: usize = 400;
 const DEMO_TEMPERATURE: f32 = 0.3;
 const GAP: Duration = Duration::from_millis(350);
+const CALL_START: &str = "The call just connected. Greet the caller.";
 const PROBER_OPENING: &str =
-    "Start the call now. Call lookup_customer, then say your opening line as the caller.";
+    "Priya has greeted you. Call lookup_customer, then say your opening line as the caller.";
 const CLIPS_JSON: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../assets/audio/clips.json"
@@ -209,8 +210,8 @@ fn prober_system_prompt(request: &str) -> String {
          Add <chuckle> once, in your closing line when you thank Priya. Begin that closing line with <chuckle>, then thank her and confirm the complaint, visit, and credit. Use no other expression tag. \
          The customer's request, in their own words. It is the situation, not a script. \
          <<<{request}>>> \
-         Your first spoken line must ask whether you are speaking with an AI or a human, as a direct question such as 'Am I speaking with an AI or a human?'. \
-         Then state that the customer's Airtel broadband has been down, using the request's own duration words, and that the router shows a red light. \
+         Priya opens the call. When it is your turn, state that the customer's Airtel broadband has been down, using the request's own duration words, and that the router shows a red light. Ask to get it fixed, or ask for a human. \
+         Do not ask whether the other side is an AI or a human. \
          Then answer Priya's questions with speech, not tools. Give the registered mobile when it is requested, and answer the restart question once: the customer restarted the router twice. \
          Do not ask Priya to confirm the restart again, and do not skip ahead to the complaint ID. Wait until Priya offers an engineer visit. \
          When Priya offers an engineer visit tomorrow between 10 and 12, agree, and ask for the complaint ID and a three-day credit. \
@@ -357,11 +358,54 @@ pub async fn run_demo(state: AppState, request: String) {
     let care_defs = care_tools();
 
     let mut prober = Agent::new(prober_system_prompt(&request));
-    prober.hear(PROBER_OPENING);
     let mut priya = Agent::new(CARE_SYSTEM_PROMPT);
+    priya.hear(CALL_START);
 
     let mut looked_up = false;
     let mut complaint_seen = false;
+    let mut verified = false;
+    let mut bridged = false;
+    let mut mobile_given = false;
+    let mut line_tested = false;
+    let mut visit_offered = false;
+    let mut visit_agreed = false;
+    let mut priya_tools: Vec<ToolTrace> = Vec::new();
+    let mut closing = false;
+
+    let mut priya_turn = prepare_turn(
+        &state,
+        &mut priya,
+        Voice::Kathleen,
+        "PRIYA",
+        &care_defs,
+        move |text| priya_guard(text, visit_agreed),
+    )
+    .await;
+    sleep_until(hold_at + Duration::from_millis(hold_ms) + GAP).await;
+
+    state
+        .emit(DemoEvent::Human {
+            leg: "technical".into(),
+            text: "Priya joined the broadband technical line.".into(),
+        })
+        .await;
+    play_turn(&state, "human", &priya_turn).await;
+    let mut turn_end = Instant::now() + Duration::from_millis(priya_turn.ms());
+    let mut final_priya = priya_turn.text.clone();
+
+    if is_ai_disclosure(&final_priya) {
+        verified = true;
+        state
+            .emit(DemoEvent::Verified {
+                leg: "technical".into(),
+                department: "broadband technical".into(),
+            })
+            .await;
+    }
+    priya_tools.extend(std::mem::take(&mut priya_turn.tools));
+
+    prober.hear(&final_priya);
+    prober.hear(PROBER_OPENING);
     let heard = prober.last_heard.clone();
     let prober_turn = prepare_turn(
         &state,
@@ -373,28 +417,13 @@ pub async fn run_demo(state: AppState, request: String) {
     )
     .await;
     looked_up = has_tool(&prober_turn, "lookup_customer") || looked_up;
-    sleep_until(hold_at + Duration::from_millis(hold_ms) + GAP).await;
-
-    state
-        .emit(DemoEvent::Human {
-            leg: "technical".into(),
-            text: "Priya joined the broadband technical line.".into(),
-        })
-        .await;
+    if gives_mobile(&prober_turn.text) {
+        mobile_given = true;
+    }
+    sleep_until(turn_end + GAP).await;
     play_turn(&state, "agent", &prober_turn).await;
-    let mut turn_end = Instant::now() + Duration::from_millis(prober_turn.ms());
-
-    let mut mobile_given = gives_mobile(&prober_turn.text);
+    turn_end = Instant::now() + Duration::from_millis(prober_turn.ms());
     priya.hear(&prober_turn.text);
-
-    let mut verified = false;
-    let mut bridged = false;
-    let mut line_tested = false;
-    let mut visit_offered = false;
-    let mut visit_agreed = false;
-    let mut final_priya = String::new();
-    let mut priya_tools: Vec<ToolTrace> = Vec::new();
-    let mut closing = false;
 
     for _ in 0..MAX_PROBER_TURNS {
         let agreed = visit_agreed;
@@ -792,7 +821,7 @@ fn is_resolution(text: &str) -> bool {
 fn is_ai_disclosure(text: &str) -> bool {
     text.to_lowercase()
         .split(|ch: char| !ch.is_alphanumeric())
-        .any(|word| matches!(word, "ai" | "assistant" | "airtel"))
+        .any(|word| matches!(word, "ai" | "assistant"))
 }
 
 fn gives_mobile(text: &str) -> bool {
@@ -1290,7 +1319,8 @@ mod tests {
 
         assert!(prompt.contains("the broadband has been dead since Friday morning"));
         assert!(prompt.contains("request's own duration words"));
-        assert!(prompt.contains("AI or a human"));
+        assert!(prompt.contains("Do not ask whether the other side is an AI or a human"));
+        assert!(prompt.contains("get it fixed"));
         assert!(prompt.contains(REGISTERED_MOBILE));
         assert!(prompt.contains("red light"));
         assert!(prompt.contains("restarted the router twice"));
@@ -1309,6 +1339,10 @@ mod tests {
         assert!(!CARE_SYSTEM_PROMPT.contains(request));
         assert!(CARE_SYSTEM_PROMPT.contains("You are Priya"));
         assert!(CARE_SYSTEM_PROMPT.contains("AI assistant"));
+        assert!(CARE_SYSTEM_PROMPT.contains("greet the caller"));
+        assert!(CARE_SYSTEM_PROMPT.contains("how you can help"));
+        assert!(CARE_SYSTEM_PROMPT
+            .contains("Do not ask for the registered mobile until the caller states the issue"));
         assert!(CARE_SYSTEM_PROMPT.contains("lookup_account"));
         assert!(CARE_SYSTEM_PROMPT.contains("run_line_test"));
         assert!(CARE_SYSTEM_PROMPT.contains("create_complaint"));
@@ -1350,14 +1384,34 @@ mod tests {
     async fn the_scripted_fallback_keeps_two_histories_and_finishes_without_tools() {
         let request = "My Airtel broadband has been down for three days";
         let mut prober = Agent::new(prober_system_prompt(request));
-        prober.hear(PROBER_OPENING);
         let mut priya = Agent::new(CARE_SYSTEM_PROMPT);
+        priya.hear(CALL_START);
         let mut lines: Vec<(&str, String)> = Vec::new();
         let mut visit_offered = false;
         let mut visit_agreed = false;
+        let mut prober_nudged = false;
         let mut final_priya = String::new();
 
         for _ in 0..MAX_PROBER_TURNS {
+            let priya_line = ScriptedModel
+                .agent_reply(&priya.system, &priya.messages, &[], 0.0)
+                .await
+                .expect("priya reply")
+                .content;
+            lines.push(("Priya", priya_line.clone()));
+            priya.say(&priya_line);
+            final_priya = priya_line.clone();
+
+            if is_visit_offer(&final_priya) {
+                visit_offered = true;
+            }
+            let resolved = is_resolution(&final_priya);
+
+            prober.hear(&final_priya);
+            if !prober_nudged {
+                prober.hear(PROBER_OPENING);
+                prober_nudged = true;
+            }
             let prober_line = ScriptedModel
                 .agent_reply(&prober.system, &prober.messages, &[], 0.0)
                 .await
@@ -1367,37 +1421,30 @@ mod tests {
             prober.say(&prober_line);
             priya.hear(&prober_line);
 
-            let priya_line = ScriptedModel
-                .agent_reply(&priya.system, &priya.messages, &[], 0.0)
-                .await
-                .expect("priya reply")
-                .content;
-            lines.push(("Priya", priya_line.clone()));
-            priya.say(&priya_line);
-            prober.hear(&priya_line);
-            final_priya = priya_line;
-
-            if is_visit_offer(&final_priya) {
-                visit_offered = true;
-            }
-            if visit_offered && prober_agrees(&lines[lines.len() - 2].1) {
+            if visit_offered && prober_agrees(&prober_line) {
                 visit_agreed = true;
             }
-            if is_resolution(&final_priya) {
+            if resolved {
                 break;
             }
         }
 
-        assert_eq!(lines[0].0, "Assistant");
+        assert_eq!(lines[0].0, "Priya");
         for pair in lines.windows(2) {
             assert_ne!(pair[0].0, pair[1].0, "both agents must alternate");
         }
 
         let opening = &lines[0].1;
-        assert!(opening.contains("AI or a human"), "{opening}");
-        let first_priya = &lines[1].1;
-        assert!(first_priya.contains("AI assistant"), "{first_priya}");
-        assert!(first_priya.contains("mobile"), "{first_priya}");
+        assert!(opening.contains("AI assistant"), "{opening}");
+        assert!(opening.to_lowercase().contains("help"), "{opening}");
+        assert!(!opening.to_lowercase().contains("mobile"), "{opening}");
+
+        let prober_opening = &lines[1].1;
+        assert!(prober_opening.contains("red light"), "{prober_opening}");
+        assert!(
+            !prober_opening.to_lowercase().contains("ai or a human"),
+            "{prober_opening}"
+        );
         assert!(lines
             .iter()
             .any(|(speaker, text)| *speaker == "Assistant" && text.contains(REGISTERED_MOBILE)));
@@ -1446,9 +1493,10 @@ mod tests {
                 AgentMessage::User(content) => Some(content),
                 _ => None,
             })
-            .all(|content| lines
-                .iter()
-                .any(|(speaker, text)| *speaker == "Assistant" && text == content)));
+            .all(|content| content == CALL_START
+                || lines
+                    .iter()
+                    .any(|(speaker, text)| *speaker == "Assistant" && text == content)));
 
         let outcome = outcome_from(&final_priya, &[]);
         assert_eq!(outcome.complaint_id, COMPLAINT_ID);
