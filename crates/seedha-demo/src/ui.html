@@ -769,6 +769,7 @@
   let intakeTrigger = null;
   let orbLineTimer = null;
   let careName = "PRIYA";
+  let bridgedOnce = false;
 
   // Vanilla WebGL2 port of the React Bits Orb (MIT). The page has no React,
   // so the shader and CSS live here instead of behind a component wrapper.
@@ -1496,6 +1497,7 @@ void main() {
     hideKeypad();
     clearTimeout(pressedTimer);
     clearTimeout(orbLineTimer);
+    bridgedOnce = false;
     setArcFlowing(false);
     linesOpened = 0;
     linesClosed = 0;
@@ -1689,7 +1691,8 @@ void main() {
         setCareAgent(event.name, event.department);
         setCareLive(true);
         setActive("hold");
-        setStatus((event.name || "AGENT").toUpperCase() + " CONNECTED", "human");
+        if (bridgedOnce) setArcFlowing(true);
+        setStatus("CONNECTED", "human");
         break;
 
       case "transfer":
@@ -1711,6 +1714,7 @@ void main() {
         break;
 
       case "bridged":
+        bridgedOnce = true;
         setStatus("BRIDGED", "live");
         setArcFlowing(true);
         $("brief-chip").textContent = "brief: delivered";
