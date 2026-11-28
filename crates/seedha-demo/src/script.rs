@@ -42,6 +42,8 @@ const TRANSFER_HOLD: Duration = Duration::from_millis(1200);
 const CALL_START: &str = "The call just connected. Greet the caller.";
 const PROBER_OPENING: &str =
     "Neha from the Airtel front office has greeted you. Call lookup_customer, then state the customer's Airtel broadband outage and the red light in your first spoken line. Do not greet her back.";
+const BILLING_RETRY: &str =
+    "The credit is not issued yet. Call issue_credit now with the registered mobile and 3 days, then give the caller the exact credit reference from the result.";
 const CLIPS_JSON: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../assets/audio/clips.json"
@@ -558,6 +560,9 @@ pub async fn run_demo(state: AppState, request: String) {
             credit_heard = true;
         }
 
+        // The tool traces are moved into the call log below, so read the
+        // handoff intent before they go.
+        let handoff = transfer_target(&care_turn, phase);
         let made_complaint = care_turn
             .tools
             .iter()
@@ -593,7 +598,7 @@ pub async fn run_demo(state: AppState, request: String) {
             prober.hear(PROBER_OPENING);
         }
 
-        if let Some(next) = transfer_target(&care_turn, phase) {
+        if let Some(next) = handoff {
             let hold_s = if next == Phase::Billing {
                 BILLING_TRANSFER_WAIT_S
             } else {
@@ -630,6 +635,46 @@ pub async fn run_demo(state: AppState, request: String) {
             continue;
         }
 
+        if phase == Phase::Billing && !call.credit_issued {
+            // The billing model sometimes speaks a reference without calling the
+            // tool. Ask once more before the caller hears the credit.
+            state
+                .emit(DemoEvent::Thinking {
+                    leg: "technical".into(),
+                    note: "The credit was not issued yet. Asking billing for the tool call.".into(),
+                })
+                .await;
+            agents[phase.index()].hear(BILLING_RETRY);
+            let tools = active_care_tools(phase, &care_defs, &call);
+            let check_phase = phase;
+            let visit_agreed = call.visit_agreed;
+            let mut retry = prepare_turn(
+                &state,
+                &mut agents[phase.index()],
+                phase.voice(),
+                phase.label(),
+                &tools,
+                move |text| care_guard(text, check_phase, visit_agreed),
+            )
+            .await;
+            sleep_until(turn_end + GAP).await;
+            play_turn(&state, phase.speaker_key(), &retry).await;
+            turn_end = Instant::now() + Duration::from_millis(retry.ms());
+            care_said.push_str(&retry.text);
+            care_said.push(' ');
+            if retry.text.to_uppercase().contains(CREDIT_ID) {
+                credit_heard = true;
+            }
+            let traces = std::mem::take(&mut retry.tools);
+            for trace in &traces {
+                if trace.name == "issue_credit" {
+                    call.credit_issued = true;
+                }
+            }
+            care_tools_used.extend(traces);
+            prober.hear(&retry.text);
+        }
+
         let heard = care_said.clone();
         let prober_turn = prepare_turn(
             &state,
@@ -663,7 +708,8 @@ pub async fn run_demo(state: AppState, request: String) {
         turn_end = Instant::now() + Duration::from_millis(prober_turn.ms());
         agents[phase.index()].hear(&prober_turn.text);
 
-        if call.complaint_seen || (credit_heard && confirms_close(&prober_turn.text)) {
+        let live = prober_turn.source.starts_with("llama.cpp");
+        if call.complaint_seen || (credit_heard && !live && confirms_close(&prober_turn.text)) {
             phase = Phase::Closing;
             break;
         }
@@ -1107,6 +1153,11 @@ fn fact_map() -> BTreeMap<Field, String> {
 }
 
 fn spoken_guard(text: &str) -> Result<(), String> {
+    let lower = text.to_lowercase();
+    if lower.contains("<tool_call>") || lower.contains("<function=") {
+        return Err("raw tool-call syntax in a spoken line".to_string());
+    }
+
     match guard(
         None,
         Action::Say {
@@ -1234,7 +1285,17 @@ fn care_guard(text: &str, phase: Phase, visit_agreed: bool) -> Result<(), String
 }
 
 fn complaint_token(text: &str) -> Option<String> {
-    text.split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '-' || ch == '/'))
+    // Models may print an en dash or an em dash where the demo's IDs use a hyphen.
+    let normalized: String = text
+        .chars()
+        .map(|ch| match ch {
+            '–' | '—' | '−' => '-',
+            other => other,
+        })
+        .collect();
+
+    normalized
+        .split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '-' || ch == '/'))
         .find(|token| {
             let digits = token.chars().filter(|ch| ch.is_ascii_digit()).count();
             let letters = token.chars().any(|ch| ch.is_ascii_alphabetic());
@@ -1935,6 +1996,12 @@ mod tests {
         assert!(care_guard(
             "The credit reference is CR-3DAY-4821.",
             Phase::Technical,
+            true
+        )
+        .is_err());
+        assert!(care_guard(
+            "The credit reference is CREDIT-78291.",
+            Phase::Billing,
             true
         )
         .is_err());
