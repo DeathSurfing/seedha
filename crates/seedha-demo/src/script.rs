@@ -205,7 +205,7 @@ fn prober_system_prompt(request: &str) -> String {
          Before your first spoken line, call lookup_customer with the registered mobile 98123 45678. The result is the customer's profile, not a script. \
          Your only tool calls are lookup_customer once at the start, and check_complaint once at the end after Priya gives you the complaint ID. Make no other tool calls. \
          Never read tool JSON aloud. \
-         You may add <chuckle> once, in your closing line when you thank Priya. Use no other expression tag. \
+         Add <chuckle> once, in your closing line when you thank Priya. Begin that closing line with <chuckle>, then thank her and confirm the complaint, visit, and credit. Use no other expression tag. \
          The customer's request, in their own words. It is the situation, not a script. \
          <<<{request}>>> \
          Your first spoken line must ask whether you are speaking with an AI or a human, as a direct question such as 'Am I speaking with an AI or a human?'. \
@@ -560,6 +560,10 @@ async fn prepare_turn(
                 result: trace.result.clone(),
             })
             .await;
+    }
+
+    if tts::strip_expression_tags(&text) != text {
+        tracing::info!(%text, "agent used an expression tag");
     }
 
     agent.say(&text);
