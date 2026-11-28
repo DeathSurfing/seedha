@@ -7,6 +7,9 @@ compose := "podman compose"
 # Host-side Postgres for `just migrate` and `just test-db`.
 test_db_url := env_var_or_default("TEST_DATABASE_URL", env_var_or_default("DATABASE_URL", "postgres://seedha:seedha@localhost:5433/seedha"))
 
+# Orpheus 3B TTS sidecar venv. The script prepends LLAMA_CPP_DLL_DIR to PATH.
+orpheus_python := env_var_or_default("ORPHEUS_PYTHON", "C:/Users/vikk/AppData/Local/Temp/orpheus-venv/Scripts/python.exe")
+
 check:
     cargo check --workspace
 
@@ -32,6 +35,10 @@ llama-fast:
 # Live two-agent test against the fast model on 11435. It is not part of `just test`.
 e2e:
     cargo test -p seedha-demo --test two_agent_e2e -- --ignored --nocapture
+
+# Orpheus 3B TTS sidecar on 127.0.0.1:11500. The demo falls back to Piper when it is down.
+tts:
+    "{{orpheus_python}}" tools/orpheus_tts_server.py
 
 up:
     {{compose}} -f deploy/podman-compose.yml up -d

@@ -1,0 +1,14 @@
+# Orpheus 3B TTS sidecar. Python 3.11.
+orpheus-cpp
+
+# orpheus-cpp needs llama-cpp-python, and the wheel must match the machine.
+# CUDA:
+#   uv pip install --python <venv>/Scripts/python.exe llama-cpp-python \
+#     --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cu124
+# CPU:
+#   uv pip install --python <venv>/Scripts/python.exe llama-cpp-python \
+#     --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
+# The CUDA wheel needs the CUDA runtime DLLs on PATH. Set LLAMA_CPP_DLL_DIR to
+# the llama.cpp build directory that holds llama.dll, cublas, and cudart.
+fastapi
+uvicorn
