@@ -76,6 +76,9 @@ impl Denoiser {
         )
     }
 
+    /// Each chunk is filtered independently. Delay compensation keeps the
+    /// output aligned with the input, at the cost of a short filter edge at
+    /// each chunk boundary.
     fn denoise(&mut self, samples: &[i16]) -> (Vec<i16>, f32) {
         if samples.is_empty() {
             return (Vec::new(), 0.0);
