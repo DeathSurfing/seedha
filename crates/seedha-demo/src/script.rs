@@ -20,7 +20,7 @@ use crate::{
     events::{AudioView, DemoEvent, OptionView},
     model::{
         AgentMessage, DecisionRequest, ModelClient, ScriptedModel, ToolCall, BILLING_SYSTEM_PROMPT,
-        CARE_SYSTEM_PROMPT, FRONT_OFFICE_SYSTEM_PROMPT,
+        CARE_SYSTEM_PROMPT, CLOSING_SYSTEM_PROMPT, FRONT_OFFICE_SYSTEM_PROMPT,
     },
     state::AppState,
     tts::{self, Voice},
@@ -255,12 +255,12 @@ fn prober_system_prompt(request: &str) -> String {
          Neha in the Airtel front office opens the call. Your first spoken line is not a greeting and does not introduce the customer. It states that the customer's Airtel broadband has been down, using the request's own duration words, and that the router shows a red light. Then ask to get it fixed. Do not ask for a transfer; Neha handles the handoff. \
          The call is transferred twice: Neha transfers you to Priya in broadband technical, then Priya transfers you to Suresh in billing and retention. \
          Do not ask whether any agent is an AI or a human. \
-         Priya asks for the registered mobile and maybe the restart. Give the mobile when it is requested, and answer the restart question once: the customer restarted the router twice. \
+         Priya asks for the registered mobile and maybe the restart. Give the mobile when it is requested. Don't ask her about the restart; if she asks, answer once: the customer restarted the router twice. \
          Do not ask Priya to confirm the restart again, and do not skip ahead to the complaint ID. Wait until Priya offers an engineer visit. \
-         When Priya offers an engineer visit tomorrow between 10 and 12, agree, and ask for the complaint ID. Don't repeat the date or window back to her; just say it works. \
-         After Priya gives the complaint ID and the visit, thank her and ask for the three-day credit. Priya transfers you to billing. \
+         When Priya offers an engineer visit tomorrow between 10 and 12, agree, and ask for the complaint ID. Don't repeat the date or window back to her; just say it works. Ask \"what's the complaint ID?\", not \"please give me\". \
+         After Priya gives the complaint ID and the visit, thank her and ask for the three-day credit. Ask \"what's the credit reference?\", not \"please give me\". Priya transfers you to billing. \
          Suresh in billing gives the credit reference. Do not confirm or thank him for the credit before he gives it. Only then, call check_complaint with the complaint ID from Priya. Complaint IDs use the uppercase brand spelling AIRTEL, then a hyphen and digits. Copy the ID character by character from her message and do not add or remove letters. If the tool cannot find it, do not repeat the same string: reread the message and copy the ID again. \
-         After the tool confirms the complaint, visit, and credit, thank Suresh and confirm the complaint, visit, and credit in one short closing line. Then say a natural goodbye. \
+         After the tool confirms the complaint, visit, and credit, say only \"Thanks, Suresh. Everything's confirmed. Have a good day.\" Don't list the complaint, visit, or credit again. \
          Never introduce yourself as Airtel support. Never invent a complaint ID or a credit reference. \
          Speak like a person on a phone. Use contractions: \"I'm\", \"I'll\", \"you're\", \"that's\", \"don't\". Never write \"I am\" or \"I will\". Ask one question at a time. Keep each turn to eight to twenty words. Don't repeat the agent's words. Return plain text, not JSON."
     )
@@ -288,8 +288,7 @@ impl Phase {
         match self {
             Self::FrontOffice => "Neha",
             Self::Technical => "Priya",
-            Self::Billing => "Suresh",
-            Self::Closing => "",
+            Self::Billing | Self::Closing => "Suresh",
         }
     }
 
@@ -297,8 +296,7 @@ impl Phase {
         match self {
             Self::FrontOffice => "NEHA",
             Self::Technical => "PRIYA",
-            Self::Billing => "SURESH",
-            Self::Closing => "",
+            Self::Billing | Self::Closing => "SURESH",
         }
     }
 
@@ -306,8 +304,7 @@ impl Phase {
         match self {
             Self::FrontOffice => "neha",
             Self::Technical => "priya",
-            Self::Billing => "suresh",
-            Self::Closing => "ivr",
+            Self::Billing | Self::Closing => "suresh",
         }
     }
 
@@ -315,8 +312,7 @@ impl Phase {
         match self {
             Self::FrontOffice => "Airtel front office",
             Self::Technical => "Airtel broadband technical",
-            Self::Billing => "Airtel billing and retention",
-            Self::Closing => "",
+            Self::Billing | Self::Closing => "Airtel billing and retention",
         }
     }
 
@@ -324,8 +320,7 @@ impl Phase {
         match self {
             Self::FrontOffice => Voice::Neha,
             Self::Technical => Voice::Kathleen,
-            Self::Billing => Voice::Suresh,
-            Self::Closing => Voice::Danny,
+            Self::Billing | Self::Closing => Voice::Suresh,
         }
     }
 
@@ -334,7 +329,7 @@ impl Phase {
             Self::FrontOffice => FRONT_OFFICE_SYSTEM_PROMPT,
             Self::Technical => CARE_SYSTEM_PROMPT,
             Self::Billing => BILLING_SYSTEM_PROMPT,
-            Self::Closing => "",
+            Self::Closing => CLOSING_SYSTEM_PROMPT,
         }
     }
 }
@@ -349,6 +344,7 @@ struct CallState {
     visit_agreed: bool,
     complaint_created: bool,
     visit_booked: bool,
+    credit_requested: bool,
     credit_issued: bool,
     complaint_seen: bool,
     caller_asked_human: bool,
@@ -505,6 +501,7 @@ pub async fn run_demo(state: AppState, request: String) {
             phase.label(),
             &first_tools,
             move |text, traces| care_guard(text, first_check, false, credit_in_traces(traces)),
+            false,
         )
         .await,
     );
@@ -531,6 +528,7 @@ pub async fn run_demo(state: AppState, request: String) {
                             credit_issued || credit_in_traces(traces),
                         )
                     },
+                    phase == Phase::Technical && !call.credit_requested,
                 )
                 .await
             }
@@ -682,6 +680,7 @@ pub async fn run_demo(state: AppState, request: String) {
                         credit_issued || credit_in_traces(traces),
                     )
                 },
+                false,
             )
             .await;
             sleep_until(turn_end + GAP).await;
@@ -710,6 +709,7 @@ pub async fn run_demo(state: AppState, request: String) {
             "ASSISTANT",
             &active_prober_tools(&prober_defs, &call),
             move |text, _| prober_guard(text, &heard),
+            false,
         )
         .await;
 
@@ -724,6 +724,9 @@ pub async fn run_demo(state: AppState, request: String) {
         if call.visit_offered && prober_agrees(&prober_turn.text) {
             call.visit_agreed = true;
         }
+        if call.visit_agreed && asks_for_credit(&prober_turn.text) {
+            call.credit_requested = true;
+        }
         if issue_line.is_empty() {
             issue_line = prober_turn.text.clone();
             call.issue_stated = true;
@@ -737,7 +740,37 @@ pub async fn run_demo(state: AppState, request: String) {
         agents[phase.index()].hear(&prober_turn.text);
 
         let live = prober_turn.source.starts_with("llama.cpp");
-        if call.complaint_seen || (credit_heard && !live && confirms_close(&prober_turn.text)) {
+        if call.complaint_seen {
+            phase = Phase::Closing;
+            agents[phase.index()].hear("Reply with only: \"You're welcome. Take care.\"");
+            let tools = active_care_tools(phase, &care_defs, &call);
+            let check_phase = phase;
+            let visit_agreed = call.visit_agreed;
+            let credit_issued = call.credit_issued;
+            let closing = prepare_turn(
+                &state,
+                &mut agents[phase.index()],
+                phase.voice(),
+                phase.label(),
+                &tools,
+                move |text, traces| {
+                    care_guard(
+                        text,
+                        check_phase,
+                        visit_agreed,
+                        credit_issued || credit_in_traces(traces),
+                    )
+                },
+                false,
+            )
+            .await;
+            sleep_until(turn_end + GAP).await;
+            play_turn(&state, phase.speaker_key(), &closing).await;
+            care_said.push_str(&closing.text);
+            care_said.push(' ');
+            break;
+        }
+        if credit_heard && !live && confirms_close(&prober_turn.text) {
             phase = Phase::Closing;
             break;
         }
@@ -773,14 +806,14 @@ pub async fn run_demo(state: AppState, request: String) {
 /// The technical brief carries only what the front office said on the call.
 fn technical_brief(issue_line: &str) -> String {
     format!(
-        "Neha from the Airtel front office has transferred the call to you, Priya in Airtel broadband technical. The caller said: \"{issue_line}\""
+        "Neha from the Airtel front office has transferred the call to you, Priya in Airtel broadband technical. Neha is the agent who transferred the call, not the caller. The caller said: \"{issue_line}\""
     )
 }
 
 /// The billing brief carries only what the technical agent and the caller said.
 fn billing_brief(prober_line: &str, technical_line: &str, mobile_line: &str) -> String {
     format!(
-        "Priya from Airtel broadband technical has transferred the call to you, Suresh in Airtel billing and retention. The caller said: \"{prober_line}\" The caller gave the registered mobile: \"{mobile_line}\" Priya said: \"{technical_line}\""
+        "Priya from Airtel broadband technical has transferred the call to you, Suresh in Airtel billing and retention. Priya is the agent who transferred the call, not the caller. The caller said: \"{prober_line}\" The caller gave the registered mobile: \"{mobile_line}\" Priya said: \"{technical_line}\""
     )
 }
 
@@ -797,6 +830,7 @@ async fn prepare_turn(
     agent_label: &'static str,
     tools: &[ToolDefinition],
     check: impl Fn(&str, &[ToolTrace]) -> Result<(), String>,
+    trim_transfer: bool,
 ) -> Turn {
     state
         .emit(DemoEvent::Thinking {
@@ -827,6 +861,11 @@ async fn prepare_turn(
             let (fallback, _, _) = scripted_reply(agent).await;
             (fallback, "guard".into())
         }
+    };
+    let text = if trim_transfer {
+        trim_transfer_offer(&text)
+    } else {
+        text
     };
 
     for trace in &traces {
@@ -945,7 +984,12 @@ fn active_care_tools(
         Phase::Technical if call.caller_asked_human && call.line_tested => &["transfer_to_human"],
         Phase::Technical if !call.mobile_given => &[],
         Phase::Technical if !call.line_tested => &["lookup_account", "run_line_test"],
-        Phase::Technical if call.complaint_created && call.visit_booked => &["transfer_to_billing"],
+        Phase::Technical
+            if call.complaint_created && call.visit_booked && call.credit_requested =>
+        {
+            &["transfer_to_billing"]
+        }
+        Phase::Technical if call.complaint_created && call.visit_booked => &[],
         Phase::Technical if call.visit_agreed => &["create_complaint", "book_visit"],
         Phase::Technical => &[],
         Phase::Billing if call.credit_issued => &[],
@@ -982,6 +1026,31 @@ fn transfer_target(turn: &Turn, phase: Phase) -> Option<Phase> {
     };
 
     (next != phase).then_some(next)
+}
+
+/// The 4B model sometimes offers the billing transfer in the same turn as the
+/// complaint. The transfer tool is not offered until the caller asks for the
+/// credit, so drop that sentence instead of speaking a hold that does not start.
+fn trim_transfer_offer(text: &str) -> String {
+    let lower = text.to_lowercase();
+    let markers = ["transfer", "putting you through", "please hold", "billing"];
+    if !markers.iter().any(|marker| lower.contains(marker)) {
+        return text.to_string();
+    }
+
+    let kept: String = text
+        .split_inclusive(['.', '!', '?'])
+        .filter(|sentence| {
+            let lower = sentence.to_lowercase();
+            !markers.iter().any(|marker| lower.contains(marker))
+        })
+        .collect();
+    let trimmed = kept.trim();
+    if trimmed.is_empty() {
+        text.to_string()
+    } else {
+        trimmed.to_string()
+    }
 }
 
 fn confirms_close(text: &str) -> bool {
@@ -1092,6 +1161,10 @@ async fn sleep_until(deadline: Instant) {
     if deadline > now {
         sleep(deadline - now).await;
     }
+}
+
+fn asks_for_credit(text: &str) -> bool {
+    text.to_lowercase().contains("credit")
 }
 
 fn prober_agrees(text: &str) -> bool {
@@ -1708,6 +1781,7 @@ mod tests {
             FRONT_OFFICE_SYSTEM_PROMPT,
             CARE_SYSTEM_PROMPT,
             BILLING_SYSTEM_PROMPT,
+            CLOSING_SYSTEM_PROMPT,
         ] {
             assert!(!prompt.contains(request));
             assert!(!prompt.contains(COMPLAINT_ID));
@@ -1732,6 +1806,20 @@ mod tests {
         assert_eq!(scaled_hold_ms(90, 1.0), 90_000);
         assert_eq!(scaled_hold_ms(30, 0.0), 0);
         assert_eq!(scaled_hold_ms(90, 0.1), 9_000);
+    }
+
+    #[test]
+    fn a_premature_transfer_sentence_is_trimmed_from_the_complaint_line() {
+        assert_eq!(
+            trim_transfer_offer(
+                "Your complaint ID is AIRTEL-4821, and your visit is on 29 November. Please hold, I'll transfer you to billing."
+            ),
+            "Your complaint ID is AIRTEL-4821, and your visit is on 29 November."
+        );
+        assert_eq!(
+            trim_transfer_offer("The line test shows a fault."),
+            "The line test shows a fault."
+        );
     }
 
     #[test]
@@ -2026,6 +2114,8 @@ mod tests {
         );
         call.complaint_created = true;
         call.visit_booked = true;
+        assert!(names(Phase::Technical, &call).is_empty());
+        call.credit_requested = true;
         assert_eq!(names(Phase::Technical, &call), ["transfer_to_billing"]);
 
         assert_eq!(names(Phase::Billing, &call), ["issue_credit"]);
