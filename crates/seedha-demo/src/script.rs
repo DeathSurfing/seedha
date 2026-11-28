@@ -1,19 +1,23 @@
-﻿use std::{
+use std::{
     collections::{BTreeMap, BTreeSet},
     time::{Duration, Instant},
 };
 
 use chrono::{Days, Local, NaiveDate};
 use seedha_core::{
-    extract_outcome, fast_path, guard, guard_decision, parse_menu, Action, Decision, Field,
-    Guarded, Menu,
+    extract_outcome, fast_path, guard, guard_decision, parse_menu,
+    tools::{care_tools, prober_tools, DemoTools, ToolDefinition, COMPLAINT_ID},
+    Action, Decision, Field, Guarded, Menu,
 };
 use serde::Deserialize;
+use serde_json::{json, Value};
 use tokio::time::sleep;
 
 use crate::{
     events::{AudioView, DemoEvent, OptionView},
-    model::{ChatLine, DecisionRequest, ModelClient, ScriptedModel, CARE_SYSTEM_PROMPT},
+    model::{
+        AgentMessage, DecisionRequest, ModelClient, ScriptedModel, ToolCall, CARE_SYSTEM_PROMPT,
+    },
     state::AppState,
     tts::{self, Voice},
 };
@@ -23,12 +27,14 @@ const GOAL: &str =
     "reach broadband technical support and get a line test and a credit note for a three-day outage";
 const DEFAULT_REQUEST: &str = "My Airtel broadband has been down for three days, and the router shows a red light. I have restarted it twice. Please get me a line test and a credit note for the three days.";
 const REGISTERED_MOBILE: &str = "98123 45678";
-const COMPLAINT_ID: &str = "AIRTEL-4821";
 const HUMAN_HANDOFF: &str = "HUMAN HANDOFF";
 const FOLLOW_UP: &str = "30 Nov, 11 am";
 const MAX_PROBER_TURNS: usize = 8;
+const MAX_TOOL_ROUNDS: usize = 3;
+const MAX_REPLY_CHARS: usize = 400;
 const GAP: Duration = Duration::from_millis(350);
-const PROBER_OPENING: &str = "Start the call now with your opening line.";
+const PROBER_OPENING: &str =
+    "Start the call now. Call lookup_customer, then say your opening line as the caller.";
 const CLIPS_JSON: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../assets/audio/clips.json"
@@ -104,6 +110,7 @@ struct Turn {
     source: String,
     latency_ms: u32,
     audio: Option<tts::GeneratedAudio>,
+    tools: Vec<ToolTrace>,
 }
 
 impl Turn {
@@ -113,6 +120,14 @@ impl Turn {
             .map(|audio| audio.ms)
             .unwrap_or_else(|| tts::estimate_ms(&self.text))
     }
+}
+
+#[derive(Debug, Clone)]
+struct ToolTrace {
+    name: String,
+    args: String,
+    result: String,
+    data: Value,
 }
 
 struct OutcomeView {
@@ -144,7 +159,8 @@ pub fn clean_request(raw: &str) -> String {
 
 struct Agent {
     system: String,
-    messages: Vec<ChatLine>,
+    messages: Vec<AgentMessage>,
+    last_heard: String,
 }
 
 impl Agent {
@@ -152,46 +168,53 @@ impl Agent {
         Self {
             system: system.into(),
             messages: Vec::new(),
+            last_heard: String::new(),
         }
     }
 
     fn say(&mut self, text: &str) {
-        self.messages.push(ChatLine::assistant(text));
+        self.messages.push(AgentMessage::assistant(text));
     }
 
     fn hear(&mut self, text: &str) {
-        self.messages.push(ChatLine::user(text));
+        self.last_heard = text.to_string();
+        self.messages.push(AgentMessage::user(text));
     }
 
-    fn last_heard(&self) -> String {
-        self.messages
-            .iter()
-            .rev()
-            .find(|line| line.role == "user")
-            .map(|line| line.content.clone())
-            .unwrap_or_default()
+    fn record_tool_calls(&mut self, content: &str, calls: Vec<ToolCall>) {
+        self.messages.push(AgentMessage::AssistantToolCalls {
+            content: content.to_string(),
+            calls,
+        });
+    }
+
+    fn record_tool_result(&mut self, call: &ToolCall, result: &Value) {
+        self.messages.push(AgentMessage::Tool {
+            tool_call_id: call.id.clone(),
+            name: call.function.name.clone(),
+            content: serde_json::to_string(result).unwrap_or_else(|_| "null".to_string()),
+        });
     }
 }
 
 fn prober_system_prompt(request: &str) -> String {
     format!(
-        "You are an AI assistant calling Airtel broadband support on behalf of a customer. \
-         You are not the customer, you are not Airtel, and you are not human. \
-         Never say 'my broadband' or 'my mobile'; say 'the customer's broadband' and 'the customer's mobile'. \
-         Your first line must ask whether you are speaking with an AI or a human, then state the customer's issue. \
-         State only the outage and the red light on the first line. Do not mention the restart until Priya asks. \
-         Facts: the customer's registered mobile is 98123 45678. The router shows a red light. \
-         The customer restarted it twice. \
+        "You are an AI assistant phoning Airtel customer care on behalf of Ravi Kumar, a customer. \
+         You are the caller. You are not the customer, you do not work for Airtel, and you are not human. \
+         Never say 'my broadband' or 'my mobile'. Say 'the customer's broadband' and 'the customer's mobile'. \
+         Before your first spoken line, call lookup_customer with the registered mobile 98123 45678. The result is the customer's profile, not a script. \
+         Your only tool calls are lookup_customer once at the start, and check_complaint once at the end after Priya gives you the complaint ID. Make no other tool calls. \
+         Never read tool JSON aloud. \
          The customer's request, in their own words. It is the situation, not a script. \
-         When you state how long the broadband has been down, use the request's own duration words. \
          <<<{request}>>> \
-         Your goals are to confirm whether the other side is an AI, and to get the issue resolved or ask for a human. \
-         If Priya asks for the customer's registered mobile, give it. If she asks for the exact issue, describe the outage and the red light. \
-         If she asks whether the router was restarted, answer. Do not ask Priya to confirm the restart or bundle it into the mobile reply. \
-         Ask for a line test and a credit note for the three days after you agree to the visit, not before. \
-         When the agent offers an engineer visit tomorrow between 10 and 12, agree, then ask for a complaint ID and the credit note. \
-         If the issue is not resolved, ask for a human. \
-         Do not invent a complaint ID. Reply with one or two short sentences. Return JSON."
+         Your first spoken line must ask whether you are speaking with an AI or a human, as a direct question such as 'Am I speaking with an AI or a human?'. \
+         Then state that the customer's Airtel broadband has been down, using the request's own duration words, and that the router shows a red light. \
+         Then answer Priya's questions with speech, not tools. Give the registered mobile when it is requested, and answer the restart question once: the customer restarted the router twice. \
+         Do not ask Priya to confirm the restart again, and do not skip ahead to the complaint ID. Wait until Priya offers an engineer visit. \
+         When Priya offers an engineer visit tomorrow between 10 and 12, agree, and ask for the complaint ID and a three-day credit. \
+         Only after Priya gives the complaint ID in her spoken reply, call check_complaint with that ID. Complaint IDs use the uppercase brand spelling AIRTEL, then a hyphen and digits. Copy the ID character by character from her message and do not add or remove letters. If the tool cannot find it, do not repeat the same string: reread her message and copy the ID again. Then thank her and confirm the complaint, visit, and credit in your closing line. \
+         Never introduce yourself as Airtel support. Never invent a complaint ID. If the issue is not resolved, ask for a human. \
+         One or two short sentences per spoken turn. Return plain text, not JSON."
     )
 }
 
@@ -328,11 +351,26 @@ pub async fn run_demo(state: AppState, request: String) {
     let hold_at = Instant::now();
     let hold_ms = play_clip(&state, "technical", clips.get("hold")).await;
 
+    let prober_defs = prober_tools();
+    let care_defs = care_tools();
+
     let mut prober = Agent::new(prober_system_prompt(&request));
     prober.hear(PROBER_OPENING);
     let mut priya = Agent::new(CARE_SYSTEM_PROMPT);
 
-    let mut prober_turn = prepare_prober(&state, &prober).await;
+    let mut looked_up = false;
+    let mut complaint_seen = false;
+    let heard = prober.last_heard.clone();
+    let prober_turn = prepare_turn(
+        &state,
+        &mut prober,
+        Voice::Danny,
+        "ASSISTANT",
+        &prober_active_tools(&prober_defs, looked_up, complaint_seen),
+        move |text| prober_guard(text, &heard),
+    )
+    .await;
+    looked_up = has_tool(&prober_turn, "lookup_customer") || looked_up;
     sleep_until(hold_at + Duration::from_millis(hold_ms) + GAP).await;
 
     state
@@ -345,22 +383,32 @@ pub async fn run_demo(state: AppState, request: String) {
     let mut turn_end = Instant::now() + Duration::from_millis(prober_turn.ms());
 
     let mut mobile_given = gives_mobile(&prober_turn.text);
-    prober.say(&prober_turn.text);
     priya.hear(&prober_turn.text);
 
     let mut verified = false;
     let mut bridged = false;
+    let mut line_tested = false;
     let mut visit_offered = false;
     let mut visit_agreed = false;
     let mut final_priya = String::new();
+    let mut priya_tools: Vec<ToolTrace> = Vec::new();
+    let mut closing = false;
 
     for _ in 0..MAX_PROBER_TURNS {
-        let priya_turn = prepare_priya(&state, &priya, visit_agreed).await;
+        let agreed = visit_agreed;
+        let mut priya_turn = prepare_turn(
+            &state,
+            &mut priya,
+            Voice::Kathleen,
+            "PRIYA",
+            &care_defs,
+            move |text| priya_guard(text, agreed),
+        )
+        .await;
         sleep_until(turn_end + GAP).await;
         play_turn(&state, "human", &priya_turn).await;
         turn_end = Instant::now() + Duration::from_millis(priya_turn.ms());
         final_priya = priya_turn.text.clone();
-        priya.say(&final_priya);
 
         if !verified && is_ai_disclosure(&final_priya) {
             verified = true;
@@ -371,7 +419,11 @@ pub async fn run_demo(state: AppState, request: String) {
                 })
                 .await;
         }
-        if verified && !bridged && mobile_given {
+        if has_tool(&priya_turn, "run_line_test") {
+            line_tested = true;
+        }
+        priya_tools.extend(std::mem::take(&mut priya_turn.tools));
+        if verified && !bridged && mobile_given && line_tested {
             bridged = true;
             state
                 .emit(DemoEvent::Bridged {
@@ -385,25 +437,49 @@ pub async fn run_demo(state: AppState, request: String) {
             visit_offered = true;
         }
         if is_resolution(&final_priya) {
-            break;
+            complaint_seen = true;
+            closing = true;
         }
 
         prober.hear(&final_priya);
-        prober_turn = prepare_prober(&state, &prober).await;
+        let heard = prober.last_heard.clone();
+        let prober_turn = prepare_turn(
+            &state,
+            &mut prober,
+            Voice::Danny,
+            "ASSISTANT",
+            &prober_active_tools(&prober_defs, looked_up, complaint_seen),
+            move |text| prober_guard(text, &heard),
+        )
+        .await;
+        looked_up = has_tool(&prober_turn, "lookup_customer") || looked_up;
         if gives_mobile(&prober_turn.text) {
             mobile_given = true;
         }
         if visit_offered && prober_agrees(&prober_turn.text) {
             visit_agreed = true;
         }
+        if verified && !bridged && mobile_given && line_tested {
+            bridged = true;
+            state
+                .emit(DemoEvent::Bridged {
+                    leg: "technical".into(),
+                    phone: REGISTERED_MOBILE.into(),
+                    brief: brief(&request),
+                })
+                .await;
+        }
         sleep_until(turn_end + GAP).await;
         play_turn(&state, "agent", &prober_turn).await;
         turn_end = Instant::now() + Duration::from_millis(prober_turn.ms());
-        prober.say(&prober_turn.text);
         priya.hear(&prober_turn.text);
+
+        if closing {
+            break;
+        }
     }
 
-    let outcome = outcome_from(&final_priya);
+    let outcome = outcome_from(&final_priya, &priya_tools);
     let transfers = u32::from(outcome.complaint_id == HUMAN_HANDOFF);
     state
         .emit(DemoEvent::Outcome {
@@ -432,78 +508,220 @@ pub async fn run_demo(state: AppState, request: String) {
 
 fn brief(request: &str) -> String {
     format!(
-        "Broadband technical. Registered mobile {REGISTERED_MOBILE}. Customer request: {request}. Airtel broadband down three days. Router red light after two restarts. Ask for a line test and a three-day credit."
+        "Broadband technical. Registered mobile {REGISTERED_MOBILE}. Customer request: {request}. Airtel broadband outage. Router red light after two restarts. Ask for a line test and a three-day credit."
     )
 }
 
-async fn prepare_prober(state: &AppState, agent: &Agent) -> Turn {
-    state
-        .emit(DemoEvent::Thinking {
-            leg: "technical".into(),
-            note: "The assistant is generating its next line.".into(),
-        })
-        .await;
-
-    let priya_last = agent.last_heard();
-    prepare(state, agent, Voice::Danny, |text| {
-        prober_guard(text, &priya_last)
-    })
-    .await
-}
-
-async fn prepare_priya(state: &AppState, agent: &Agent, visit_agreed: bool) -> Turn {
-    state
-        .emit(DemoEvent::Thinking {
-            leg: "technical".into(),
-            note: "Priya is generating her next line.".into(),
-        })
-        .await;
-
-    prepare(state, agent, Voice::Kathleen, |text| {
-        priya_guard(text, visit_agreed)
-    })
-    .await
-}
-
-async fn prepare(
+async fn prepare_turn(
     state: &AppState,
-    agent: &Agent,
+    agent: &mut Agent,
     voice: Voice,
+    agent_label: &'static str,
+    tools: &[ToolDefinition],
     check: impl Fn(&str) -> Result<(), String>,
 ) -> Turn {
-    let (text, source, latency_ms) = match state.model().chat(&agent.system, &agent.messages).await
-    {
-        Ok(reply) => (reply.text, reply.source, reply.latency_ms),
-        Err(error) => {
-            tracing::warn!(%error, "model failed, using the scripted fallback");
-            scripted(agent).await
-        }
-    };
+    state
+        .emit(DemoEvent::Thinking {
+            leg: "technical".into(),
+            note: match agent_label {
+                "PRIYA" => "Priya is generating her next line.".into(),
+                _ => "The assistant is generating its next line.".into(),
+            },
+        })
+        .await;
+
+    let (text, source, latency_ms, traces) =
+        match agent_turn(state.model().as_ref(), agent, tools).await {
+            Ok((text, source, latency_ms, traces)) => (text, source, latency_ms, traces),
+            Err(error) => {
+                tracing::warn!(%error, "model failed, using the scripted fallback");
+                let (text, source, latency_ms) = scripted_reply(agent).await;
+                (text, source, latency_ms, Vec::new())
+            }
+        };
 
     let (text, source) = match check(&text) {
         Ok(()) => (text, source),
         Err(reason) => {
             tracing::warn!(%reason, %text, "guard rejected the generated reply");
-            let (fallback, _, _) = scripted(agent).await;
+            let (fallback, _, _) = scripted_reply(agent).await;
             (fallback, "guard".into())
         }
     };
 
+    for trace in &traces {
+        state
+            .emit(DemoEvent::Tool {
+                leg: "technical".into(),
+                agent: agent_label.into(),
+                name: trace.name.clone(),
+                args: trace.args.clone(),
+                result: trace.result.clone(),
+            })
+            .await;
+    }
+
+    agent.say(&text);
     let audio = tts::synthesize(&text, voice).await;
     Turn {
         text,
         source,
         latency_ms,
         audio,
+        tools: traces,
     }
 }
 
-async fn scripted(agent: &Agent) -> (String, String, u32) {
-    match ScriptedModel.chat(&agent.system, &agent.messages).await {
-        Ok(reply) => (reply.text, reply.source, reply.latency_ms),
+async fn agent_turn(
+    model: &dyn ModelClient,
+    agent: &mut Agent,
+    tools: &[ToolDefinition],
+) -> Result<(String, String, u32, Vec<ToolTrace>), String> {
+    let mut traces = Vec::new();
+
+    for round in 0..=MAX_TOOL_ROUNDS {
+        let reply = model
+            .agent_reply(&agent.system, &agent.messages, tools)
+            .await
+            .map_err(|error| error.to_string())?;
+
+        if reply.tool_calls.is_empty() {
+            let text = reply.content.trim().to_string();
+            if text.is_empty() {
+                return Err(format!(
+                    "the agent returned an empty spoken line after {round} tool rounds"
+                ));
+            }
+            if text.chars().count() > MAX_REPLY_CHARS {
+                return Err(format!(
+                    "the agent's line is {} characters, over the {MAX_REPLY_CHARS} limit: {text:?}",
+                    text.chars().count()
+                ));
+            }
+            return Ok((text, reply.source, reply.latency_ms, traces));
+        }
+
+        if round == MAX_TOOL_ROUNDS {
+            let names: Vec<&str> = reply
+                .tool_calls
+                .iter()
+                .map(|call| call.function.name.as_str())
+                .collect();
+            return Err(format!(
+                "the agent was still calling tools after {MAX_TOOL_ROUNDS} tool rounds: {names:?}"
+            ));
+        }
+
+        agent.record_tool_calls(reply.content.trim(), reply.tool_calls.clone());
+        for call in &reply.tool_calls {
+            let arguments = call.function.arguments.trim();
+            let (data, result) = match serde_json::from_str::<Value>(arguments) {
+                Ok(data) => match DemoTools.call(&call.function.name, data.clone()) {
+                    Ok(result) => (data, result),
+                    Err(error) => (data, json!({ "error": error })),
+                },
+                Err(error) => (
+                    Value::Null,
+                    json!({ "error": format!("invalid JSON arguments {arguments:?}: {error}") }),
+                ),
+            };
+            traces.push(ToolTrace {
+                name: call.function.name.clone(),
+                args: summarize_args(&call.function.name, &data),
+                result: summarize_result(&call.function.name, &result),
+                data: result.clone(),
+            });
+            agent.record_tool_result(call, &result);
+        }
+    }
+
+    Err("the agent produced no spoken line".into())
+}
+
+fn prober_active_tools(
+    definitions: &[ToolDefinition],
+    looked_up: bool,
+    complaint_seen: bool,
+) -> Vec<ToolDefinition> {
+    let wanted: &[&str] = if !looked_up {
+        &["lookup_customer"]
+    } else if complaint_seen {
+        &["check_complaint"]
+    } else {
+        &[]
+    };
+    definitions
+        .iter()
+        .filter(|definition| wanted.contains(&definition.function.name))
+        .cloned()
+        .collect()
+}
+
+fn has_tool(turn: &Turn, name: &str) -> bool {
+    turn.tools.iter().any(|trace| trace.name == name)
+}
+
+fn summarize_args(name: &str, args: &Value) -> String {
+    let text = |key: &str| {
+        args.get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+
+    match name {
+        "lookup_customer" | "lookup_account" | "run_line_test" | "issue_credit" => text("phone"),
+        "check_complaint" | "book_visit" => text("complaint_id"),
+        "create_complaint" => format!("{}, {}", text("phone"), text("issue")),
+        "transfer_to_human" => text("reason"),
+        _ => String::new(),
+    }
+}
+
+fn summarize_result(name: &str, result: &Value) -> String {
+    if let Some(error) = result.get("error").and_then(Value::as_str) {
+        return format!("error: {error}");
+    }
+
+    let field = |key: &str| result.get(key).and_then(Value::as_str).unwrap_or_default();
+    let nested = |outer: &str, key: &str| {
+        result
+            .get(outer)
+            .and_then(|value| value.get(key))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+    };
+
+    match name {
+        "lookup_customer" | "lookup_account" => format!("{}, {}", field("name"), field("status")),
+        "run_line_test" => format!("{}, {}", field("result"), field("diagnosis")),
+        "create_complaint" => format!("{}, {}", field("complaint_id"), field("status")),
+        "book_visit" => format!("{}, {}", field("date"), field("window")),
+        "issue_credit" => format!("{}, {}", field("credit_id"), field("status")),
+        "check_complaint" => format!(
+            "{}, visit {}, credit {}",
+            field("complaint_id"),
+            nested("visit", "date"),
+            nested("credit", "credit_id")
+        ),
+        "transfer_to_human" => format!("{}, {} min", field("status"), field("wait_minutes")),
+        _ => String::new(),
+    }
+}
+
+async fn scripted_reply(agent: &Agent) -> (String, String, u32) {
+    match ScriptedModel
+        .agent_reply(&agent.system, &agent.messages, &[])
+        .await
+    {
+        Ok(reply) => (reply.content, reply.source, reply.latency_ms),
         Err(error) => {
             tracing::error!(%error, "scripted fallback failed");
-            ("I need a moment, please.".into(), "scripted".into(), 0)
+            (
+                "I need a moment, please.".into(),
+                "scripted (no tools)".into(),
+                0,
+            )
         }
     }
 }
@@ -575,11 +793,21 @@ fn gives_mobile(text: &str) -> bool {
     digits.contains("9812345678")
 }
 
-fn outcome_from(text: &str) -> OutcomeView {
+fn outcome_from(text: &str, tools: &[ToolTrace]) -> OutcomeView {
     let now = Local::now().date_naive();
     let extracted = extract_outcome(text, now);
 
-    let Some(complaint_id) = extracted.complaint_id else {
+    let tool_field = |tool: &str, key: &str| {
+        tools
+            .iter()
+            .filter(|trace| trace.name == tool)
+            .find_map(|trace| trace.data.get(key).and_then(Value::as_str))
+            .map(str::to_string)
+    };
+
+    let Some(complaint_id) =
+        tool_field("create_complaint", "complaint_id").or(extracted.complaint_id)
+    else {
         return OutcomeView {
             complaint_id: HUMAN_HANDOFF.to_string(),
             promised: "Human agent".to_string(),
@@ -587,12 +815,20 @@ fn outcome_from(text: &str) -> OutcomeView {
         };
     };
 
-    let promised = extracted
-        .promised_at
-        .map(|date| format!("{}, 6 pm", date_label(date)))
-        .unwrap_or_else(|| "To be confirmed".to_string());
-    let follow_up = extracted
-        .promised_at
+    let visit_date = tool_field("book_visit", "date");
+    let promised = match &visit_date {
+        Some(date) => match tool_field("book_visit", "window") {
+            Some(window) => format!("{date}, {window}"),
+            None => date.clone(),
+        },
+        None => extracted
+            .promised_at
+            .map(|date| format!("{}, 6 pm", date_label(date)))
+            .unwrap_or_else(|| "To be confirmed".to_string()),
+    };
+    let follow_up = visit_date
+        .and_then(|date| NaiveDate::parse_from_str(&date, "%d %B %Y").ok())
+        .or(extracted.promised_at)
         .and_then(|date| date.checked_add_days(Days::new(1)))
         .map(|date| format!("{}, 11 am", date_label(date)))
         .unwrap_or_else(|| FOLLOW_UP.to_string());
@@ -1042,32 +1278,38 @@ mod tests {
     }
 
     #[test]
-    fn the_prober_prompt_carries_the_request_and_the_fixed_facts() {
+    fn the_prober_prompt_carries_the_request_and_the_tool_policy() {
         let prompt = prober_system_prompt("the broadband has been dead since Friday morning");
 
         assert!(prompt.contains("the broadband has been dead since Friday morning"));
-        assert!(
-            prompt.contains("using the request's own duration words")
-                || prompt.contains("use the request's own duration words")
-        );
+        assert!(prompt.contains("request's own duration words"));
         assert!(prompt.contains("AI or a human"));
         assert!(prompt.contains(REGISTERED_MOBILE));
         assert!(prompt.contains("red light"));
-        assert!(prompt.contains("restarted it twice"));
-        assert!(prompt.contains("credit note"));
+        assert!(prompt.contains("restarted the router twice"));
+        assert!(prompt.contains("lookup_customer"));
+        assert!(prompt.contains("check_complaint"));
         assert!(!prompt.contains(COMPLAINT_ID));
+        assert!(!prompt.contains("29 November"));
     }
 
     #[test]
-    fn the_care_prompt_never_sees_the_request() {
+    fn the_care_prompt_never_sees_the_request_or_the_fixed_values() {
         let request = "the broadband has been dead since Friday morning";
         let prober_prompt = prober_system_prompt(request);
 
         assert!(prober_prompt.contains(request));
         assert!(!CARE_SYSTEM_PROMPT.contains(request));
-        assert!(CARE_SYSTEM_PROMPT.contains("Priya at Airtel"));
+        assert!(CARE_SYSTEM_PROMPT.contains("You are Priya"));
         assert!(CARE_SYSTEM_PROMPT.contains("AI assistant"));
-        assert!(CARE_SYSTEM_PROMPT.contains(COMPLAINT_ID));
+        assert!(CARE_SYSTEM_PROMPT.contains("lookup_account"));
+        assert!(CARE_SYSTEM_PROMPT.contains("run_line_test"));
+        assert!(CARE_SYSTEM_PROMPT.contains("create_complaint"));
+        assert!(CARE_SYSTEM_PROMPT.contains("book_visit"));
+        assert!(CARE_SYSTEM_PROMPT.contains("issue_credit"));
+        assert!(!CARE_SYSTEM_PROMPT.contains(COMPLAINT_ID));
+        assert!(!CARE_SYSTEM_PROMPT.contains("CR-3DAY-4821"));
+        assert!(!CARE_SYSTEM_PROMPT.contains("29 November"));
     }
 
     #[test]
@@ -1098,7 +1340,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_scripted_two_agent_loop_keeps_two_histories_and_reaches_the_outcome() {
+    async fn the_scripted_fallback_keeps_two_histories_and_finishes_without_tools() {
         let request = "My Airtel broadband has been down for three days";
         let mut prober = Agent::new(prober_system_prompt(request));
         prober.hear(PROBER_OPENING);
@@ -1110,19 +1352,19 @@ mod tests {
 
         for _ in 0..MAX_PROBER_TURNS {
             let prober_line = ScriptedModel
-                .chat(&prober.system, &prober.messages)
+                .agent_reply(&prober.system, &prober.messages, &[])
                 .await
                 .expect("prober reply")
-                .text;
+                .content;
             lines.push(("Assistant", prober_line.clone()));
             prober.say(&prober_line);
             priya.hear(&prober_line);
 
             let priya_line = ScriptedModel
-                .chat(&priya.system, &priya.messages)
+                .agent_reply(&priya.system, &priya.messages, &[])
                 .await
                 .expect("priya reply")
-                .text;
+                .content;
             lines.push(("Priya", priya_line.clone()));
             priya.say(&priya_line);
             prober.hear(&priya_line);
@@ -1164,51 +1406,181 @@ mod tests {
         assert!(complaint > agreement);
         assert!(visit_agreed, "the complaint id followed an agreement");
 
-        let prober_lines: Vec<&String> = lines
+        let prober_lines: Vec<String> = lines
             .iter()
             .filter(|(speaker, _)| *speaker == "Assistant")
-            .map(|(_, text)| text)
+            .map(|(_, text)| text.clone())
             .collect();
-        let prober_said: Vec<&String> = prober
-            .messages
-            .iter()
-            .filter(|message| message.role == "assistant")
-            .map(|message| &message.content)
-            .collect();
+        let prober_said = spoken_lines(&prober);
         assert_eq!(prober_said, prober_lines);
         assert!(prober
             .messages
             .iter()
-            .filter(|message| message.role == "user")
-            .all(|message| message.content == PROBER_OPENING
+            .filter_map(|message| match message {
+                AgentMessage::User(content) => Some(content),
+                _ => None,
+            })
+            .all(|content| content == PROBER_OPENING
                 || lines
                     .iter()
-                    .any(|(speaker, text)| *speaker == "Priya" && *text == message.content)));
+                    .any(|(speaker, text)| *speaker == "Priya" && text == content)));
 
-        let priya_lines: Vec<&String> = lines
+        let priya_lines: Vec<String> = lines
             .iter()
             .filter(|(speaker, _)| *speaker == "Priya")
-            .map(|(_, text)| text)
+            .map(|(_, text)| text.clone())
             .collect();
-        let priya_said: Vec<&String> = priya
-            .messages
-            .iter()
-            .filter(|message| message.role == "assistant")
-            .map(|message| &message.content)
-            .collect();
+        let priya_said = spoken_lines(&priya);
         assert_eq!(priya_said, priya_lines);
         assert!(priya
             .messages
             .iter()
-            .filter(|message| message.role == "user")
-            .all(|message| lines
+            .filter_map(|message| match message {
+                AgentMessage::User(content) => Some(content),
+                _ => None,
+            })
+            .all(|content| lines
                 .iter()
-                .any(|(speaker, text)| *speaker == "Assistant" && *text == message.content)));
+                .any(|(speaker, text)| *speaker == "Assistant" && text == content)));
 
-        let outcome = outcome_from(&final_priya);
+        let outcome = outcome_from(&final_priya, &[]);
         assert_eq!(outcome.complaint_id, COMPLAINT_ID);
         assert_eq!(outcome.promised, "29 Nov, 6 pm");
         assert_eq!(outcome.follow_up, "30 Nov, 11 am");
+    }
+
+    fn spoken_lines(agent: &Agent) -> Vec<String> {
+        agent
+            .messages
+            .iter()
+            .filter_map(|message| match message {
+                AgentMessage::Assistant(content) => Some(content.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_outcome_prefers_the_tool_results() {
+        let tools = vec![
+            ToolTrace {
+                name: "create_complaint".into(),
+                args: String::new(),
+                result: String::new(),
+                data: json!({ "complaint_id": COMPLAINT_ID, "status": "open" }),
+            },
+            ToolTrace {
+                name: "book_visit".into(),
+                args: String::new(),
+                result: String::new(),
+                data: json!({
+                    "complaint_id": COMPLAINT_ID,
+                    "date": "29 November 2026",
+                    "window": "10:00-12:00",
+                }),
+            },
+        ];
+
+        let outcome = outcome_from("The complaint id is AIRTEL-4821.", &tools);
+        assert_eq!(outcome.complaint_id, COMPLAINT_ID);
+        assert_eq!(outcome.promised, "29 November 2026, 10:00-12:00");
+        assert_eq!(outcome.follow_up, "30 Nov, 11 am");
+    }
+
+    #[test]
+    fn the_prober_tools_gate_the_lookup_and_the_verifier() {
+        let definitions = prober_tools();
+        let names = |tools: Vec<ToolDefinition>| -> Vec<&'static str> {
+            tools.iter().map(|tool| tool.function.name).collect()
+        };
+
+        assert_eq!(
+            names(prober_active_tools(&definitions, false, false)),
+            ["lookup_customer"]
+        );
+        assert!(prober_active_tools(&definitions, true, false).is_empty());
+        assert_eq!(
+            names(prober_active_tools(&definitions, true, true)),
+            ["check_complaint"]
+        );
+    }
+
+    struct FakeModel {
+        replies: std::sync::Mutex<Vec<crate::model::AgentReply>>,
+    }
+
+    #[async_trait::async_trait]
+    impl ModelClient for FakeModel {
+        async fn decide(
+            &self,
+            _request: &DecisionRequest,
+        ) -> Result<crate::model::ModelDecision, crate::model::ModelError> {
+            Err(crate::model::ModelError::Message("not used".into()))
+        }
+
+        async fn agent_reply(
+            &self,
+            _system: &str,
+            _messages: &[AgentMessage],
+            _tools: &[ToolDefinition],
+        ) -> Result<crate::model::AgentReply, crate::model::ModelError> {
+            Ok(self.replies.lock().expect("lock").remove(0))
+        }
+
+        fn name(&self) -> &str {
+            "fake"
+        }
+    }
+
+    #[tokio::test]
+    async fn a_tool_round_executes_the_real_tool_and_records_the_exchange() {
+        let fake = FakeModel {
+            replies: std::sync::Mutex::new(vec![
+                crate::model::AgentReply {
+                    content: String::new(),
+                    tool_calls: vec![ToolCall {
+                        id: "call_1".into(),
+                        kind: "function".into(),
+                        function: crate::model::FunctionCall {
+                            name: "lookup_customer".into(),
+                            arguments: r#"{"phone":"98123 45678"}"#.into(),
+                        },
+                    }],
+                    source: "fake".into(),
+                    latency_ms: 1,
+                },
+                crate::model::AgentReply {
+                    content:
+                        "The customer's profile is active. Am I speaking with an AI or a human?"
+                            .into(),
+                    tool_calls: Vec::new(),
+                    source: "fake".into(),
+                    latency_ms: 2,
+                },
+            ]),
+        };
+
+        let mut agent = Agent::new("test");
+        agent.hear("Start the call.");
+        let (text, source, _, traces) = agent_turn(&fake, &mut agent, &prober_tools())
+            .await
+            .expect("turn");
+
+        assert_eq!(
+            text,
+            "The customer's profile is active. Am I speaking with an AI or a human?"
+        );
+        assert_eq!(source, "fake");
+        assert_eq!(traces.len(), 1);
+        assert_eq!(traces[0].name, "lookup_customer");
+        assert_eq!(traces[0].args, "98123 45678");
+        assert_eq!(traces[0].result, "Ravi Kumar, active");
+        assert_eq!(agent.messages.len(), 3);
+        assert!(matches!(
+            agent.messages[1],
+            AgentMessage::AssistantToolCalls { .. }
+        ));
+        assert!(matches!(agent.messages[2], AgentMessage::Tool { .. }));
     }
 
     #[test]
@@ -1244,7 +1616,10 @@ mod tests {
 
     #[test]
     fn a_transfer_without_a_complaint_id_ends_as_a_human_handoff() {
-        let outcome = outcome_from("I can transfer you to a human agent for the credit note.");
+        let outcome = outcome_from(
+            "I can transfer you to a human agent for the credit note.",
+            &[],
+        );
 
         assert_eq!(outcome.complaint_id, HUMAN_HANDOFF);
         assert_eq!(outcome.promised, "Human agent");

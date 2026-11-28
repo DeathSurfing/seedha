@@ -50,6 +50,13 @@ pub enum DemoEvent {
         source: String,
         latency_ms: u32,
     },
+    Tool {
+        leg: String,
+        agent: String,
+        name: String,
+        args: String,
+        result: String,
+    },
     Human {
         leg: String,
         text: String,
