@@ -1,0 +1,1843 @@
+use std::time::{Duration, Instant};
+
+use chrono::{Days, Local, NaiveDate};
+use seedha_core::{
+    conversation::{ConversationMachine, MachineAction, MachineEvent, SpeechKind, TurnPolicy},
+    extract_outcome,
+    human::HumanDetector,
+    parse_menu,
+};
+use seedha_line_protocol::{
+    AgentRole, ConnectedKind, LineEvent, LineState, Speaker, TurnContext, TurnReason,
+};
+use serde_json::Value;
+use tokio::time::sleep;
+use tracing::{info, warn};
+
+use crate::{
+    app::{AppState, Command, RoleSession},
+    audio,
+    clips::Clips,
+    detector::{DetectorClient, Frame},
+    events::{AudioView, OptionView, UiEvent},
+    evidence::{
+        DetectorRecord as EvidenceDetector, EndRecord, EvidenceRecorder, HoldRecord,
+        InterruptRecord, LineLog, SpeechRecord, TransferRecord, TurnRecord,
+    },
+};
+
+const COMPANY: &str = "Airtel";
+const REGISTERED_MOBILE: &str = "98123 45678";
+const HUMAN_HANDOFF: &str = "HUMAN HANDOFF";
+const FOLLOW_UP: &str = "30 Nov, 11 am";
+const MAX_TURNS: usize = 12;
+const HOLD_CONFIRM_TIMEOUT_MS: u64 = 10_000;
+const GREETING_TIMEOUT_MS: u64 = 60_000;
+const SAY_TIMEOUT_MS: u64 = 60_000;
+const TAIL_SILENCE_MS: u64 = 600;
+const HOLD_TAIL_MS: u64 = 1_000;
+const HOLD_MUSIC_OFFSET_MS: u64 = 5_000;
+
+const ROOT_OPTIONS: &[(char, &str)] = &[
+    ('1', "new connections"),
+    ('2', "existing services"),
+    ('3', "billing and payments"),
+    ('4', "recharge and plans"),
+    ('5', "broadband and internet"),
+    ('6', "DTH and TV"),
+    ('7', "complaint status"),
+    ('8', "change of address"),
+    ('9', "repeat this menu"),
+];
+const TECHNICAL_OPTIONS: &[(char, &str)] = &[
+    ('1', "mobile services"),
+    ('2', "broadband technical support"),
+    ('3', "DTH and TV"),
+    ('4', "billing and payments"),
+    ('5', "new connection status"),
+    ('6', "complaint status"),
+    ('7', "change of address or plan"),
+    ('8', "service requests"),
+    ('9', "repeat this menu"),
+];
+const RETENTION_TOP_TEXT: &str =
+    "For new connections press 1. For existing services press 2. For billing press 3.";
+const RETENTION_TOP_OPTIONS: &[(char, &str)] = &[
+    ('1', "new connections"),
+    ('2', "existing services"),
+    ('3', "billing"),
+];
+const RETENTION_SECOND_TEXT: &str =
+    "For billing press 1. For account changes press 2. To repeat this menu, press 9.";
+const RETENTION_SECOND_OPTIONS: &[(char, &str)] = &[
+    ('1', "billing"),
+    ('2', "account changes"),
+    ('9', "repeat this menu"),
+];
+const CARE_LANGUAGE_TEXT: &str = "For Hindi press 1. For English press 2.";
+const CARE_LANGUAGE_OPTIONS: &[(char, &str)] = &[('1', "Hindi"), ('2', "English")];
+const CARE_SERVICE_TEXT: &str = "For mobile press 1. For broadband press 2. For DTH press 3.";
+const CARE_SERVICE_OPTIONS: &[(char, &str)] = &[('1', "mobile"), ('2', "broadband"), ('3', "DTH")];
+
+#[derive(Debug, Clone)]
+struct SayCommand {
+    text: String,
+    audio: Option<Vec<u8>>,
+    audio_ms: u64,
+    final_segment: bool,
+    source: String,
+    latency_ms: u32,
+}
+
+#[derive(Debug, Clone)]
+struct ToolData {
+    name: String,
+    data: Value,
+}
+
+#[derive(Debug, Clone)]
+struct TransferRequest {
+    department: String,
+    reason: String,
+}
+
+struct OutcomeView {
+    complaint_id: String,
+    promised: String,
+    follow_up: String,
+}
+
+struct Call {
+    app: AppState,
+    started: Instant,
+    call_id: String,
+    machine: ConversationMachine,
+    detector: DetectorClient,
+    caller: RoleSession,
+    care: RoleSession,
+    commands: tokio::sync::mpsc::Receiver<Command>,
+    clips: Clips,
+    last_state_at: u64,
+    last_state: Option<LineState>,
+    transfers: u32,
+    total_wait_s: u32,
+    care_role: Option<String>,
+    care_name: String,
+    care_department: String,
+    connected: Option<ConnectedKind>,
+    hold_ms: u64,
+    caller_lines: Vec<String>,
+    care_lines: Vec<String>,
+    care_tools: Vec<ToolData>,
+    caller_tools: Vec<ToolData>,
+    last_caller_text: String,
+    last_care_text: String,
+    last_turn_text: String,
+    pending_transfer: Option<TransferRequest>,
+    close_after_care: bool,
+    bridged: bool,
+    barge_in: bool,
+    barge_in_done: bool,
+    hold_scale: f64,
+    stream_seq: u32,
+}
+
+pub async fn run_call(app: AppState, request: String, call_id: String) {
+    let started = Instant::now();
+    let result = run(&app, &request, &call_id, started).await;
+    if let Err(reason) = result {
+        let at = started.elapsed().as_millis() as u64;
+        let text = end_text(&reason);
+        app.emit(UiEvent::Error {
+            message: reason.clone(),
+        })
+        .await;
+        app.emit(UiEvent::Ended {
+            at_ms: at,
+            reason: reason.clone(),
+            text: text.clone(),
+        })
+        .await;
+        if let Some(recorder) = app.evidence.lock().await.as_mut() {
+            recorder.end(EndRecord {
+                at_ms: at,
+                reason,
+                text,
+            });
+        }
+    }
+    app.write_evidence().await;
+    app.stop();
+    *app.command_tx.write().await = None;
+}
+
+async fn run(app: &AppState, request: &str, call_id: &str, started: Instant) -> Result<(), String> {
+    app.emit(UiEvent::Started {
+        company: COMPANY.into(),
+        issue: request.into(),
+        model: app.model_name.clone(),
+    })
+    .await;
+    sleep(Duration::from_millis(250)).await;
+
+    let (caller, care) = wait_for_agents(app).await?;
+    let (command_tx, command_rx) = tokio::sync::mpsc::channel(256);
+    *app.command_tx.write().await = Some(command_tx);
+
+    let mut detector = DetectorClient::new(&app.detector_url, call_id);
+    let health = if app.detector_enabled {
+        match detector.health().await {
+            Ok(health) => {
+                info!(
+                    model = %health.music_model,
+                    license = %health.music_license,
+                    size_mb = health.music_size_mb,
+                    "system 1 detector is up"
+                );
+                Some(health)
+            }
+            Err(error) => {
+                app.emit(UiEvent::Detector {
+                    enabled: true,
+                    ok: false,
+                    model: "unreachable".into(),
+                    license: "".into(),
+                    url: app.detector_url.clone(),
+                })
+                .await;
+                return Err(format!("detector_down: {error}"));
+            }
+        }
+    } else {
+        None
+    };
+
+    let detector_record = EvidenceDetector {
+        enabled: app.detector_enabled,
+        bypassed: app.detector_bypass.is_some(),
+        bypass_reason: app.detector_bypass.clone(),
+        url: app.detector_url.clone(),
+        model: health
+            .as_ref()
+            .map(|health| health.music_model.clone())
+            .unwrap_or_else(|| "bypassed".into()),
+        license: health
+            .as_ref()
+            .map(|health| health.music_license.clone())
+            .unwrap_or_default(),
+        size_mb: health
+            .as_ref()
+            .map(|health| health.music_size_mb)
+            .unwrap_or_default(),
+        ok: health.is_some(),
+    };
+    app.emit(UiEvent::Detector {
+        enabled: app.detector_enabled,
+        ok: health.is_some(),
+        model: detector_record.model.clone(),
+        license: detector_record.license.clone(),
+        url: app.detector_url.clone(),
+    })
+    .await;
+
+    let policy = policy_from_env();
+    let mut recorder = EvidenceRecorder::new(
+        app.evidence_dir
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("seedha-line"),
+        call_id,
+        detector_record,
+    );
+    recorder.set_started(started.elapsed().as_millis() as u64);
+    app.set_evidence(recorder).await;
+
+    let mut call = Call {
+        app: app.clone(),
+        started,
+        call_id: call_id.to_string(),
+        machine: ConversationMachine::new(policy),
+        detector,
+        caller,
+        care,
+        commands: command_rx,
+        clips: app.clips.clone(),
+        last_state_at: u64::MAX,
+        last_state: None,
+        transfers: 0,
+        total_wait_s: 0,
+        care_role: None,
+        care_name: "Neha".into(),
+        care_department: "Airtel front office".into(),
+        connected: None,
+        hold_ms: 0,
+        caller_lines: Vec::new(),
+        care_lines: Vec::new(),
+        care_tools: Vec::new(),
+        caller_tools: Vec::new(),
+        last_caller_text: String::new(),
+        last_care_text: String::new(),
+        last_turn_text: String::new(),
+        pending_transfer: None,
+        close_after_care: false,
+        bridged: false,
+        barge_in: std::env::var("LINE_BARGE_IN").is_ok_and(|value| value.trim() == "1"),
+        barge_in_done: false,
+        hold_scale: hold_scale(),
+        stream_seq: 0,
+    };
+
+    call.send(
+        AgentRole::Caller,
+        LineEvent::Request {
+            request: request.to_string(),
+        },
+    )?;
+    call.publish_state().await;
+    let result: Result<(), String> = async {
+        call.precall().await?;
+        call.dialogue().await?;
+        Ok(())
+    }
+    .await;
+    if let Err(error) = &result {
+        let text = end_text(error);
+        let reason = format!("error: {error}");
+        call.finish(&reason, &text).await.ok();
+    }
+    result
+}
+
+fn policy_from_env() -> TurnPolicy {
+    let mut policy = TurnPolicy::default();
+    if let Ok(value) = std::env::var("LINE_AI_GAP_MS") {
+        if let Ok(ms) = value.trim().parse::<u64>() {
+            policy.ai_gap_ms = ms.clamp(550, 700);
+        }
+    }
+    if let Ok(value) = std::env::var("LINE_HUMAN_GAP_MS") {
+        if let Ok(ms) = value.trim().parse::<u64>() {
+            policy.human_gap_ms = ms.clamp(900, 1_100);
+        }
+    }
+    if let Ok(value) = std::env::var("LINE_IVR_GAP_MS") {
+        if let Ok(ms) = value.trim().parse::<u64>() {
+            policy.ivr_gap_ms = ms;
+        }
+    }
+    if let Ok(value) = std::env::var("LINE_CALLER_GAP_MS") {
+        if let Ok(ms) = value.trim().parse::<u64>() {
+            policy.caller_gap_ms = ms;
+        }
+    }
+    if let Ok(value) = std::env::var("LINE_REPROMPT_MS") {
+        if let Ok(ms) = value.trim().parse::<u64>() {
+            policy.reprompt_ms = ms;
+        }
+    }
+    if let Ok(value) = std::env::var("LINE_CLOSE_MS") {
+        if let Ok(ms) = value.trim().parse::<u64>() {
+            policy.close_ms = ms;
+        }
+    }
+    policy
+}
+
+fn hold_scale() -> f64 {
+    std::env::var("DEMO_HOLD_SCALE")
+        .ok()
+        .and_then(|value| value.trim().parse::<f64>().ok())
+        .filter(|value| value.is_finite() && *value >= 0.0)
+        .unwrap_or(1.0)
+}
+
+fn end_text(reason: &str) -> String {
+    match reason {
+        value if value.starts_with("no_hold") => {
+            "The hold audio was never detected, so the transfer was not advanced.".into()
+        }
+        value if value.starts_with("no_answer") => {
+            "The line stayed open, but nobody answered. The call was closed politely.".into()
+        }
+        value if value.starts_with("detector_down") => {
+            "The System 1 detector was unreachable, so the line refused to guess a turn.".into()
+        }
+        other => format!("The call ended: {other}"),
+    }
+}
+
+async fn wait_for_agents(app: &AppState) -> Result<(RoleSession, RoleSession), String> {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let sessions = app.sessions.lock().await;
+        let caller = sessions
+            .values()
+            .find(|session| session.role == AgentRole::Caller)
+            .cloned();
+        let care = sessions
+            .values()
+            .find(|session| session.role == AgentRole::Care)
+            .cloned();
+        drop(sessions);
+
+        if let (Some(caller), Some(care)) = (caller, care) {
+            return Ok((caller, care));
+        }
+        if Instant::now() >= deadline {
+            return Err("agents_did_not_join".into());
+        }
+        let _ = tokio::time::timeout(Duration::from_millis(500), app.joined.notified()).await;
+    }
+}
+
+struct SpeechArgs<'a> {
+    speaker: &'a str,
+    text: &'a str,
+    url: Option<String>,
+    ms: u64,
+    at_ms: u64,
+    far_end: bool,
+    source: &'a str,
+    latency_ms: u32,
+}
+
+impl Call {
+    fn now(&self) -> u64 {
+        self.started.elapsed().as_millis() as u64
+    }
+
+    fn send(&self, role: AgentRole, event: LineEvent) -> Result<(), String> {
+        let tx = match role {
+            AgentRole::Caller => &self.caller.tx,
+            AgentRole::Care => &self.care.tx,
+        };
+        tx.send(event)
+            .map(|_| ())
+            .map_err(|_| format!("{} is not listening", role.as_str()))
+    }
+
+    fn role_of(&self, token: &str) -> Option<AgentRole> {
+        if token == self.caller.token {
+            Some(AgentRole::Caller)
+        } else if token == self.care.token {
+            Some(AgentRole::Care)
+        } else {
+            None
+        }
+    }
+
+    async fn log(&self, record: LineLog) {
+        if let Some(recorder) = self.app.evidence.lock().await.as_mut() {
+            recorder.line(record);
+        }
+    }
+
+    async fn record_state(&mut self) {
+        let Some(record) = self.machine.transitions().last().cloned() else {
+            return;
+        };
+        if self.last_state == Some(record.state) && self.last_state_at == record.at_ms {
+            return;
+        }
+        self.last_state = Some(record.state);
+        self.last_state_at = record.at_ms;
+        if let Some(recorder) = self.app.evidence.lock().await.as_mut() {
+            recorder.state(record.clone());
+        }
+        self.app
+            .emit(UiEvent::Line {
+                state: record.state,
+                at_ms: record.at_ms,
+                since_ms: record.since_ms,
+                detail: Some(record.detail.clone()),
+            })
+            .await;
+        let event = LineEvent::State {
+            at_ms: record.at_ms,
+            since_ms: record.since_ms,
+            state: record.state,
+            detail: Some(record.detail.clone()),
+        };
+        let _ = self.send(AgentRole::Caller, event.clone());
+        let _ = self.send(AgentRole::Care, event);
+        self.log(LineLog::State {
+            at_ms: record.at_ms,
+            since_ms: record.since_ms,
+            state: record.state,
+            detail: record.detail,
+        })
+        .await;
+    }
+
+    async fn on(&mut self, event: MachineEvent) -> Vec<MachineAction> {
+        let actions = self.machine.on(event);
+        self.record_state().await;
+        actions
+    }
+
+    async fn publish_state(&mut self) {
+        self.record_state().await;
+    }
+
+    async fn ensure_silence_until(&mut self, due_ms: u64) -> Result<(), String> {
+        let now = self.now();
+        if due_ms > now + 30 {
+            self.stream_silence(due_ms - now).await?;
+        }
+        Ok(())
+    }
+
+    async fn stream_silence(&mut self, ms: u64) -> Result<(), String> {
+        if !self.app.detector_enabled || ms == 0 {
+            let ms = if self.app.audio_skipped() { 0 } else { ms };
+            sleep(Duration::from_millis(ms)).await;
+            return Ok(());
+        }
+        let start = self.now();
+        let started = Instant::now();
+        let chunks = ms.div_ceil(audio::CHUNK_MS);
+        for index in 0..chunks {
+            sleep_until(started + Duration::from_millis(index * audio::CHUNK_MS)).await;
+            let pcm = vec![0u8; audio::CHUNK_SAMPLES_16K * 2];
+            let response = self
+                .detector
+                .ingest(start + index * audio::CHUNK_MS, &pcm)
+                .await?;
+            self.record_frames(&response.frames).await;
+            if !response.windows.is_empty() {
+                self.record_windows(&response.windows).await;
+            }
+        }
+        sleep_until(started + Duration::from_millis(ms)).await;
+        Ok(())
+    }
+
+    async fn stream_samples(
+        &mut self,
+        samples: &[f32],
+        start_ms: u64,
+    ) -> Result<Vec<Frame>, String> {
+        if !self.app.detector_enabled {
+            let duration = if self.app.audio_skipped() {
+                0
+            } else {
+                audio::duration_ms_16k(samples.len())
+            };
+            sleep(Duration::from_millis(duration)).await;
+            return Ok(Vec::new());
+        }
+
+        let started = Instant::now();
+        let mut frames = Vec::new();
+        let chunks = samples.len().div_ceil(audio::CHUNK_SAMPLES_16K);
+        for index in 0..chunks {
+            sleep_until(started + Duration::from_millis(index as u64 * audio::CHUNK_MS)).await;
+            let offset = index * audio::CHUNK_SAMPLES_16K;
+            let end = (offset + audio::CHUNK_SAMPLES_16K).min(samples.len());
+            let pcm = audio::pcm16(&samples[offset..end]);
+            let response = self
+                .detector
+                .ingest(start_ms + index as u64 * audio::CHUNK_MS, &pcm)
+                .await?;
+            for frame in &response.frames {
+                frames.push(frame.clone());
+            }
+            self.record_frames(&response.frames).await;
+            self.record_windows(&response.windows).await;
+        }
+        sleep_until(started + Duration::from_millis(audio::duration_ms_16k(samples.len()))).await;
+        Ok(frames)
+    }
+
+    async fn record_frames(&self, frames: &[Frame]) {
+        if let Some(recorder) = self.app.evidence.lock().await.as_mut() {
+            for frame in frames {
+                recorder.frame(frame.clone());
+            }
+        }
+    }
+
+    async fn record_windows(&self, windows: &[crate::detector::MusicWindow]) {
+        if let Some(recorder) = self.app.evidence.lock().await.as_mut() {
+            for window in windows {
+                recorder.window(window.clone());
+            }
+        }
+    }
+
+    async fn record_speech(&self, speech: SpeechRecord) {
+        if let Some(recorder) = self.app.evidence.lock().await.as_mut() {
+            recorder.speech(speech);
+        }
+    }
+
+    async fn record_turn(&self, turn: TurnRecord) {
+        if let Some(recorder) = self.app.evidence.lock().await.as_mut() {
+            recorder.turn(turn);
+        }
+    }
+
+    async fn record_interrupt(&self, interrupt: InterruptRecord) {
+        if let Some(recorder) = self.app.evidence.lock().await.as_mut() {
+            recorder.interrupt(interrupt);
+        }
+    }
+
+    async fn record_hold(&self, hold: HoldRecord) {
+        if let Some(recorder) = self.app.evidence.lock().await.as_mut() {
+            recorder.hold(hold);
+        }
+    }
+
+    async fn record_transfer(&self, transfer: TransferRecord) {
+        if let Some(recorder) = self.app.evidence.lock().await.as_mut() {
+            recorder.transfer(transfer);
+        }
+    }
+
+    async fn emit_speech(&self, speech: SpeechArgs<'_>) {
+        self.app
+            .emit(UiEvent::Speech {
+                leg: "technical".into(),
+                speaker: speech.speaker.into(),
+                text: speech.text.into(),
+                url: speech.url,
+                ms: speech.ms,
+                source: speech.source.into(),
+                latency_ms: speech.latency_ms,
+                at_ms: speech.at_ms,
+                far_end: speech.far_end,
+            })
+            .await;
+    }
+
+    async fn precall(&mut self) -> Result<(), String> {
+        for (leg, department, channel, wait) in [
+            ("retention", "Retention", "airtel:retention", 180),
+            ("technical", "Broadband technical", "airtel:bb-tech", 420),
+            ("care", "General care", "airtel:care", 900),
+        ] {
+            self.app
+                .emit(UiEvent::LegOpened {
+                    leg: leg.into(),
+                    department: department.into(),
+                    channel: channel.into(),
+                    expected_wait_s: wait,
+                })
+                .await;
+        }
+
+        let disclosure = self.clips.get("agent-disclosure").clone();
+        let disclosure_ms = if self.app.audio_skipped() {
+            0
+        } else {
+            disclosure.ms
+        };
+        self.emit_speech(SpeechArgs {
+            speaker: "agent",
+            text: &disclosure.text,
+            url: Some(self.clips.audio_url("agent-disclosure")),
+            ms: disclosure.ms,
+            at_ms: self.now(),
+            far_end: false,
+            source: "recorded",
+            latency_ms: 0,
+        })
+        .await;
+        sleep(Duration::from_millis(disclosure_ms)).await;
+
+        // The losing legs are visual, as before. They never touch the real line.
+        self.prompt("retention", RETENTION_TOP_TEXT, RETENTION_TOP_OPTIONS, None)
+            .await;
+        sleep(Duration::from_millis(250)).await;
+        self.decision("retention", '2', "existing services").await;
+        self.prompt(
+            "retention",
+            RETENTION_SECOND_TEXT,
+            RETENTION_SECOND_OPTIONS,
+            None,
+        )
+        .await;
+        sleep(Duration::from_millis(250)).await;
+        self.decision("retention", '1', "billing").await;
+        self.prompt("care", CARE_LANGUAGE_TEXT, CARE_LANGUAGE_OPTIONS, None)
+            .await;
+        sleep(Duration::from_millis(250)).await;
+        self.decision("care", '2', "English").await;
+        self.prompt("care", CARE_SERVICE_TEXT, CARE_SERVICE_OPTIONS, None)
+            .await;
+        sleep(Duration::from_millis(250)).await;
+        self.decision("care", '2', "broadband").await;
+
+        self.play_prompt(
+            "ivr-root",
+            "technical",
+            ROOT_OPTIONS,
+            '5',
+            "broadband and internet",
+        )
+        .await?;
+        self.play_prompt(
+            "ivr-technical",
+            "technical",
+            TECHNICAL_OPTIONS,
+            '2',
+            "broadband technical support",
+        )
+        .await?;
+
+        for (leg, seconds, note) in [
+            ("retention", 42, "Recorded message. No human yet."),
+            ("care", 724, "Long queue. No human yet."),
+            ("technical", 11, "Recorded hold music. Waiting for a human."),
+        ] {
+            self.app
+                .emit(UiEvent::Holding {
+                    leg: leg.into(),
+                    seconds,
+                    note: note.into(),
+                })
+                .await;
+        }
+
+        self.initial_hold().await?;
+        self.connect_role(
+            "front-office",
+            "Airtel front office",
+            "The call just connected. Greet the caller.",
+        )
+        .await
+    }
+
+    async fn prompt(
+        &self,
+        leg: &str,
+        text: &str,
+        options: &[(char, &str)],
+        audio: Option<AudioView>,
+    ) {
+        let parsed = parse_menu(&text.replace(',', " "));
+        let option_views = if parsed.is_empty() {
+            options
+                .iter()
+                .map(|(digit, label)| OptionView::new(*digit, label))
+                .collect()
+        } else {
+            parsed
+                .items
+                .iter()
+                .map(|item| OptionView::new(item.digit, &item.label))
+                .collect()
+        };
+        self.app
+            .emit(UiEvent::Prompt {
+                leg: leg.into(),
+                text: text.into(),
+                options: option_views,
+                audio,
+            })
+            .await;
+    }
+
+    async fn decision(&self, leg: &str, digit: char, label: &str) {
+        self.app
+            .emit(UiEvent::Decision {
+                leg: leg.into(),
+                action: format!("press {digit}"),
+                digit: Some(digit.to_string()),
+                assessment: format!("The route needs {label}; the prompt has ended."),
+                plan: vec![format!("press {digit} for {label}")],
+                confidence: 0.95,
+                source: "fast path".into(),
+                latency_ms: 0,
+            })
+            .await;
+    }
+
+    async fn play_prompt(
+        &mut self,
+        clip_id: &str,
+        leg: &str,
+        options: &[(char, &str)],
+        digit: char,
+        label: &str,
+    ) -> Result<(), String> {
+        let clip = self.clips.get(clip_id).clone();
+        self.prompt(
+            leg,
+            &clip.text,
+            options,
+            Some(AudioView {
+                url: self.clips.audio_url(clip_id),
+                ms: clip.ms,
+            }),
+        )
+        .await;
+        self.on(MachineEvent::IvrStarted { at_ms: self.now() })
+            .await;
+
+        let bytes = self.clips.bytes(clip_id)?;
+        let wav = audio::read_wav(&bytes)?;
+        let samples = audio::to_mono_16k(&wav);
+        let start = self.now();
+        self.stream_samples(&samples, start).await?;
+        self.stream_silence(TAIL_SILENCE_MS).await?;
+        let frames = self.detector_frames_between(start, self.now());
+        let segments = self.speech_segments(&frames);
+        let speech_end = segments
+            .last()
+            .map(|segment| segment.end_ms)
+            .unwrap_or(start + clip.ms);
+        self.on(MachineEvent::IvrSpeechEnded { at_ms: speech_end })
+            .await;
+
+        let press_at = speech_end + self.machine.policy().ivr_gap_ms;
+        self.ensure_silence_until(press_at).await?;
+        let pressed_at = self.now().max(press_at);
+        self.decision(leg, digit, label).await;
+        self.on(MachineEvent::DtmfPressed { at_ms: pressed_at })
+            .await;
+        self.log(LineLog::Dtmf {
+            at_ms: pressed_at,
+            digit: digit.to_string(),
+            menu: clip_id.into(),
+        })
+        .await;
+        self.app
+            .emit(UiEvent::Thinking {
+                leg: leg.into(),
+                note: "The prompt ended, the gap passed, and the key was pressed.".into(),
+            })
+            .await;
+        Ok(())
+    }
+
+    async fn initial_hold(&mut self) -> Result<(), String> {
+        let clip = self.clips.get("hold").clone();
+        self.on(MachineEvent::TransferRequested { at_ms: self.now() })
+            .await;
+        self.run_hold_music(clip.ms, 11, true).await?;
+        Ok(())
+    }
+
+    async fn run_hold(&mut self, wait_s: u32) -> Result<(), String> {
+        let wait_ms = (f64::from(wait_s) * self.hold_scale * 1000.0).round() as u64;
+        self.on(MachineEvent::TransferRequested { at_ms: self.now() })
+            .await;
+        self.run_hold_music(wait_ms, wait_s, false).await
+    }
+
+    async fn run_hold_music(
+        &mut self,
+        wait_ms: u64,
+        declared_s: u32,
+        initial: bool,
+    ) -> Result<(), String> {
+        // Each hold is a new detector stream so a previous hold's music
+        // confirmation cannot backdate this one.
+        self.stream_seq += 1;
+        self.detector = DetectorClient::new(
+            &self.app.detector_url,
+            format!("{}-hold-{}-{}", self.call_id, self.stream_seq, declared_s),
+        );
+
+        if !self.app.detector_enabled {
+            let wait = if self.app.audio_skipped() { 0 } else { wait_ms };
+            if wait > 0 {
+                sleep(Duration::from_millis(wait)).await;
+            }
+            let now = self.now();
+            self.on(MachineEvent::HoldMusicConfirmed {
+                at_ms: now,
+                since_ms: now.saturating_sub(wait),
+            })
+            .await;
+            self.record_hold(HoldRecord {
+                declared_s,
+                source_start_ms: now.saturating_sub(wait),
+                source_end_ms: now,
+                confirmed_at_ms: now,
+                since_ms: now.saturating_sub(wait),
+                hold_state_ms: wait,
+                first_music_ms: Some(now.saturating_sub(wait)),
+                last_music_ms: Some(now),
+                music_windows: 0,
+            })
+            .await;
+            return Ok(());
+        }
+
+        let bytes = self.clips.bytes("hold")?;
+        let wav = audio::read_wav(&bytes)?;
+        let samples = audio::to_mono_16k(&wav);
+        if samples.is_empty() {
+            return Err("hold_audio_empty".into());
+        }
+
+        let silent =
+            !initial && std::env::var("LINE_HOLD_SILENT").is_ok_and(|value| value.trim() == "1");
+        let source_start = self.now();
+        let stream_started = Instant::now();
+        let offset_samples = if initial {
+            0
+        } else {
+            HOLD_MUSIC_OFFSET_MS as usize * 16
+        };
+        let mut music_start: Option<u64> = None;
+        let mut confirmed_at: Option<u64> = None;
+        let mut hold_end: Option<u64> = None;
+        let mut first_music: Option<u64> = None;
+        let mut last_music: Option<u64> = None;
+        let mut window_count = 0usize;
+        let mut index = 0u64;
+
+        loop {
+            let chunk_start = source_start + index * audio::CHUNK_MS;
+            if let Some(end) = hold_end {
+                if chunk_start >= end {
+                    break;
+                }
+            }
+            if !initial
+                && confirmed_at.is_none()
+                && chunk_start.saturating_sub(source_start) > HOLD_CONFIRM_TIMEOUT_MS
+            {
+                return Err("no_hold: no music was detected".into());
+            }
+
+            let offset =
+                (offset_samples + (index as usize) * audio::CHUNK_SAMPLES_16K) % samples.len();
+            let chunk = take_wrapped(&samples, offset, audio::CHUNK_SAMPLES_16K, silent);
+            sleep_until(stream_started + Duration::from_millis(index * audio::CHUNK_MS)).await;
+            let pcm = audio::pcm16(&chunk);
+            let response = self
+                .detector
+                .ingest(chunk_start, &pcm)
+                .await
+                .map_err(|error| format!("detector_down: {error}"))?;
+            self.record_frames(&response.frames).await;
+            self.record_windows(&response.windows).await;
+            window_count += response.windows.len();
+
+            for frame in &response.frames {
+                if frame.music >= 0.5 {
+                    first_music.get_or_insert(frame.t_ms);
+                    last_music = Some(frame.t_ms);
+                }
+            }
+
+            if response.music_confirmed && confirmed_at.is_none() {
+                let confirmed = self.now();
+                let since = response.music_start_ms.unwrap_or(chunk_start);
+                confirmed_at = Some(confirmed);
+                music_start = Some(since);
+                let end = confirmed + wait_ms;
+                hold_end = Some(end);
+                self.on(MachineEvent::HoldMusicConfirmed {
+                    at_ms: confirmed,
+                    since_ms: confirmed,
+                })
+                .await;
+                info!(
+                    declared_s,
+                    source_start = since,
+                    confirmed,
+                    hold_end = end,
+                    initial,
+                    "hold music confirmed"
+                );
+            }
+
+            if index % 10 == 0 {
+                self.ensure_silence_until(chunk_start).await.ok();
+            }
+            index += 1;
+        }
+
+        let Some(source_music) = music_start else {
+            return Err("no_hold: no music was detected".into());
+        };
+        let Some(confirmed_at) = confirmed_at else {
+            return Err("no_hold: no music was detected".into());
+        };
+        let hold_end = hold_end.unwrap_or_else(|| confirmed_at + wait_ms);
+        self.stream_silence(HOLD_TAIL_MS).await?;
+
+        let state_ms = hold_end.saturating_sub(confirmed_at);
+        self.record_hold(HoldRecord {
+            declared_s,
+            source_start_ms: source_start,
+            source_end_ms: hold_end,
+            confirmed_at_ms: confirmed_at,
+            since_ms: confirmed_at,
+            hold_state_ms: state_ms,
+            first_music_ms: first_music,
+            last_music_ms: last_music,
+            music_windows: window_count,
+        })
+        .await;
+        let _ = source_music;
+        Ok(())
+    }
+
+    async fn connect_role(
+        &mut self,
+        role: &str,
+        department: &str,
+        brief: &str,
+    ) -> Result<(), String> {
+        self.care_role = Some(role.to_string());
+        self.care_name = role_name(role).to_string();
+        self.care_department = department.to_string();
+
+        self.app
+            .emit(UiEvent::Human {
+                leg: "technical".into(),
+                name: self.care_name.clone(),
+                department: department.into(),
+                text: format!("{} joined the {department} line.", self.care_name),
+            })
+            .await;
+
+        if std::env::var("LINE_SUPPRESS_GREETING").is_ok_and(|value| value.trim() == "1") {
+            self.on(MachineEvent::ConnectRequested { at_ms: self.now() })
+                .await;
+            return self.suppressed_greeting().await;
+        }
+
+        let at = self.now();
+        self.send(
+            AgentRole::Care,
+            LineEvent::Connect {
+                at_ms: at,
+                role: role.into(),
+                department: department.into(),
+                brief: brief.into(),
+            },
+        )?;
+        self.log(LineLog::Connect {
+            at_ms: at,
+            role: role.into(),
+            department: department.into(),
+        })
+        .await;
+        self.on(MachineEvent::ConnectRequested { at_ms: at }).await;
+
+        let greeting = self
+            .wait_for_say(AgentRole::Care, GREETING_TIMEOUT_MS)
+            .await?;
+        let speech_end = self.play_care_turn(greeting).await?;
+        let text = self.last_turn_text.clone();
+        let mut detector = HumanDetector::new();
+        let kind = detector
+            .observe_connect(&text, 1.0, 0.0)
+            .unwrap_or(ConnectedKind::Ai);
+        self.connected = Some(kind);
+        self.on(MachineEvent::Connected {
+            at_ms: speech_end,
+            kind,
+        })
+        .await;
+        if kind == ConnectedKind::Ai {
+            self.app
+                .emit(UiEvent::Verified {
+                    leg: "technical".into(),
+                    department: department.into(),
+                })
+                .await;
+        }
+        self.grant_caller(speech_end, TurnReason::Connect).await
+    }
+
+    async fn suppressed_greeting(&mut self) -> Result<(), String> {
+        let start = self.now();
+        loop {
+            sleep(Duration::from_millis(100)).await;
+            let actions = self.on(MachineEvent::Tick { at_ms: self.now() }).await;
+            for action in actions {
+                match action {
+                    MachineAction::Reprompt { at_ms } => {
+                        self.app
+                            .emit(UiEvent::Reprompt {
+                                at_ms,
+                                text: "The line is still open, but nobody answered.".into(),
+                            })
+                            .await;
+                    }
+                    MachineAction::Close { at_ms } => {
+                        let _ = start;
+                        return Err(format!("no_answer: polite close at {at_ms} ms"));
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    async fn grant_caller(&mut self, speech_end: u64, reason: TurnReason) -> Result<(), String> {
+        let gap = self.machine.turn_gap_ms();
+        let due = speech_end + gap;
+        self.ensure_silence_until(due).await?;
+        let actions = self.on(MachineEvent::Tick { at_ms: due }).await;
+        let granted = actions.iter().find_map(|action| match action {
+            MachineAction::GrantTurn { at_ms, .. } => Some(*at_ms),
+            _ => None,
+        });
+        let Some(at) = granted else {
+            return Err("turn_not_granted: the line has no confirmed far-end speech end".into());
+        };
+        let context = TurnContext {
+            state: LineState::YourTurn,
+            connected: self.connected,
+            hold_ms: self.hold_ms,
+            far_end_speech_end_ms: speech_end,
+            gap_ms: gap,
+            reason,
+        };
+        self.send(
+            AgentRole::Caller,
+            LineEvent::Turn {
+                at_ms: at,
+                context: context.clone(),
+            },
+        )?;
+        self.record_turn(TurnRecord {
+            role: "caller".into(),
+            at_ms: at,
+            reason: format!("{reason:?}"),
+            context: context.clone(),
+        })
+        .await;
+        self.log(LineLog::Turn {
+            at_ms: at,
+            role: "caller".into(),
+            context,
+        })
+        .await;
+        Ok(())
+    }
+
+    async fn grant_care(&mut self, caller_end: u64) -> Result<(), String> {
+        let gap = self.machine.policy().caller_gap_ms;
+        let due = caller_end + gap;
+        self.ensure_silence_until(due).await?;
+        let context = TurnContext {
+            state: LineState::YourTurn,
+            connected: self.connected,
+            hold_ms: self.hold_ms,
+            far_end_speech_end_ms: caller_end,
+            gap_ms: gap,
+            reason: TurnReason::Reply,
+        };
+        self.send(
+            AgentRole::Care,
+            LineEvent::Turn {
+                at_ms: due,
+                context: context.clone(),
+            },
+        )?;
+        self.record_turn(TurnRecord {
+            role: "care".into(),
+            at_ms: due,
+            reason: "Reply".into(),
+            context: context.clone(),
+        })
+        .await;
+        self.log(LineLog::Turn {
+            at_ms: due,
+            role: "care".into(),
+            context,
+        })
+        .await;
+        Ok(())
+    }
+
+    async fn wait_for_say(
+        &mut self,
+        role: AgentRole,
+        timeout_ms: u64,
+    ) -> Result<SayCommand, String> {
+        let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+        loop {
+            if Instant::now() >= deadline {
+                return Err(format!("{}_say_timeout", role.as_str()));
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            let wait = remaining.min(Duration::from_millis(100));
+            tokio::select! {
+                command = self.commands.recv() => {
+                    let Some(command) = command else {
+                        return Err("command_channel_closed".into());
+                    };
+                    match command {
+                        Command::Say { token, text, audio, audio_ms, final_segment, source, latency_ms } => {
+                            if self.role_of(&token) != Some(role) {
+                                warn!(%text, "ignoring a say from the wrong role");
+                                continue;
+                            }
+                            return Ok(SayCommand { text, audio, audio_ms, final_segment, source, latency_ms });
+                        }
+                        Command::Transfer { token, department, reason } => {
+                            if self.role_of(&token) != Some(AgentRole::Care) {
+                                continue;
+                            }
+                            self.pending_transfer = Some(TransferRequest { department, reason });
+                        }
+                        Command::Telemetry { token, agent, kind, name, args, result, data } => {
+                            if self.role_of(&token) != Some(role) {
+                                continue;
+                            }
+                            self.handle_telemetry(agent, kind, name, args, result, data).await;
+                        }
+                        Command::Leave { token } => {
+                            if self.role_of(&token) == Some(role) {
+                                return Err(format!("{}_left", role.as_str()));
+                            }
+                        }
+                    }
+                }
+                _ = sleep(wait) => {}
+            }
+        }
+    }
+
+    async fn handle_telemetry(
+        &mut self,
+        agent: String,
+        _kind: String,
+        name: String,
+        args: String,
+        result: String,
+        data: Value,
+    ) {
+        self.app
+            .emit(UiEvent::Tool {
+                leg: "technical".into(),
+                agent: agent.clone(),
+                name: name.clone(),
+                args: args.clone(),
+                result: result.clone(),
+            })
+            .await;
+        let tool = ToolData {
+            name: name.clone(),
+            data,
+        };
+        if agent == "ASSISTANT" {
+            self.caller_tools.push(tool);
+        } else {
+            self.care_tools.push(tool);
+        }
+        if name == "run_line_test" && !self.bridged {
+            self.bridged = true;
+            self.app
+                .emit(UiEvent::Bridged {
+                    leg: "technical".into(),
+                    phone: REGISTERED_MOBILE.into(),
+                    brief: "Line test: fault. The engineer visit is being booked.".into(),
+                })
+                .await;
+        }
+        if name == "issue_credit" {
+            self.close_after_care = false;
+        }
+    }
+
+    async fn play_care_turn(&mut self, first: SayCommand) -> Result<u64, String> {
+        self.last_turn_text.clear();
+        let mut last = first;
+        let mut speech_end = self.say_far_end(&last).await?;
+        self.last_turn_text.push_str(&last.text);
+        while !last.final_segment {
+            // The care process sleeps for the human pause before it sends the
+            // next segment. The line waits; it does not grant a turn from the
+            // pause because the pause is mid-turn.
+            let next = self.wait_for_say(AgentRole::Care, SAY_TIMEOUT_MS).await?;
+            speech_end = self.say_far_end(&next).await?;
+            self.last_turn_text.push(' ');
+            self.last_turn_text.push_str(&next.text);
+            last = next;
+        }
+        Ok(speech_end)
+    }
+
+    async fn say_far_end(&mut self, say: &SayCommand) -> Result<u64, String> {
+        let at = self.now();
+        let url = match &say.audio {
+            Some(bytes) => Some(self.app.store_audio(bytes.clone()).await),
+            None => None,
+        };
+        let (samples, audio_ms) = match &say.audio {
+            Some(bytes) => {
+                let wav = audio::read_wav(bytes)?;
+                let samples = audio::to_mono_16k(&wav);
+                let ms = audio::duration_ms_16k(samples.len());
+                (Some(samples), ms)
+            }
+            None => (None, say.audio_ms),
+        };
+
+        let speaker = self.care_name.to_lowercase();
+        let source = if say.source.is_empty() {
+            "generated"
+        } else {
+            &say.source
+        };
+        self.emit_speech(SpeechArgs {
+            speaker: &speaker,
+            text: &say.text,
+            url,
+            ms: audio_ms,
+            at_ms: at,
+            far_end: true,
+            source,
+            latency_ms: say.latency_ms,
+        })
+        .await;
+        self.last_care_text = say.text.clone();
+        self.care_lines.push(say.text.clone());
+        self.log(LineLog::Transcript {
+            at_ms: at,
+            speaker: Speaker::Care,
+            text: say.text.clone(),
+        })
+        .await;
+        if say.audio.is_some() {
+            self.log(LineLog::Audio {
+                at_ms: at,
+                role: "care".into(),
+                ms: audio_ms,
+                bytes: say.audio.as_ref().map(Vec::len).unwrap_or(0),
+            })
+            .await;
+        }
+        let _ = self.send(
+            AgentRole::Caller,
+            LineEvent::Transcript {
+                at_ms: at,
+                speaker: Speaker::Care,
+                text: say.text.clone(),
+            },
+        );
+
+        self.on(MachineEvent::FarEndSpeechStart {
+            at_ms: at,
+            kind: SpeechKind::Care,
+        })
+        .await;
+
+        let speech_end = if self.app.detector_enabled {
+            let Some(samples) = samples else {
+                return Err("care_no_audio: the detector needs the far-end audio".into());
+            };
+            self.stream_samples(&samples, at).await?;
+            self.stream_silence(TAIL_SILENCE_MS).await?;
+            let frames = self.detector_frames_between(at, self.now());
+            let segments = self.speech_segments(&frames);
+            let end = segments
+                .last()
+                .map(|segment| segment.end_ms)
+                .unwrap_or(at + audio_ms);
+            let start = segments
+                .first()
+                .map(|segment| segment.start_ms)
+                .unwrap_or(at);
+            self.record_speech(SpeechRecord {
+                speaker: speaker.clone(),
+                far_end: true,
+                start_ms: start,
+                end_ms: end,
+                text: say.text.clone(),
+                interrupted_ms: 0,
+            })
+            .await;
+            end
+        } else {
+            let duration = if self.app.audio_skipped() {
+                0
+            } else {
+                audio_ms
+            };
+            sleep(Duration::from_millis(duration)).await;
+            self.record_speech(SpeechRecord {
+                speaker: speaker.clone(),
+                far_end: true,
+                start_ms: at,
+                end_ms: at + audio_ms,
+                text: say.text.clone(),
+                interrupted_ms: 0,
+            })
+            .await;
+            at + audio_ms
+        };
+
+        self.on(MachineEvent::FarEndSpeechEnd { at_ms: speech_end })
+            .await;
+        Ok(speech_end)
+    }
+
+    async fn play_caller(&mut self, say: &SayCommand) -> Result<u64, String> {
+        let at = self.now();
+        let url = match &say.audio {
+            Some(bytes) => Some(self.app.store_audio(bytes.clone()).await),
+            None => None,
+        };
+        let audio_ms = match &say.audio {
+            Some(bytes) => {
+                let wav = audio::read_wav(bytes)?;
+                audio::duration_ms_16k(audio::to_mono_16k(&wav).len())
+            }
+            None => say.audio_ms,
+        };
+
+        let source = if say.source.is_empty() {
+            "generated"
+        } else {
+            &say.source
+        };
+        self.emit_speech(SpeechArgs {
+            speaker: "agent",
+            text: &say.text,
+            url,
+            ms: audio_ms,
+            at_ms: at,
+            far_end: false,
+            source,
+            latency_ms: say.latency_ms,
+        })
+        .await;
+        self.last_caller_text = say.text.clone();
+        self.caller_lines.push(say.text.clone());
+        self.log(LineLog::Transcript {
+            at_ms: at,
+            speaker: Speaker::Caller,
+            text: say.text.clone(),
+        })
+        .await;
+        if say.audio.is_some() {
+            self.log(LineLog::Audio {
+                at_ms: at,
+                role: "caller".into(),
+                ms: audio_ms,
+                bytes: say.audio.as_ref().map(Vec::len).unwrap_or(0),
+            })
+            .await;
+        }
+        let _ = self.send(
+            AgentRole::Care,
+            LineEvent::Transcript {
+                at_ms: at,
+                speaker: Speaker::Caller,
+                text: say.text.clone(),
+            },
+        );
+
+        self.on(MachineEvent::SelfSpeechStart {
+            at_ms: at,
+            reprompt: false,
+        })
+        .await;
+
+        let inject = self.barge_in && !self.barge_in_done;
+        if inject {
+            let barge = self.clips.bytes("ivr-root")?;
+            let wav = audio::read_wav(&barge)?;
+            let barge_samples = audio::to_mono_16k(&wav);
+            let interrupt_at = at + audio_ms / 2;
+            self.ensure_silence_until(interrupt_at).await?;
+            let injected = &barge_samples[..barge_samples.len().min(16_000 * 2)];
+            self.stream_samples(injected, interrupt_at).await?;
+            self.barge_in_done = true;
+            let interrupted_at = self.now();
+            let remaining = audio_ms.saturating_sub(interrupted_at.saturating_sub(at));
+            self.on(MachineEvent::FarEndSpeechStart {
+                at_ms: interrupted_at,
+                kind: SpeechKind::Care,
+            })
+            .await;
+            self.app
+                .emit(UiEvent::Interrupt {
+                    at_ms: interrupted_at,
+                    remaining_ms: remaining,
+                    reason: "far end spoke during the caller's line".into(),
+                })
+                .await;
+            let _ = self.send(
+                AgentRole::Caller,
+                LineEvent::Interrupt {
+                    at_ms: interrupted_at,
+                    reason: "far end spoke during your line".into(),
+                },
+            );
+            self.record_interrupt(InterruptRecord {
+                at_ms: interrupted_at,
+                reason: "far end spoke during the caller's line".into(),
+                remaining_ms: remaining,
+                speaker: "agent".into(),
+            })
+            .await;
+            self.log(LineLog::Interrupt {
+                at_ms: interrupted_at,
+                reason: "far end spoke during the caller's line".into(),
+                remaining_ms: remaining,
+            })
+            .await;
+            self.record_speech(SpeechRecord {
+                speaker: "agent".into(),
+                far_end: false,
+                start_ms: at,
+                end_ms: interrupted_at,
+                text: say.text.clone(),
+                interrupted_ms: remaining,
+            })
+            .await;
+            return Err("barge_in: the caller stopped speaking".into());
+        }
+
+        if self.app.detector_enabled {
+            self.stream_silence(audio_ms).await?;
+        } else {
+            let duration = if self.app.audio_skipped() {
+                0
+            } else {
+                audio_ms
+            };
+            sleep(Duration::from_millis(duration)).await;
+        }
+        let end = self.now();
+        self.record_speech(SpeechRecord {
+            speaker: "agent".into(),
+            far_end: false,
+            start_ms: at,
+            end_ms: end,
+            text: say.text.clone(),
+            interrupted_ms: 0,
+        })
+        .await;
+        self.on(MachineEvent::SelfSpeechEnd { at_ms: end }).await;
+        Ok(end)
+    }
+
+    async fn take_transfer(&mut self) -> Result<Option<TransferRequest>, String> {
+        if let Some(transfer) = self.pending_transfer.take() {
+            return Ok(Some(transfer));
+        }
+        let deadline = Instant::now() + Duration::from_millis(500);
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Ok(None);
+            }
+            match tokio::time::timeout(remaining, self.commands.recv()).await {
+                Ok(Some(Command::Transfer {
+                    token,
+                    department,
+                    reason,
+                })) if self.role_of(&token) == Some(AgentRole::Care) => {
+                    return Ok(Some(TransferRequest { department, reason }));
+                }
+                Ok(Some(Command::Telemetry {
+                    token,
+                    agent,
+                    kind,
+                    name,
+                    args,
+                    result,
+                    data,
+                })) if self.role_of(&token) == Some(AgentRole::Care) => {
+                    self.handle_telemetry(agent, kind, name, args, result, data)
+                        .await;
+                }
+                Ok(Some(other)) => {
+                    warn!(?other, "unexpected command while waiting for a transfer");
+                }
+                Ok(None) => return Err("command_channel_closed".into()),
+                Err(_) => return Ok(None),
+            }
+        }
+    }
+
+    async fn dialogue(&mut self) -> Result<(), String> {
+        for _ in 0..MAX_TURNS {
+            let caller = self.wait_for_say(AgentRole::Caller, SAY_TIMEOUT_MS).await?;
+            let text = caller.text.to_lowercase();
+            let caller_end = self.play_caller(&caller).await?;
+
+            let credit_issued = self
+                .care_tools
+                .iter()
+                .any(|trace| trace.name == "issue_credit" && trace.data.get("credit_id").is_some());
+            if credit_issued
+                && (text.contains("everything")
+                    || text.contains("all set")
+                    || text.contains("confirmed")
+                    || text.contains("have a good day"))
+            {
+                self.close_after_care = true;
+            }
+
+            self.grant_care(caller_end).await?;
+            let care = self.wait_for_say(AgentRole::Care, SAY_TIMEOUT_MS).await?;
+            let speech_end = self.play_care_turn(care).await?;
+
+            if let Some(transfer) = self.take_transfer().await? {
+                self.handle_transfer(transfer, speech_end).await?;
+                continue;
+            }
+
+            if self.close_after_care {
+                self.finish_conversation().await?;
+                return Ok(());
+            }
+
+            self.grant_caller(speech_end, TurnReason::Reply).await?;
+        }
+        Err("turn_budget_exhausted".into())
+    }
+
+    async fn handle_transfer(
+        &mut self,
+        transfer: TransferRequest,
+        speech_end: u64,
+    ) -> Result<(), String> {
+        info!(reason = %transfer.reason, "transfer requested by the care role");
+        let (next_role, department, wait_s) = match transfer.department.to_lowercase().as_str() {
+            value if value.contains("billing") => ("billing", "Airtel billing and retention", 90),
+            value if value.contains("technical") => ("technical", "Airtel broadband technical", 30),
+            other => return Err(format!("unknown_transfer_target: {other}")),
+        };
+        let from = self.care_name.clone();
+        let to = role_name(next_role).to_string();
+        self.transfers += 1;
+        self.total_wait_s += wait_s;
+        self.hold_ms = u64::from(wait_s) * 1_000;
+
+        let hold_silent = std::env::var("LINE_HOLD_SILENT").is_ok_and(|value| value.trim() == "1");
+        self.app
+            .emit(UiEvent::Transfer {
+                from: from.clone(),
+                to: to.clone(),
+                department: department.into(),
+                wait_s,
+                note: format!("{wait_s} s hold. {to} joins the call."),
+                hold_offset_ms: HOLD_MUSIC_OFFSET_MS,
+                silent: hold_silent,
+            })
+            .await;
+        let transfer_at = self.now();
+        self.record_transfer(TransferRecord {
+            at_ms: transfer_at,
+            from: from.clone(),
+            to: to.clone(),
+            department: department.into(),
+            wait_s,
+            hold_start_ms: transfer_at,
+            hold_end_ms: transfer_at,
+        })
+        .await;
+        self.on(MachineEvent::TransferRequested { at_ms: transfer_at })
+            .await;
+
+        self.run_hold(wait_s).await?;
+
+        let brief = self.transfer_brief(next_role);
+        self.connect_role(next_role, department, &brief).await?;
+        let _ = speech_end;
+        Ok(())
+    }
+
+    fn transfer_brief(&self, next_role: &str) -> String {
+        let caller = if self.last_caller_text.is_empty() {
+            self.caller_lines.last().cloned().unwrap_or_default()
+        } else {
+            self.last_caller_text.clone()
+        };
+        let previous = if self.last_care_text.is_empty() {
+            self.care_lines.last().cloned().unwrap_or_default()
+        } else {
+            self.last_care_text.clone()
+        };
+        let mobile = self
+            .caller_lines
+            .iter()
+            .rev()
+            .find(|line| digits(line).contains("9812345678"))
+            .cloned()
+            .unwrap_or_default();
+
+        match next_role {
+            "technical" => format!(
+                "Neha from the Airtel front office has transferred the call to you, Priya in Airtel broadband technical. Neha is the agent who transferred the call, not the caller. The caller said: \"{caller}\""
+            ),
+            "billing" => format!(
+                "Priya from Airtel broadband technical has transferred the call to you, Suresh in Airtel billing and retention. Priya is the agent who transferred the call, not the caller. The caller said: \"{caller}\" The caller gave the registered mobile: \"{mobile}\" Priya said: \"{previous}\""
+            ),
+            _ => format!("The call has been transferred to you. The caller said: \"{caller}\""),
+        }
+    }
+
+    async fn finish_conversation(&mut self) -> Result<(), String> {
+        let outcome = self.outcome();
+        self.app
+            .emit(UiEvent::Outcome {
+                complaint_id: outcome.complaint_id,
+                promised: outcome.promised,
+                follow_up: outcome.follow_up,
+                user_wait_s: self.total_wait_s,
+                transfers: self.transfers,
+            })
+            .await;
+        self.finish("completed", "Everything's confirmed.").await
+    }
+
+    async fn finish(&mut self, reason: &str, text: &str) -> Result<(), String> {
+        let at = self.now();
+        self.on(MachineEvent::Ended { at_ms: at }).await;
+        self.app
+            .emit(UiEvent::Ended {
+                at_ms: at,
+                reason: reason.into(),
+                text: text.into(),
+            })
+            .await;
+        let _ = self.send(
+            AgentRole::Caller,
+            LineEvent::Ended {
+                at_ms: at,
+                reason: reason.into(),
+            },
+        );
+        let _ = self.send(
+            AgentRole::Care,
+            LineEvent::Ended {
+                at_ms: at,
+                reason: reason.into(),
+            },
+        );
+        if let Some(recorder) = self.app.evidence.lock().await.as_mut() {
+            recorder.end(EndRecord {
+                at_ms: at,
+                reason: reason.into(),
+                text: text.into(),
+            });
+        }
+        for leg in ["retention", "care"] {
+            self.app
+                .emit(UiEvent::Cancelled {
+                    leg: leg.into(),
+                    reason: "Another leg reached a verified human first.".into(),
+                })
+                .await;
+        }
+        self.app.emit(UiEvent::Finished).await;
+        Ok(())
+    }
+
+    fn outcome(&self) -> OutcomeView {
+        let now = Local::now().date_naive();
+        let extracted = extract_outcome(&self.care_lines.join(" "), now);
+        let tool_field = |tool: &str, key: &str| {
+            self.care_tools
+                .iter()
+                .rev()
+                .filter(|trace| trace.name == tool)
+                .find_map(|trace| trace.data.get(key).and_then(Value::as_str))
+                .map(str::to_string)
+        };
+
+        let Some(complaint_id) =
+            tool_field("create_complaint", "complaint_id").or(extracted.complaint_id)
+        else {
+            return OutcomeView {
+                complaint_id: HUMAN_HANDOFF.to_string(),
+                promised: "Human agent".to_string(),
+                follow_up: FOLLOW_UP.to_string(),
+            };
+        };
+
+        let visit_date = tool_field("book_visit", "date");
+        let promised = match &visit_date {
+            Some(date) => match tool_field("book_visit", "window") {
+                Some(window) => format!("{date}, {window}"),
+                None => date.clone(),
+            },
+            None => extracted
+                .promised_at
+                .map(|date| format!("{}, 6 pm", date_label(date)))
+                .unwrap_or_else(|| "To be confirmed".to_string()),
+        };
+        let follow_up = visit_date
+            .and_then(|date| NaiveDate::parse_from_str(&date, "%d %B %Y").ok())
+            .or(extracted.promised_at)
+            .and_then(|date| date.checked_add_days(Days::new(1)))
+            .map(|date| format!("{}, 11 am", date_label(date)))
+            .unwrap_or_else(|| FOLLOW_UP.to_string());
+
+        OutcomeView {
+            complaint_id,
+            promised,
+            follow_up,
+        }
+    }
+
+    fn detector_frames_between(&self, start_ms: u64, end_ms: u64) -> Vec<(u64, f32)> {
+        self.detector.frames_between(start_ms, end_ms)
+    }
+
+    fn speech_segments(&self, frames: &[(u64, f32)]) -> Vec<audio::SpeechSegment> {
+        audio::speech_segments(
+            frames,
+            env_f32("LINE_VAD_THRESHOLD", 0.5),
+            env_u64("LINE_MIN_SPEECH_MS", 120),
+            env_u64("LINE_MIN_SILENCE_MS", 200),
+        )
+    }
+}
+
+fn role_name(role: &str) -> &'static str {
+    match role {
+        "technical" => "Priya",
+        "billing" => "Suresh",
+        _ => "Neha",
+    }
+}
+
+fn take_wrapped(samples: &[f32], offset: usize, len: usize, silent: bool) -> Vec<f32> {
+    if silent {
+        return vec![0.0; len];
+    }
+    let mut out = Vec::with_capacity(len);
+    for index in 0..len {
+        out.push(samples[(offset + index) % samples.len()]);
+    }
+    out
+}
+
+fn digits(text: &str) -> String {
+    text.chars().filter(char::is_ascii_digit).collect()
+}
+
+fn env_u64(key: &str, default: u64) -> u64 {
+    std::env::var(key)
+        .ok()
+        .and_then(|value| value.trim().parse().ok())
+        .unwrap_or(default)
+}
+
+fn env_f32(key: &str, default: f32) -> f32 {
+    std::env::var(key)
+        .ok()
+        .and_then(|value| value.trim().parse().ok())
+        .unwrap_or(default)
+}
+
+fn date_label(date: NaiveDate) -> String {
+    date.format("%-d %b").to_string()
+}
+
+async fn sleep_until(deadline: Instant) {
+    let now = Instant::now();
+    if deadline > now {
+        sleep(deadline - now).await;
+    }
+}

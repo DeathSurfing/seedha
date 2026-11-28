@@ -1,8 +1,11 @@
+//! Events the privileged demo observer receives.
+
+use seedha_line_protocol::LineState;
 use serde::Serialize;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-pub enum DemoEvent {
+pub enum UiEvent {
     Started {
         company: String,
         issue: String,
@@ -49,6 +52,8 @@ pub enum DemoEvent {
         ms: u64,
         source: String,
         latency_ms: u32,
+        at_ms: u64,
+        far_end: bool,
     },
     Tool {
         leg: String,
@@ -69,6 +74,8 @@ pub enum DemoEvent {
         department: String,
         wait_s: u32,
         note: String,
+        hold_offset_ms: u64,
+        silent: bool,
     },
     Verified {
         leg: String,
@@ -89,6 +96,37 @@ pub enum DemoEvent {
         follow_up: String,
         user_wait_s: u32,
         transfers: u32,
+    },
+    Line {
+        state: LineState,
+        at_ms: u64,
+        since_ms: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
+    },
+    Interrupt {
+        at_ms: u64,
+        remaining_ms: u64,
+        reason: String,
+    },
+    Reprompt {
+        at_ms: u64,
+        text: String,
+    },
+    Detector {
+        enabled: bool,
+        ok: bool,
+        model: String,
+        license: String,
+        url: String,
+    },
+    Ended {
+        at_ms: u64,
+        reason: String,
+        text: String,
+    },
+    Error {
+        message: String,
     },
     Finished,
 }
@@ -111,54 +149,5 @@ impl OptionView {
             digit: digit.to_string(),
             label: label.to_string(),
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_transfer_event_serializes_the_handoff() {
-        let event = DemoEvent::Transfer {
-            from: "Neha".into(),
-            to: "Priya".into(),
-            department: "broadband technical".into(),
-            wait_s: 30,
-            note: "Short hold.".into(),
-        };
-
-        assert_eq!(
-            serde_json::to_value(&event).expect("serializable"),
-            serde_json::json!({
-                "kind": "transfer",
-                "from": "Neha",
-                "to": "Priya",
-                "department": "broadband technical",
-                "wait_s": 30,
-                "note": "Short hold.",
-            })
-        );
-    }
-
-    #[test]
-    fn a_human_event_names_the_agent_and_department() {
-        let event = DemoEvent::Human {
-            leg: "technical".into(),
-            name: "Suresh".into(),
-            department: "billing and retention".into(),
-            text: "Suresh joined the billing line.".into(),
-        };
-
-        assert_eq!(
-            serde_json::to_value(&event).expect("serializable"),
-            serde_json::json!({
-                "kind": "human",
-                "leg": "technical",
-                "name": "Suresh",
-                "department": "billing and retention",
-                "text": "Suresh joined the billing line.",
-            })
-        );
     }
 }

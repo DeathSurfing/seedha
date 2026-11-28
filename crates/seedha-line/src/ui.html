@@ -592,6 +592,8 @@
 
 <script>
   const $ = (id) => document.getElementById(id);
+  const API_TOKEN = new URLSearchParams(location.search).get("token") || "";
+  const withToken = (url) => url + (url.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(API_TOKEN);
   const voice = $("voice");
   const holdAudio = $("hold-audio");
   const SPEAKERS = { agent: "ASSISTANT", neha: "NEHA", priya: "PRIYA", suresh: "SURESH", human: "PRIYA", ivr: "IVR" };
@@ -622,6 +624,8 @@
   let careName = "PRIYA";
   let bridgedOnce = false;
   let holdLooping = false;
+  let currentLine = null;
+  let callStart = 0;
 
   // Vanilla WebGL2 port of the React Bits Orb (MIT). The page has no React,
   // so the shader and CSS live here instead of behind a component wrapper.
@@ -947,6 +951,37 @@ void main() {
     $("status").dataset.tone = tone || "idle";
   }
 
+  function clockLabel(seconds) {
+    const total = Math.max(0, Math.floor(seconds));
+    return Math.floor(total / 60) + ":" + String(total % 60).padStart(2, "0");
+  }
+
+  function lineLabel(state, sinceMs) {
+    if (state === "hold") {
+      const elapsed = callStart ? (performance.now() - callStart - (sinceMs || 0)) / 1000 : 0;
+      return "HOLD " + clockLabel(elapsed);
+    }
+    return {
+      ivr: "IVR",
+      transferring: "TRANSFERRING",
+      other_speaking: "OTHER SPEAKING",
+      listening: "LISTENING",
+      waiting: "WAITING",
+      your_turn: "YOUR TURN",
+      speaking: "SPEAKING",
+      ai_connected: "AI CONNECTED",
+      human_connected: "HUMAN CONNECTED",
+      ended: "ENDED",
+    }[state] || String(state || "").toUpperCase();
+  }
+
+  function lineTone(state) {
+    if (state === "hold") return "hold";
+    if (state === "human_connected") return "human";
+    if (state === "ended") return "done";
+    return "live";
+  }
+
   function setCareLive(live) {
     $("care-wrap").dataset.live = String(live);
     if (!live) {
@@ -1257,13 +1292,17 @@ void main() {
     });
   }
 
-  function startHoldAudio() {
+  function startHoldAudio(offsetMs, silent) {
     if (!audioArmed || !holdAudio) return;
     if (window.speechSynthesis) speechSynthesis.cancel();
+    if (silent) {
+      holdLooping = false;
+      return;
+    }
     holdLooping = true;
     holdAudio.muted = muted;
     holdAudio.volume = 0.85;
-    holdAudio.currentTime = 0;
+    holdAudio.currentTime = Math.max(0, Number(offsetMs || 0) / 1000);
     holdAudio.play().catch(() => {
       holdLooping = false;
     });
@@ -1309,6 +1348,8 @@ void main() {
     bridgedOnce = false;
     setArcFlowing(false);
     lastClip = null;
+    currentLine = null;
+    callStart = 0;
     $("caption").dataset.speaker = "none";
     $("caption-speaker").textContent = "STANDBY";
     $("caption-source").textContent = "no live call";
@@ -1370,11 +1411,15 @@ void main() {
   }
 
   async function startDemo() {
+    if (!API_TOKEN) {
+      setStatus("TOKEN REQUIRED", "idle");
+      return;
+    }
     audioArmed = true;
     await ensureAudio();
     const request = $("request").value.trim();
     closeIntake();
-    const response = await fetch("/api/demo/start", {
+    const response = await fetch(withToken("/api/demo/start"), {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ prompt: request }),
@@ -1391,8 +1436,8 @@ void main() {
   async function replayDemo() {
     audioArmed = true;
     await ensureAudio();
-    await fetch("/api/demo/reset", { method: "POST" });
-    const response = await fetch("/api/demo/start", {
+    await fetch(withToken("/api/demo/reset"), { method: "POST" });
+    const response = await fetch(withToken("/api/demo/start"), {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ prompt: currentRequest }),
@@ -1430,6 +1475,8 @@ void main() {
         resetUi();
         closeIntake();
         currentRequest = event.issue || currentRequest;
+        callStart = performance.now();
+        currentLine = null;
         setStatus("DIALING", "live");
         break;
 
@@ -1451,8 +1498,8 @@ void main() {
 
       case "holding":
         hideKeypad();
-        setStatus("HOLD", "hold");
         setActive("ivr");
+        if (event.leg === "technical") startHoldAudio(0, false);
         break;
 
       case "human":
@@ -1461,7 +1508,6 @@ void main() {
         setCareLive(true);
         setActive("hold");
         if (bridgedOnce) setArcFlowing(true);
-        setStatus("CONNECTED", "human");
         break;
 
       case "transfer":
@@ -1471,7 +1517,7 @@ void main() {
         setArcFlowing(false);
         setStatus("TRANSFERRING", "human");
         appendTransfer(event);
-        startHoldAudio();
+        startHoldAudio(event.hold_offset_ms || 0, Boolean(event.silent));
         break;
 
       case "tool":
@@ -1479,7 +1525,6 @@ void main() {
         break;
 
       case "verified":
-        setStatus("VERIFIED", "human");
         break;
 
       case "bridged":
@@ -1490,6 +1535,38 @@ void main() {
 
       case "speech":
         showLine(event.speaker, event.text, event.source, event.latency_ms, event.url || "", event.ms);
+        break;
+
+      case "line":
+        currentLine = event;
+        if (event.state !== "hold" && holdLooping) stopHoldAudio();
+        setStatus(lineLabel(event.state, event.since_ms), lineTone(event.state));
+        break;
+
+      case "interrupt":
+        voice.pause();
+        voice.removeAttribute("src");
+        if (window.speechSynthesis) speechSynthesis.cancel();
+        stopHoldAudio();
+        stopAnalyser();
+        setStatus("LISTENING", "live");
+        break;
+
+      case "detector":
+        console.info("detector", event);
+        break;
+
+      case "ended":
+        stopHoldAudio();
+        setStatus("CALL ENDED", "done");
+        break;
+
+      case "reprompt":
+        setStatus("WAITING", "live");
+        break;
+
+      case "error":
+        setStatus("ERROR", "idle");
         break;
 
       case "outcome":
@@ -1569,12 +1646,18 @@ void main() {
   syncRequestCount();
   $("request").focus({ preventScroll: true });
 
+  setInterval(() => {
+    if (currentLine && currentLine.state === "hold") {
+      setStatus(lineLabel("hold", currentLine.since_ms), "hold");
+    }
+  }, 250);
+
   voice.addEventListener("play", startAnalyser);
   voice.addEventListener("pause", stopAnalyser);
   voice.addEventListener("ended", stopAnalyser);
   voice.addEventListener("error", stopAnalyser);
 
-  const eventSource = new EventSource("/api/events");
+  const eventSource = new EventSource(withToken("/api/events"));
   eventSource.addEventListener("demo", (message) => {
     try {
       apply(JSON.parse(message.data));

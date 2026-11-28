@@ -1,11 +1,15 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/seedha-line-protocol",
     "crates/seedha-core",
     "crates/seedha-adapters",
     "crates/seedha-api",
     "crates/seedha-worker",
-    "crates/seedha-demo",
+    "crates/seedha-line",
+    "crates/seedha-caller",
+    "crates/seedha-care",
+    "crates/seedha-e2e",
 ]
 
 [workspace.package]

@@ -1,3 +1,5 @@
+use seedha_line_protocol::ConnectedKind;
+
 const STRONG_GREETINGS: &[&str] = &[
     "how can i help",
     "how may i help",
@@ -9,6 +11,8 @@ const STRONG_GREETINGS: &[&str] = &[
     "this is priya",
     "this is rahul",
     "this is amit",
+    "this is suresh",
+    "this is neha",
 ];
 
 const WEAK_GREETINGS: &[&str] = &[
@@ -18,6 +22,29 @@ const WEAK_GREETINGS: &[&str] = &[
     "good afternoon",
     "good evening",
     "thank you for calling",
+];
+
+const AI_DISCLOSURES: &[&str] = &[
+    "ai assistant",
+    "an ai",
+    "i'm an ai",
+    "i am an ai",
+    "virtual assistant",
+    "automated assistant",
+    "not a human",
+    "not human",
+    "language model",
+    "chatbot",
+];
+
+const DEPARTMENT_WORDS: &[&str] = &[
+    "billing",
+    "retention",
+    "technical",
+    "support",
+    "front office",
+    "customer care",
+    "broadband",
 ];
 
 const RECORDED_MARKERS: &[&str] = &[
@@ -57,6 +84,10 @@ impl HumanDetector {
 
     pub fn score(&self, text: &str, speech: f32, music: f32) -> f32 {
         let lowered = text.to_lowercase();
+        if discloses_ai(&lowered) {
+            return 0.0;
+        }
+
         let mut value = 0.5 * speech + 0.2 * (1.0 - music);
 
         if contains_any(&lowered, STRONG_GREETINGS) {
@@ -81,6 +112,46 @@ impl HumanDetector {
 
         self.hits >= self.required_hits
     }
+
+    /// Classifies a live greeting transcript into the connected kind.
+    ///
+    /// Audio alone cannot separate a person from a cloned TTS voice, so the
+    /// signal is the greeting's own disclosure and shape. An AI disclosure is a
+    /// veto. A name plus a department with no disclosure reads as a person.
+    pub fn observe_connect(
+        &mut self,
+        text: &str,
+        _speech: f32,
+        _music: f32,
+    ) -> Option<ConnectedKind> {
+        let lowered = text.to_lowercase();
+        if lowered.trim().is_empty() || contains_any(&lowered, RECORDED_MARKERS) {
+            return None;
+        }
+        if discloses_ai(&lowered) {
+            return Some(ConnectedKind::Ai);
+        }
+        if looks_human(&lowered) {
+            return Some(ConnectedKind::Human);
+        }
+        Some(ConnectedKind::Ai)
+    }
+}
+
+fn discloses_ai(text: &str) -> bool {
+    AI_DISCLOSURES.iter().any(|marker| text.contains(marker))
+}
+
+fn looks_human(text: &str) -> bool {
+    let introduces =
+        text.contains("this is ") || text.contains("i'm ") || text.contains("my name is ");
+    let named = ["suresh", "priya", "neha", "rahul", "amit"]
+        .iter()
+        .any(|name| text.contains(name));
+    (introduces || named)
+        && DEPARTMENT_WORDS
+            .iter()
+            .any(|department| text.contains(department))
 }
 
 fn contains_any(haystack: &str, needles: &[&str]) -> bool {
@@ -132,5 +203,46 @@ mod tests {
     fn one_greeting_is_not_enough() {
         let mut detector = HumanDetector::new();
         assert!(!detector.observe("Hello?", 1.0, 0.0));
+    }
+
+    #[test]
+    fn an_ai_disclosure_is_a_veto_even_with_a_strong_greeting() {
+        let mut detector = HumanDetector::new();
+        let kind = detector.observe_connect(
+            "Hello, I'm Neha from Airtel front office. I'm an AI assistant. How can I help?",
+            1.0,
+            0.0,
+        );
+        assert_eq!(kind, Some(ConnectedKind::Ai));
+        assert_eq!(detector.score("I'm an AI assistant.", 1.0, 0.0), 0.0);
+    }
+
+    #[test]
+    fn a_human_greeting_with_a_department_and_a_disfluency_is_human() {
+        let mut detector = HumanDetector::new();
+        let kind = detector.observe_connect(
+            "Hi, this is Suresh from billing and retention. Uh, let me pull that up.",
+            1.0,
+            0.0,
+        );
+        assert_eq!(kind, Some(ConnectedKind::Human));
+    }
+
+    #[test]
+    fn a_recorded_menu_is_not_a_connected_kind() {
+        let mut detector = HumanDetector::new();
+        assert_eq!(
+            detector.observe_connect("For billing press 1. For broadband press 2.", 1.0, 0.0),
+            None
+        );
+    }
+
+    #[test]
+    fn a_greeting_with_no_name_or_department_defaults_to_ai() {
+        let mut detector = HumanDetector::new();
+        assert_eq!(
+            detector.observe_connect("Hello?", 1.0, 0.0),
+            Some(ConnectedKind::Ai)
+        );
     }
 }

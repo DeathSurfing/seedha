@@ -1,6 +1,7 @@
 pub mod agent;
 pub mod brief;
 pub mod consent;
+pub mod conversation;
 pub mod human;
 pub mod leg;
 pub mod menu;
@@ -23,6 +24,9 @@ pub use agent::verify::{classify_department_reply, Verification};
 pub use agent::{AgentOutcome, CallAgent};
 pub use brief::generate_brief;
 pub use consent::{disclosure, gate as consent_gate, ConsentError, ConsentRecord};
+pub use conversation::{
+    ConversationMachine, MachineAction, MachineEvent, SpeechKind, StateRecord, TurnPolicy,
+};
 pub use human::HumanDetector;
 pub use leg::{EndReason, LegAction, LegEvent, LegState, LegStateMachine};
 pub use menu::{parse as parse_menu, Menu, MenuItem};
@@ -30,3 +34,4 @@ pub use outcome::{extract_outcome, Outcome};
 pub use routing::{plan_for, EntryPoint, EscalationLevel, IssueKind, RoutePlan};
 pub use tools::{care_tools, prober_tools, DemoTools, FunctionDefinition, ToolDefinition};
 pub use turn::classify as classify_turn;
+pub use turn::{HandAuthoredLevels, TurnClassifier};
