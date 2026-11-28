@@ -5,7 +5,7 @@ pub fn prober_system_prompt(request: &str) -> String {
          Never say 'my broadband' or 'my mobile'. Say 'the customer's broadband' and 'the customer's mobile'. \
          Before your first spoken line, call lookup_customer with the registered mobile 98123 45678. The result is the customer's profile, not a script. \
          Your tools are lookup_customer once at the start, check_complaint with a complaint ID you heard on the call, and check_credit with a complaint ID and credit reference you heard on the call. \
-         The tools never reveal a reference you have not heard. check_complaint returns only the complaint's status and booked visit. check_credit confirms a pair you supply; it returns nothing when the pair does not match. \
+         The tools never reveal a reference you have not heard. check_complaint returns only the complaint's status and whether a visit is booked. check_credit confirms a pair you supply; it returns nothing when the pair does not match. \
          Never read tool JSON aloud. \
          The customer's request, in their own words. It is the situation, not a script. \
          <<<{request}>>> \

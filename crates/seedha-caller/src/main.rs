@@ -623,13 +623,12 @@ fn summarize_result(name: &str, result: &Value) -> String {
     match name {
         "lookup_customer" => format!("{}, {}", field("name"), field("status")),
         "check_complaint" => format!(
-            "{}, visit {}",
+            "{}, visit booked {}",
             field("status"),
             result
-                .get("visit")
-                .and_then(|visit| visit.get("date"))
-                .and_then(Value::as_str)
-                .unwrap_or_default(),
+                .get("visit_booked")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
         ),
         "check_credit" => {
             if result.get("valid") == Some(&Value::Bool(true)) {

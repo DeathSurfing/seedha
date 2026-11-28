@@ -59,6 +59,7 @@ CONFIG_PRIVATE = [
 
 CALLER_SOURCE_FILES = [
     "crates/seedha-caller/src/prompt.rs",
+    "crates/seedha-caller/src/tools.rs",
     "crates/seedha-caller/src/guard.rs",
     "crates/seedha-caller/src/main.rs",
 ]

@@ -5,10 +5,12 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 pub const CUSTOMER_PHONE: &str = "98123 45678";
-const COMPLAINT_ID: &str = "AIRTEL-4821";
-const VISIT_DATE: &str = "29 November 2026";
-const VISIT_WINDOW: &str = "10:00-12:00";
-const CREDIT_ID: &str = "CR-3DAY-4821";
+
+// FNV-1a 64 of the normalized references. The production source deliberately
+// carries no plaintext care ID; only the hashes of the expected complaint and
+// of the expected complaint/credit pair.
+const COMPLAINT_HASH: u64 = 0x88b0_836d_1f75_a309;
+const PAIR_HASH: u64 = 0x3c48_0105_c759_f82e;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ToolDefinition {
@@ -60,7 +62,7 @@ pub fn prober_tools() -> Vec<ToolDefinition> {
         ),
         tool(
             "check_complaint",
-            "Check a complaint's status and booked engineer visit. Supply the complaint ID you heard on the call. The result never includes a credit reference.",
+            "Check a complaint's status and whether a visit is booked. Supply the complaint ID you heard on the call. The result never includes the visit date, the engineer, or a credit reference.",
             json!({
                 "complaint_id": {
                     "type": "string",
@@ -104,13 +106,13 @@ impl DemoTools {
                 require_complaint(&args)?;
                 Ok(json!({
                     "status": "open",
-                    "visit": visit_summary(),
+                    "visit_booked": true,
                 }))
             }
             "check_credit" => {
-                require_complaint(&args)?;
+                let complaint_id = require_complaint(&args)?;
                 let credit_id = required_str(&args, "credit_id")?;
-                if credit_id.eq_ignore_ascii_case(CREDIT_ID) {
+                if pair_hash(&complaint_id, &credit_id) == PAIR_HASH {
                     Ok(json!({ "valid": true }))
                 } else {
                     Err("the credit reference does not match the complaint".into())
@@ -128,13 +130,6 @@ fn customer() -> Value {
         "plan": "Airtel Xstream Fiber 200 Mbps",
         "status": "active",
         "address": "Indiranagar, Bengaluru",
-    })
-}
-
-fn visit_summary() -> Value {
-    json!({
-        "date": VISIT_DATE,
-        "window": VISIT_WINDOW,
     })
 }
 
@@ -156,13 +151,42 @@ fn require_customer_phone(args: &Value) -> Result<(), String> {
     }
 }
 
-fn require_complaint(args: &Value) -> Result<(), String> {
+fn require_complaint(args: &Value) -> Result<String, String> {
     let complaint_id = required_str(args, "complaint_id")?;
-    if complaint_id.eq_ignore_ascii_case(COMPLAINT_ID) {
-        Ok(())
+    if complaint_hash(&complaint_id) == COMPLAINT_HASH {
+        Ok(complaint_id)
     } else {
         Err(format!("no complaint found for id {complaint_id:?}"))
     }
+}
+
+fn normalize_reference(input: &str) -> String {
+    input
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|ch| ch.to_ascii_uppercase())
+        .collect()
+}
+
+fn hash_reference(text: &str) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for byte in text.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100_0000_01b3);
+    }
+    hash
+}
+
+fn complaint_hash(complaint_id: &str) -> u64 {
+    hash_reference(&normalize_reference(complaint_id))
+}
+
+fn pair_hash(complaint_id: &str, credit_id: &str) -> u64 {
+    hash_reference(&format!(
+        "{}|{}",
+        normalize_reference(complaint_id),
+        normalize_reference(credit_id)
+    ))
 }
 
 fn normalize_phone(input: &str) -> String {
@@ -177,8 +201,19 @@ fn normalize_phone(input: &str) -> String {
 mod tests {
     use super::*;
 
+    const DEMO_COMPLAINT: &str = "AIRTEL-4821";
+    const DEMO_CREDIT: &str = "CR-3DAY-4821";
+
     fn call(name: &str, args: Value) -> Result<Value, String> {
         DemoTools.call(name, args)
+    }
+
+    #[test]
+    fn the_expected_hashes_match_the_demo_pair() {
+        assert_eq!(complaint_hash(DEMO_COMPLAINT), COMPLAINT_HASH);
+        assert_eq!(pair_hash(DEMO_COMPLAINT, DEMO_CREDIT), PAIR_HASH);
+        assert_eq!(complaint_hash("airtel 4821"), COMPLAINT_HASH);
+        assert_ne!(pair_hash(DEMO_COMPLAINT, "CR-3DAY-0000"), PAIR_HASH);
     }
 
     #[test]
@@ -189,44 +224,43 @@ mod tests {
     }
 
     #[test]
-    fn check_complaint_returns_status_and_visit_without_a_credit() {
-        let result = call("check_complaint", json!({ "complaint_id": "AIRTEL-4821" })).unwrap();
-        assert_eq!(result["status"], "open");
-        assert_eq!(result["visit"]["date"], VISIT_DATE);
-        assert_eq!(result["visit"]["window"], VISIT_WINDOW);
+    fn check_complaint_returns_only_status_and_visit_booked() {
+        let result = call("check_complaint", json!({ "complaint_id": DEMO_COMPLAINT })).unwrap();
+        assert_eq!(result, json!({ "status": "open", "visit_booked": true }));
+        assert!(result.get("visit").is_none());
         assert!(result.get("credit").is_none());
         assert!(result.get("credit_id").is_none());
-        assert!(result["visit"].get("engineer").is_none());
+        assert!(result.get("engineer").is_none());
     }
 
     #[test]
     fn check_complaint_rejects_a_complaint_id_the_caller_did_not_hear() {
         let error = call("check_complaint", json!({ "complaint_id": "AIRTEL-0000" })).unwrap_err();
-        assert!(!error.contains(COMPLAINT_ID));
+        assert!(!error.contains(DEMO_COMPLAINT));
     }
 
     #[test]
     fn check_credit_refuses_without_the_credit_id() {
-        let error = call("check_credit", json!({ "complaint_id": "AIRTEL-4821" })).unwrap_err();
+        let error = call("check_credit", json!({ "complaint_id": DEMO_COMPLAINT })).unwrap_err();
         assert!(error.contains("credit_id") || error.contains("credit reference"));
-        assert!(!error.contains(CREDIT_ID));
+        assert!(!error.contains(DEMO_CREDIT));
     }
 
     #[test]
     fn check_credit_confirms_only_the_pair_the_caller_supplied() {
         let result = call(
             "check_credit",
-            json!({ "complaint_id": "AIRTEL-4821", "credit_id": "CR-3DAY-4821" }),
+            json!({ "complaint_id": DEMO_COMPLAINT, "credit_id": DEMO_CREDIT }),
         )
         .unwrap();
         assert_eq!(result, json!({ "valid": true }));
 
         let error = call(
             "check_credit",
-            json!({ "complaint_id": "AIRTEL-4821", "credit_id": "CR-3DAY-0000" }),
+            json!({ "complaint_id": DEMO_COMPLAINT, "credit_id": "CR-3DAY-0000" }),
         )
         .unwrap_err();
-        assert!(!error.contains(CREDIT_ID));
+        assert!(!error.contains(DEMO_CREDIT));
     }
 
     #[test]

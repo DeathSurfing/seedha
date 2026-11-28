@@ -63,6 +63,7 @@ const RAW_INTAKE: &str = "My Airtel broadband has been down for three days, and 
 const CALLER_PROMPT: &str = include_str!("../../seedha-caller/src/prompt.rs");
 const CALLER_GUARD: &str = include_str!("../../seedha-caller/src/guard.rs");
 const CALLER_MAIN: &str = include_str!("../../seedha-caller/src/main.rs");
+const CALLER_TOOLS: &str = include_str!("../../seedha-caller/src/tools.rs");
 const CARE_PROMPTS: &str = include_str!("../../seedha-care/src/prompts.rs");
 const CARE_GUARD: &str = include_str!("../../seedha-care/src/guard.rs");
 const CARE_MAIN: &str = include_str!("../../seedha-care/src/main.rs");
@@ -76,6 +77,7 @@ fn production(source: &str) -> &str {
 fn the_caller_sources_carry_no_care_plan() {
     for source in [
         CALLER_PROMPT,
+        production(CALLER_TOOLS),
         production(CALLER_GUARD),
         production(CALLER_MAIN),
     ] {
