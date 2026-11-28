@@ -25,7 +25,9 @@ CALLER_PRIVATE = [
     "Before your first spoken line, call lookup_customer",
     "The customer's request, in their own words",
     "Call lookup_customer, then state the customer's Airtel broadband",
-    "Do not ask whether any agent is an AI or a human.",
+    "Goal: get the fault fixed, an engineer visit booked",
+    "The line-state note tells you whether the far end is an automated assistant or a person.",
+    "check_credit with a complaint ID and credit reference you heard on the call",
 ]
 CARE_PRIVATE = [
     "You are Neha, an AI assistant at Airtel front office",
@@ -53,6 +55,56 @@ CONFIG_PRIVATE = [
     "127.0.0.1:8091",
     "127.0.0.1:8092",
 ]
+
+
+CALLER_SOURCE_FILES = [
+    "crates/seedha-caller/src/prompt.rs",
+    "crates/seedha-caller/src/guard.rs",
+    "crates/seedha-caller/src/main.rs",
+]
+CARE_SOURCE_FILES = [
+    "crates/seedha-care/src/prompts.rs",
+    "crates/seedha-care/src/guard.rs",
+    "crates/seedha-care/src/main.rs",
+    "crates/seedha-care/src/tools.rs",
+]
+CARE_PLAN_MARKERS = [
+    "Neha",
+    "Priya",
+    "Suresh",
+    "front office",
+    "broadband technical",
+    "billing and retention",
+    "retention",
+    "billing",
+    "10 and 12",
+    "10:00-12:00",
+    "29 November",
+    "tomorrow",
+    "CR-3DAY",
+    "AIRTEL-",
+    "transfer_to_",
+]
+RAW_INTAKE = "My Airtel broadband has been down for three days, and the router shows a red light. I have restarted it twice. Please get me a line test and a credit note for the three days."
+RAW_INTAKE_MARKERS = [
+    RAW_INTAKE,
+    "I have restarted it twice. Please get me a line test",
+    "red light. I have restarted it twice",
+    "Please get me a line test and a credit note",
+]
+
+
+def production_source(path: Path) -> str:
+    text = path.read_text(encoding="utf-8")
+    return text.split("#[cfg(test)]")[0]
+
+
+def static_source_scan() -> tuple[list[str], list[str]]:
+    caller_source = "\n".join(production_source(ROOT / path) for path in CALLER_SOURCE_FILES)
+    care_source = "\n".join(production_source(ROOT / path) for path in CARE_SOURCE_FILES)
+    caller_hits = [marker for marker in CARE_PLAN_MARKERS if marker in caller_source]
+    care_hits = [marker for marker in RAW_INTAKE_MARKERS if marker in care_source]
+    return caller_hits, care_hits
 
 
 def fetch(url: str, token: str | None = None, headers: dict | None = None) -> tuple[int, bytes]:
@@ -139,6 +191,18 @@ def main() -> int:
     add("prompt and intake strings absent from the line log", not log_leaks, str(log_leaks))
     add("tokens and ports absent from the line log", not config_leaks, str(config_leaks))
 
+    caller_source_hits, care_source_hits = static_source_scan()
+    add(
+        "caller source carries no care plan",
+        not caller_source_hits,
+        str(caller_source_hits),
+    )
+    add(
+        "care source carries no raw intake",
+        not care_source_hits,
+        str(care_source_hits),
+    )
+
     kinds = {record["kind"] for record in line_log}
     allowed = {"audio", "transcript", "dtmf", "state", "connect", "turn", "interrupt"}
     add("line log schema", kinds <= allowed, str(sorted(kinds - allowed)))
@@ -208,6 +272,18 @@ def main() -> int:
         text=True,
     )
     add("Rust independence test", rust.returncode == 0, rust.stderr[-400:] if rust.returncode else "ok")
+
+    caller_tests = subprocess.run(
+        ["cargo", "test", "-p", "seedha-caller", "--quiet"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    add(
+        "caller tools return no credit and refuse check_credit without the ID",
+        caller_tests.returncode == 0,
+        caller_tests.stderr[-400:] if caller_tests.returncode else "ok",
+    )
 
     # The live-call assertions.
     assertions = subprocess.run(

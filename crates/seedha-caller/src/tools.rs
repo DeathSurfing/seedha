@@ -5,10 +5,10 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 pub const CUSTOMER_PHONE: &str = "98123 45678";
-pub const COMPLAINT_ID: &str = "AIRTEL-4821";
-pub const VISIT_DATE: &str = "29 November 2026";
-pub const VISIT_WINDOW: &str = "10:00-12:00";
-pub const CREDIT_ID: &str = "CR-3DAY-4821";
+const COMPLAINT_ID: &str = "AIRTEL-4821";
+const VISIT_DATE: &str = "29 November 2026";
+const VISIT_WINDOW: &str = "10:00-12:00";
+const CREDIT_ID: &str = "CR-3DAY-4821";
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ToolDefinition {
@@ -60,14 +60,29 @@ pub fn prober_tools() -> Vec<ToolDefinition> {
         ),
         tool(
             "check_complaint",
-            "Check a complaint's status, booked engineer visit, and credit.",
+            "Check a complaint's status and booked engineer visit. Supply the complaint ID you heard on the call. The result never includes a credit reference.",
             json!({
                 "complaint_id": {
                     "type": "string",
-                    "description": "Complaint ID given by the support agent"
+                    "description": "Complaint ID you heard on the call"
                 }
             }),
             &["complaint_id"],
+        ),
+        tool(
+            "check_credit",
+            "Verify a complaint ID and credit reference you have already heard on the call. Supply both. The result is only a validity confirmation.",
+            json!({
+                "complaint_id": {
+                    "type": "string",
+                    "description": "Complaint ID you heard on the call"
+                },
+                "credit_id": {
+                    "type": "string",
+                    "description": "Credit reference you heard on the call"
+                }
+            }),
+            &["complaint_id", "credit_id"],
         ),
     ]
 }
@@ -88,11 +103,18 @@ impl DemoTools {
             "check_complaint" => {
                 require_complaint(&args)?;
                 Ok(json!({
-                    "complaint_id": COMPLAINT_ID,
                     "status": "open",
-                    "visit": visit(),
-                    "credit": credit(),
+                    "visit": visit_summary(),
                 }))
+            }
+            "check_credit" => {
+                require_complaint(&args)?;
+                let credit_id = required_str(&args, "credit_id")?;
+                if credit_id.eq_ignore_ascii_case(CREDIT_ID) {
+                    Ok(json!({ "valid": true }))
+                } else {
+                    Err("the credit reference does not match the complaint".into())
+                }
             }
             other => Err(format!("unknown tool {other:?}")),
         }
@@ -109,20 +131,10 @@ fn customer() -> Value {
     })
 }
 
-fn visit() -> Value {
+fn visit_summary() -> Value {
     json!({
-        "complaint_id": COMPLAINT_ID,
         "date": VISIT_DATE,
         "window": VISIT_WINDOW,
-        "engineer": "Suresh",
-    })
-}
-
-fn credit() -> Value {
-    json!({
-        "credit_id": CREDIT_ID,
-        "days": 3,
-        "status": "approved",
     })
 }
 
@@ -158,5 +170,90 @@ fn normalize_phone(input: &str) -> String {
     match digits.strip_prefix("91") {
         Some(rest) if rest.len() == 10 => rest.to_string(),
         _ => digits,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn call(name: &str, args: Value) -> Result<Value, String> {
+        DemoTools.call(name, args)
+    }
+
+    #[test]
+    fn the_profile_has_no_complaint_or_credit() {
+        let profile = call("lookup_customer", json!({ "phone": "98123 45678" })).unwrap();
+        assert!(profile.get("credit").is_none());
+        assert!(profile.get("complaint_id").is_none());
+    }
+
+    #[test]
+    fn check_complaint_returns_status_and_visit_without_a_credit() {
+        let result = call("check_complaint", json!({ "complaint_id": "AIRTEL-4821" })).unwrap();
+        assert_eq!(result["status"], "open");
+        assert_eq!(result["visit"]["date"], VISIT_DATE);
+        assert_eq!(result["visit"]["window"], VISIT_WINDOW);
+        assert!(result.get("credit").is_none());
+        assert!(result.get("credit_id").is_none());
+        assert!(result["visit"].get("engineer").is_none());
+    }
+
+    #[test]
+    fn check_complaint_rejects_a_complaint_id_the_caller_did_not_hear() {
+        let error = call("check_complaint", json!({ "complaint_id": "AIRTEL-0000" })).unwrap_err();
+        assert!(!error.contains(COMPLAINT_ID));
+    }
+
+    #[test]
+    fn check_credit_refuses_without_the_credit_id() {
+        let error = call("check_credit", json!({ "complaint_id": "AIRTEL-4821" })).unwrap_err();
+        assert!(error.contains("credit_id") || error.contains("credit reference"));
+        assert!(!error.contains(CREDIT_ID));
+    }
+
+    #[test]
+    fn check_credit_confirms_only_the_pair_the_caller_supplied() {
+        let result = call(
+            "check_credit",
+            json!({ "complaint_id": "AIRTEL-4821", "credit_id": "CR-3DAY-4821" }),
+        )
+        .unwrap();
+        assert_eq!(result, json!({ "valid": true }));
+
+        let error = call(
+            "check_credit",
+            json!({ "complaint_id": "AIRTEL-4821", "credit_id": "CR-3DAY-0000" }),
+        )
+        .unwrap_err();
+        assert!(!error.contains(CREDIT_ID));
+    }
+
+    #[test]
+    fn the_tool_descriptions_do_not_carry_the_care_plan() {
+        let descriptions = prober_tools()
+            .iter()
+            .map(|definition| definition.function.description)
+            .collect::<Vec<_>>()
+            .join(" ");
+        for forbidden in [
+            "Neha",
+            "Priya",
+            "Suresh",
+            "front office",
+            "broadband technical",
+            "billing and retention",
+            "10 and 12",
+            "10:00-12:00",
+            "29 November",
+            "CR-3DAY",
+            "AIRTEL-",
+            "transfer_to_",
+        ] {
+            assert!(
+                !descriptions.contains(forbidden),
+                "a caller tool description contains {forbidden}"
+            );
+        }
     }
 }

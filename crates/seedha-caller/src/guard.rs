@@ -1,8 +1,6 @@
 use std::collections::BTreeMap;
 
 const REGISTERED_MOBILE: &str = "98123 45678";
-const COMPLAINT_ID: &str = "AIRTEL-4821";
-const CREDIT_ID: &str = "CR-3DAY-4821";
 
 const FACTS: &[(&str, &str)] = &[
     ("registered mobile", REGISTERED_MOBILE),
@@ -28,7 +26,6 @@ fn fact_map() -> BTreeMap<String, String> {
         "registered_mobile_digits".into(),
         REGISTERED_MOBILE.replace(' ', ""),
     );
-    facts.insert("complaint_id".into(), COMPLAINT_ID.into());
     facts
 }
 
@@ -84,22 +81,19 @@ pub fn prober_guard(text: &str, care_said: &str) -> Result<(), String> {
         return Err("the assistant claimed a human".into());
     }
     for phrase in [
-        "this is broadband technical",
-        "this is the broadband technical team",
-        "i am priya",
-        "i'm priya",
-        "i am neha",
-        "i'm neha",
-        "i am suresh",
-        "i'm suresh",
-        "i am from broadband technical",
-        "i'm from broadband technical",
-        "i am the broadband technical team",
-        "i'm the broadband technical team",
+        "i am from airtel support",
+        "i'm from airtel support",
+        "this is airtel support",
+        "i am the airtel support",
+        "i'm the airtel support",
+        "i am a care agent",
+        "i'm a care agent",
+        "this is customer care",
+        "i work for airtel",
     ] {
         if lower.contains(phrase) {
             return Err(format!(
-                "the assistant claimed to be the care agent: {phrase}"
+                "the assistant claimed to be the support agent: {phrase}"
             ));
         }
     }
@@ -123,9 +117,10 @@ pub fn prober_guard(text: &str, care_said: &str) -> Result<(), String> {
         }
     }
 
-    if let Some(token) = complaint_token(text) {
-        if !care_said.to_lowercase().contains(&token.to_lowercase()) {
-            return Err(format!("reference the care agents never gave: {token}"));
+    let care_lower = care_said.to_lowercase();
+    if let Some(token) = reference_token(text) {
+        if !care_lower.contains(&token.to_lowercase()) {
+            return Err(format!("reference the far end never gave: {token}"));
         }
     }
     if lower.contains("complaint") {
@@ -135,18 +130,15 @@ pub fn prober_guard(text: &str, care_said: &str) -> Result<(), String> {
         {
             if !care_said.contains(run) {
                 return Err(format!(
-                    "complaint number before the care agents gave one: {run}"
+                    "complaint number before the far end gave one: {run}"
                 ));
             }
         }
     }
-    if text.to_uppercase().contains(CREDIT_ID) && !care_said.to_uppercase().contains(CREDIT_ID) {
-        return Err("credit reference the care agents never gave".into());
-    }
     Ok(())
 }
 
-fn complaint_token(text: &str) -> Option<String> {
+pub(crate) fn reference_token(text: &str) -> Option<String> {
     let normalized: String = text
         .chars()
         .map(|ch| match ch {
@@ -173,6 +165,7 @@ mod tests {
         assert!(prober_guard("I will raise the complaint for you.", "What is the issue?").is_err());
         assert!(prober_guard("The reference is 9988776655.", "").is_err());
         assert!(prober_guard("I am a human.", "").is_err());
+        assert!(prober_guard("I am from Airtel support.", "").is_err());
         assert!(prober_guard("The complaint id is AIRTEL-9999.", "Have you restarted?").is_err());
         assert!(prober_guard(
             "The complaint id is AIRTEL-4821, thank you.",
@@ -189,5 +182,12 @@ mod tests {
             "Can I have the registered mobile number?"
         )
         .is_ok());
+    }
+
+    #[test]
+    fn the_reference_token_is_not_a_fixed_id() {
+        assert_eq!(reference_token("id ONE-123"), Some("ONE-123".into()));
+        assert_eq!(reference_token("id X/456"), Some("X/456".into()));
+        assert_eq!(reference_token("no reference"), None);
     }
 }

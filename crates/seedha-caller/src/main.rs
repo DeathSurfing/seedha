@@ -28,7 +28,7 @@ use tokio::sync::{mpsc, Mutex};
 use tracing::{info, warn};
 
 use crate::{
-    guard::prober_guard,
+    guard::{prober_guard, reference_token},
     model::{AgentMessage, ModelClient, ToolCall},
     prompt::{prober_system_prompt, PROBER_OPENING},
     tools::{prober_tools, DemoTools, ToolDefinition},
@@ -100,6 +100,7 @@ async fn main() {
         complaint_id_seen: false,
         credit_heard: false,
         complaint_seen: false,
+        credit_seen: false,
         care_said: String::new(),
         care_lines: Vec::new(),
         debug,
@@ -304,6 +305,7 @@ struct Runtime {
     complaint_id_seen: bool,
     credit_heard: bool,
     complaint_seen: bool,
+    credit_seen: bool,
     care_said: String,
     care_lines: Vec<String>,
     debug: Arc<Mutex<DebugState>>,
@@ -318,6 +320,7 @@ impl Runtime {
         self.complaint_id_seen = false;
         self.credit_heard = false;
         self.complaint_seen = false;
+        self.credit_seen = false;
         self.care_said.clear();
         self.care_lines.clear();
     }
@@ -332,26 +335,23 @@ impl Runtime {
         self.care_said.push_str(text);
         self.care_said.push(' ');
         self.care_lines.push(text.to_string());
-        if text.to_uppercase().contains("AIRTEL-") {
+        let lower = text.to_lowercase();
+        if lower.contains("complaint") && reference_token(text).is_some() {
             self.complaint_id_seen = true;
         }
-        if text.to_uppercase().contains("CR-3DAY")
-            || (text.to_lowercase().contains("credit")
-                && (text.to_lowercase().contains("reference")
-                    || text.to_lowercase().contains("approved")))
-        {
+        if lower.contains("credit") && reference_token(text).is_some() {
             self.credit_heard = true;
         }
     }
 
     async fn turn(&mut self, context: TurnContext) -> Result<(), String> {
         let connected = match context.connected {
-            Some(ConnectedKind::Ai) => "AI_CONNECTED",
-            Some(ConnectedKind::Human) => "HUMAN_CONNECTED",
-            None => "UNKNOWN",
+            Some(ConnectedKind::Ai) => "the far end is an automated assistant",
+            Some(ConnectedKind::Human) => "the far end is a person",
+            None => "the far end's kind is unknown",
         };
         self.agent.messages.push(AgentMessage::user(format!(
-            "[line] state={connected}; hold={}s; turn_gap={}ms. It is your turn. Do not mention this note.",
+            "[line] {connected}; hold={}s; turn_gap={}ms. It is your turn. Do not mention this note.",
             context.hold_ms / 1_000,
             context.gap_ms
         )));
@@ -390,7 +390,10 @@ impl Runtime {
         for round in 0..=MAX_TOOL_ROUNDS {
             let tools = active_prober_tools(
                 self.looked_up,
-                self.complaint_id_seen && self.credit_heard && !self.complaint_seen,
+                self.complaint_id_seen,
+                self.credit_heard,
+                self.complaint_seen,
+                self.credit_seen,
             );
             let reply = match model
                 .agent_reply(
@@ -436,7 +439,7 @@ impl Runtime {
                 calls: reply.tool_calls.clone(),
             });
             for call in &reply.tool_calls {
-                let (args, result) = execute_tool(call);
+                let (args, result) = execute_tool(call, &self.care_said);
                 self.line
                     .telemetry(
                         "ASSISTANT",
@@ -450,10 +453,13 @@ impl Runtime {
                 if call.function.name == "lookup_customer" {
                     self.looked_up = true;
                 }
-                if call.function.name == "check_complaint"
-                    && result.get("complaint_id").and_then(Value::as_str).is_some()
-                {
+                if call.function.name == "check_complaint" && result.get("status").is_some() {
                     self.complaint_seen = true;
+                }
+                if call.function.name == "check_credit"
+                    && result.get("valid") == Some(&Value::Bool(true))
+                {
+                    self.credit_seen = true;
                 }
                 self.agent.messages.push(AgentMessage::Tool {
                     tool_call_id: call.id.clone(),
@@ -471,12 +477,20 @@ impl Runtime {
     }
 }
 
-fn active_prober_tools(looked_up: bool, verify: bool) -> Vec<ToolDefinition> {
+fn active_prober_tools(
+    looked_up: bool,
+    complaint_id_seen: bool,
+    credit_heard: bool,
+    complaint_seen: bool,
+    credit_seen: bool,
+) -> Vec<ToolDefinition> {
     let definitions = prober_tools();
     let wanted: &[&str] = if !looked_up {
         &["lookup_customer"]
-    } else if verify {
+    } else if complaint_id_seen && !complaint_seen {
         &["check_complaint"]
+    } else if complaint_id_seen && credit_heard && !credit_seen {
+        &["check_credit"]
     } else {
         &[]
     };
@@ -486,18 +500,104 @@ fn active_prober_tools(looked_up: bool, verify: bool) -> Vec<ToolDefinition> {
         .collect()
 }
 
-fn execute_tool(call: &ToolCall) -> (Value, Value) {
+fn execute_tool(call: &ToolCall, care_said: &str) -> (Value, Value) {
     let arguments = call.function.arguments.trim();
     match serde_json::from_str::<Value>(arguments) {
-        Ok(args) => match DemoTools.call(&call.function.name, args.clone()) {
-            Ok(result) => (args, result),
-            Err(error) => (args, json!({ "error": error })),
-        },
+        Ok(mut args) => {
+            correct_heard_references(&call.function.name, &mut args, care_said);
+            match DemoTools.call(&call.function.name, args.clone()) {
+                Ok(result) => (args, result),
+                Err(error) => (args, json!({ "error": error })),
+            }
+        }
         Err(error) => (
             Value::Null,
             json!({ "error": format!("invalid JSON arguments {arguments:?}: {error}") }),
         ),
     }
+}
+
+/// The model transcribes the far end's references from the transcript it heard.
+/// A single-character slip must not turn a heard ID into a different ID: when
+/// the supplied token is one edit away from a reference the far end actually
+/// said, replace it with the heard spelling. Anything further away is left
+/// alone and the tool rejects it.
+fn correct_heard_references(name: &str, args: &mut Value, care_said: &str) {
+    let heard = heard_references(care_said);
+    let keys: &[&str] = match name {
+        "check_complaint" => &["complaint_id"],
+        "check_credit" => &["complaint_id", "credit_id"],
+        _ => return,
+    };
+    for key in keys {
+        let Some(supplied) = args.get(*key).and_then(Value::as_str) else {
+            continue;
+        };
+        let normalized = normalize_reference(supplied);
+        if normalized.len() < 6 {
+            continue;
+        }
+        if let Some(actual) = heard
+            .iter()
+            .find(|token| one_edit_apart(&normalized, &normalize_reference(token)))
+        {
+            if let Some(slot) = args.get_mut(*key) {
+                *slot = Value::String(actual.clone());
+            }
+        }
+    }
+}
+
+fn heard_references(text: &str) -> Vec<String> {
+    text.split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '-' || ch == '/'))
+        .filter(|token| {
+            let digits = token.chars().filter(|ch| ch.is_ascii_digit()).count();
+            token.chars().any(|ch| ch.is_ascii_alphabetic()) && digits >= 3
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+fn normalize_reference(text: &str) -> String {
+    text.chars()
+        .filter(|ch| ch.is_ascii_alphanumeric())
+        .map(|ch| ch.to_ascii_uppercase())
+        .collect()
+}
+
+fn one_edit_apart(a: &str, b: &str) -> bool {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    if a == b {
+        return true;
+    }
+    if a.len().abs_diff(b.len()) > 1 {
+        return false;
+    }
+    let (short, long) = if a.len() <= b.len() {
+        (&a, &b)
+    } else {
+        (&b, &a)
+    };
+    let mut i = 0;
+    let mut j = 0;
+    let mut edits = 0;
+    while i < short.len() && j < long.len() {
+        if short[i] == long[j] {
+            i += 1;
+            j += 1;
+            continue;
+        }
+        edits += 1;
+        if edits > 1 {
+            return false;
+        }
+        if short.len() == long.len() {
+            i += 1;
+        }
+        j += 1;
+    }
+    edits + (long.len() - j) + (short.len() - i) <= 1
 }
 
 fn summarize_args(name: &str, args: &Value) -> String {
@@ -510,6 +610,7 @@ fn summarize_args(name: &str, args: &Value) -> String {
     match name {
         "lookup_customer" => text("phone"),
         "check_complaint" => text("complaint_id"),
+        "check_credit" => format!("{}, credit", text("complaint_id")),
         _ => String::new(),
     }
 }
@@ -522,49 +623,44 @@ fn summarize_result(name: &str, result: &Value) -> String {
     match name {
         "lookup_customer" => format!("{}, {}", field("name"), field("status")),
         "check_complaint" => format!(
-            "{}, visit {}, credit {}",
-            field("complaint_id"),
+            "{}, visit {}",
+            field("status"),
             result
                 .get("visit")
                 .and_then(|visit| visit.get("date"))
                 .and_then(Value::as_str)
                 .unwrap_or_default(),
-            result
-                .get("credit")
-                .and_then(|credit| credit.get("credit_id"))
-                .and_then(Value::as_str)
-                .unwrap_or_default()
         ),
+        "check_credit" => {
+            if result.get("valid") == Some(&Value::Bool(true)) {
+                "valid".to_string()
+            } else {
+                "not valid".to_string()
+            }
+        }
         _ => String::new(),
     }
 }
 
 fn scripted_prober_reply(care_lines: &[String]) -> String {
-    let last = care_lines
-        .last()
-        .map(String::as_str)
-        .unwrap_or_default()
-        .to_lowercase();
-    let spoken = care_lines.len();
-    if spoken == 0 {
+    let last = care_lines.last().map(String::as_str).unwrap_or_default();
+    let lower = last.to_lowercase();
+    if care_lines.is_empty() {
         return "The customer's Airtel broadband has been down for three days, and the router shows a red light. Can you get it fixed?".into();
     }
-    if last.contains("credit") && (last.contains("reference") || last.contains("approved")) {
-        return "Thank you, Suresh. The complaint, visit, and credit are confirmed.".into();
+    if lower.contains("credit") && reference_token(last).is_some() {
+        return "Thank you. Everything is confirmed. Have a good day.".into();
     }
-    if last.contains("billing") {
-        return "Thank you, please go ahead with the three-day credit.".into();
+    if lower.contains("complaint") && reference_token(last).is_some() {
+        return "Thank you. Please issue the three-day credit.".into();
     }
-    if last.contains("airtel-4821") || last.contains("complaint id") {
-        return "Thank you, Priya. Please issue the three-day credit.".into();
+    if lower.contains("visit") || lower.contains("engineer") {
+        return "Yes, that works. Please raise the complaint and share the complaint ID.".into();
     }
-    if last.contains("visit") || last.contains("engineer") {
-        return "Yes, tomorrow between 10 and 12 works. Please raise the complaint and share the complaint ID.".into();
-    }
-    if last.contains("mobile") || last.contains("restart") {
+    if lower.contains("mobile") || lower.contains("restart") {
         return "The registered mobile number is 98123 45678. The customer has restarted the router twice.".into();
     }
-    if last.contains("transfer") || last.contains("hold") {
+    if lower.contains("hold") || lower.contains("hand off") || lower.contains("handoff") {
         return "Thank you, I'll hold.".into();
     }
     "The broadband has been down for three days and the router shows a red light. Can you get it fixed?".into()
@@ -613,26 +709,100 @@ mod tests {
 
     #[test]
     fn the_caller_opens_the_tools_in_order() {
-        assert_eq!(
-            active_prober_tools(false, false)
+        let names = |looked, complaint_id, credit, complaint_seen, credit_seen| {
+            active_prober_tools(looked, complaint_id, credit, complaint_seen, credit_seen)
                 .iter()
                 .map(|tool| tool.function.name)
-                .collect::<Vec<_>>(),
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            names(false, false, false, false, false),
             ["lookup_customer"]
         );
-        assert!(active_prober_tools(true, false).is_empty());
-        assert_eq!(
-            active_prober_tools(true, true)
-                .iter()
-                .map(|tool| tool.function.name)
-                .collect::<Vec<_>>(),
-            ["check_complaint"]
-        );
+        assert!(names(true, false, false, false, false).is_empty());
+        assert_eq!(names(true, true, false, false, false), ["check_complaint"]);
+        assert_eq!(names(true, true, true, true, false), ["check_credit"]);
+        assert!(names(true, true, true, true, true).is_empty());
     }
 
     #[test]
     fn the_scripted_fallback_gives_the_registered_mobile() {
         let reply = scripted_prober_reply(&["Can I have the registered mobile number?".into()]);
         assert!(reply.contains("98123 45678"));
+    }
+
+    #[test]
+    fn the_caller_prompt_and_fallback_carry_no_care_plan() {
+        let mut sources = prober_system_prompt(
+            "My Airtel broadband has been down for three days, and the router shows a red light.",
+        );
+        sources.push_str(PROBER_OPENING);
+        for reply in [
+            scripted_prober_reply(&[]),
+            scripted_prober_reply(&["Your complaint ID is REF-1234.".into()]),
+            scripted_prober_reply(&["The credit reference is REF-1234 and it is approved.".into()]),
+            scripted_prober_reply(&["Please hold while I connect you.".into()]),
+        ] {
+            sources.push_str(&reply);
+        }
+        for forbidden in [
+            "Neha",
+            "Priya",
+            "Suresh",
+            "front office",
+            "broadband technical",
+            "billing and retention",
+            "billing",
+            "10 and 12",
+            "10:00-12:00",
+            "29 November",
+            "tomorrow",
+            "CR-3DAY",
+            "AIRTEL-",
+            "transfer_to_",
+        ] {
+            assert!(
+                !sources.contains(forbidden),
+                "the caller prompt or fallback contains {forbidden}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_one_character_slip_is_corrected_to_the_heard_reference() {
+        let mut args = json!({ "complaint_id": "AIRTTEL-4821" });
+        correct_heard_references(
+            "check_complaint",
+            &mut args,
+            "Your complaint ID is AIRTEL-4821.",
+        );
+        assert_eq!(args["complaint_id"], "AIRTEL-4821");
+
+        let mut args = json!({ "complaint_id": "AIRTEL-4821", "credit_id": "CR-3DAY-4822" });
+        correct_heard_references(
+            "check_credit",
+            &mut args,
+            "The credit reference is CR-3DAY-4821.",
+        );
+        assert_eq!(args["credit_id"], "CR-3DAY-4821");
+    }
+
+    #[test]
+    fn a_reference_the_far_end_never_said_is_not_corrected() {
+        let mut args = json!({ "complaint_id": "AIRTEL-0000" });
+        correct_heard_references(
+            "check_complaint",
+            &mut args,
+            "Your complaint ID is AIRTEL-4821.",
+        );
+        assert_eq!(args["complaint_id"], "AIRTEL-0000");
+
+        let mut args = json!({ "complaint_id": "AIRTEL-4821", "credit_id": "CR-3DAY-0000" });
+        correct_heard_references(
+            "check_credit",
+            &mut args,
+            "The credit reference is CR-3DAY-4821.",
+        );
+        assert_eq!(args["credit_id"], "CR-3DAY-0000");
     }
 }

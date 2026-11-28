@@ -59,6 +59,76 @@ fn the_line_log_schema_is_closed() {
     );
 }
 
+const RAW_INTAKE: &str = "My Airtel broadband has been down for three days, and the router shows a red light. I have restarted it twice. Please get me a line test and a credit note for the three days.";
+const CALLER_PROMPT: &str = include_str!("../../seedha-caller/src/prompt.rs");
+const CALLER_GUARD: &str = include_str!("../../seedha-caller/src/guard.rs");
+const CALLER_MAIN: &str = include_str!("../../seedha-caller/src/main.rs");
+const CARE_PROMPTS: &str = include_str!("../../seedha-care/src/prompts.rs");
+const CARE_GUARD: &str = include_str!("../../seedha-care/src/guard.rs");
+const CARE_MAIN: &str = include_str!("../../seedha-care/src/main.rs");
+const CARE_TOOLS: &str = include_str!("../../seedha-care/src/tools.rs");
+
+fn production(source: &str) -> &str {
+    source.split("#[cfg(test)]").next().unwrap_or(source)
+}
+
+#[test]
+fn the_caller_sources_carry_no_care_plan() {
+    for source in [
+        CALLER_PROMPT,
+        production(CALLER_GUARD),
+        production(CALLER_MAIN),
+    ] {
+        for forbidden in [
+            "Neha",
+            "Priya",
+            "Suresh",
+            "front office",
+            "broadband technical",
+            "billing and retention",
+            "retention",
+            "billing",
+            "10 and 12",
+            "10:00-12:00",
+            "29 November",
+            "tomorrow",
+            "CR-3DAY",
+            "AIRTEL-",
+            "transfer_to_",
+        ] {
+            assert!(
+                !source.contains(forbidden),
+                "caller source contains the care-side plan: {forbidden}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_care_sources_carry_no_raw_intake() {
+    for source in [
+        production(CARE_PROMPTS),
+        production(CARE_GUARD),
+        production(CARE_MAIN),
+        production(CARE_TOOLS),
+    ] {
+        assert!(
+            !source.contains(RAW_INTAKE),
+            "care source contains the raw intake"
+        );
+        for forbidden in [
+            "I have restarted it twice. Please get me a line test",
+            "red light. I have restarted it twice",
+            "Please get me a line test and a credit note",
+        ] {
+            assert!(
+                !source.contains(forbidden),
+                "care source contains the raw intake: {forbidden}"
+            );
+        }
+    }
+}
+
 #[test]
 fn the_wire_events_carry_no_prompt_or_tool_field() {
     let turn = seedha_line_protocol::LineEvent::Turn {
