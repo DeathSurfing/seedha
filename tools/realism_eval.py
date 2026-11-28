@@ -171,6 +171,12 @@ def events_to_turns(events: list[dict]) -> tuple[list[Turn], list[str]]:
             "finished",
             "verified",
             "bridged",
+            "line",
+            "interrupt",
+            "detector",
+            "ended",
+            "reprompt",
+            "error",
         }:
             continue
         else:

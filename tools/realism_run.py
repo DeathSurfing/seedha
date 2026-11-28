@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import statistics
 import sys
 import time
@@ -38,23 +39,29 @@ def request(url: str, method: str = "GET") -> bytes:
         return response.read()
 
 
-def fetch_state(base: str) -> dict:
-    return json.loads(request(base.rstrip("/") + "/api/state"))
+def with_token(base: str, path: str, token: str) -> str:
+    from urllib.parse import quote
+
+    return f"{base.rstrip('/')}{path}?token={quote(token)}"
+
+
+def fetch_state(base: str, token: str) -> dict:
+    return json.loads(request(with_token(base, "/api/state", token)))
 
 
 def finished(state: dict) -> bool:
     return any(event.get("kind") == "finished" for event in state.get("events", []))
 
 
-def run_once(base: str, timeout_s: int) -> dict:
+def run_once(base: str, token: str, timeout_s: int) -> dict:
     try:
-        request(base.rstrip("/") + "/api/demo/reset", method="POST")
+        request(with_token(base, "/api/demo/reset", token), method="POST")
     except urllib.error.HTTPError as error:
         if error.code != 409:
             raise
     body = json.dumps({"prompt": ""}).encode()
     req = urllib.request.Request(
-        base.rstrip("/") + "/api/demo/start",
+        with_token(base, "/api/demo/start", token),
         data=body,
         headers={"content-type": "application/json"},
         method="POST",
@@ -65,7 +72,7 @@ def run_once(base: str, timeout_s: int) -> dict:
 
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
-        state = fetch_state(base)
+        state = fetch_state(base, token)
         if finished(state):
             return state
         time.sleep(1.0)
@@ -77,6 +84,11 @@ def main() -> int:
     parser.add_argument("--url", default="http://127.0.0.1:8080")
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--timeout", type=int, default=600)
+    parser.add_argument(
+        "--token",
+        default=os.environ.get("OBSERVER_TOKEN", "dev-observer-token"),
+        help="observer token for the line's privileged API",
+    )
     parser.add_argument(
         "--out-dir",
         type=Path,
@@ -90,7 +102,7 @@ def main() -> int:
     results = []
     for index in range(1, args.runs + 1):
         started = time.monotonic()
-        state = run_once(args.url, args.timeout)
+        state = run_once(args.url, args.token, args.timeout)
         elapsed = time.monotonic() - started
         path = args.out_dir / f"run-{stamp}-{index}.json"
         path.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
