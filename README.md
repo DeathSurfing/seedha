@@ -26,9 +26,10 @@ order (fault fixed, engineer visit, complaint ID, three-day credit reference).
 It contains no care name, department, transfer count, visit window, AI/human
 label, or credit order. It learns each agent's name and department from the
 greeting, and AI versus human from the line's `TurnContext.connected` and the
-greeting. `check_complaint` returns only status and booked visit;
+greeting. `check_complaint` returns only status and whether a visit is booked;
 `check_credit` confirms a complaint/credit pair the caller supplies. Neither
-tool reveals a reference the caller has not heard.
+tool reveals a reference the caller has not heard. The production tool source
+stores FNV-1a hashes of the expected references, not the plaintext IDs.
 
 The line serves the UI and the line API on `8080`. The caller and care debug
 endpoints are on `8091` and `8092` with separate tokens. The System 1 detector
@@ -201,38 +202,48 @@ The evidence is in `state-control-a*`, `state-control-b*`, and
 
 ### The live runs
 
-The full 1280x800 call took 331.0 s (5:31) with real holds; the 390x667 call
-took 327.5 s (5:27). Both reached `AIRTEL-4821`, 29 November 2026, 10:00-12:00,
+The clean 1280x800 call took 346.2 s (5:46) with real holds; the 390x667 call
+took 332.1 s (5:32). Both reached `AIRTEL-4821`, 29 November 2026, 10:00-12:00,
 `CR-3DAY-4821`, 2 transfers, and 120 s. The pill held `HOLD 0:30` and
-`HOLD 1:30` for 29.96 s and 90.04 s at 1280, and 30.21 s and 90.07 s at 390.
+`HOLD 1:30` for 30.33 s and 89.95 s at 1280, and 30.25 s and 90.12 s at 390.
 The detector timeline shows 30 000 ms and 90 000 ms HOLD state intervals. Both
-runs have the 11 s initial queue hold (11.07 s and 11.32 s). There are 5 caller
+runs have the 11 s initial queue hold (11.09 s and 11.08 s). There are 5 caller
 and 9 far-end speech records and zero overlaps in each run. The realism eval
-scored the 1280 transcript 94/100 and the 390 transcript 90/100. There were
+scored the 1280 transcript 94/100 and the 390 transcript 96/100. There were
 zero console errors and no horizontal overflow.
 
-The screenshots, state JSON, status logs, and timelines are
-`state-1280-*.png`, `state-390-*.png`, `state-1280.json`, `state-390.json`,
-`state-1280-status.json`, `state-390-status.json`, `state-1280-timeline.json`,
-and `state-390-timeline.json` in `C:\Users\vikk\AppData\Local\Temp\opencode`.
-Both runs have `-ivr`, `-neha`, `-hold30`, `-priya`, `-hold90`, and `-result`.
-The hold records carry 30 000 and 90 000 ms.
+The clean capture set is `state-clean-1280-*.png` and `state-clean-390-*.png`
+(intake, ivr, hold1, hold2, priya, suresh, result, drawer), with the state,
+status, and timeline JSON beside it. `hold1` and `hold2` show `HOLD 0:15` and
+`HOLD 0:45` at real hold scale 1.0. The result card sits above the caption;
+800 ms after the outcome the caption is hidden and the card does not intersect
+its box. The label is `VISIT`. The UI diagnostic ran the same page at 0.05 hold
+scale in a fresh browser: both orb canvases had live WebGL2 contexts and
+`data-webgl="true"` at load, at Priya, and at Suresh; the result caption was
+hidden with no card intersection. The broken gray orbs were the capture
+harness's `--use-gl=swiftshader` flag; the page now also falls back to the CSS
+orb core if a context is lost. The earlier 390 real-hold evidence is preserved
+as `state-390-prev-toolhash.json` and `state-390-timeline-prev-toolhash.json`;
+the default `state-390.*` files now hold the clean run used by the smoke.
 
 ### Verification
 
 - `cargo test --workspace` passes. The core has 139 tests; the line 10; the
-  caller 13; the care 6; the protocol 4; the e2e 6 independence tests plus the
+  caller 14; the care 6; the protocol 4; the e2e 6 independence tests plus the
   ignored live call; the adapters, worker, and API remain green. There are 8
   ignored tests: seven Postgres and the live two-agent e2e.
 - `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all
   -- --check` are clean.
-- The live two-agent e2e passed three times on the final code (211.1 s,
-  214.6 s, 211.1 s) with the 0.05 hold scale. It runs with the fast model, the
-  TTS sidecar, and the System 1 sidecar; it is not part of the default suite.
+- The live two-agent e2e passed three times before the hashed tool change
+  (211.1 s, 214.6 s, 211.1 s) and again after it (209.6 s), all with the 0.05
+  hold scale. It runs with the fast model, the TTS sidecar, and the System 1
+  sidecar; it is not part of the default suite.
+- `tools/detection/eval.py` still exits 0: 44/44 segments, turn F1 1.000,
+  0 false-early, 0 overlaps, hold start p95 1200 ms, hold end p95 785 ms.
 - The text-only harness, `DEMO_NO_AUDIO=1` and `DEMO_HOLD_SCALE=0`, last scored
   78/78/64 (median 78) on the goal-only prompt. It is a dev harness: it
   bypasses the audio and the detector, and the line logs that bypass. The live
-  transcript, not the harness, is the 94/90 evidence.
+  transcript, not the harness, is the 94/96 evidence.
 
 ## Run the line demo
 
@@ -288,14 +299,14 @@ Open `http://localhost:8080/?token=observer-secret-2026`, keep the sample
 request or edit it, and press **Connect**. The page drives only the line's
 privileged observer API; it never reads an agent's private state. The line's
 UI is the previous five-chrome stage: the brand, the status pill, Mute, the
-one-line synthetic-demo disclosure, and Transcript. The orbs and their shader
-are unchanged.
+one-line synthetic-demo disclosure, and Transcript. The orb shader is
+unchanged; a lost WebGL context now falls back to the CSS orb core.
 
 The status pill shows the detected line state: `IVR`, `TRANSFERRING`, `HOLD
 m:ss`, `OTHER SPEAKING`, `LISTENING`, `WAITING`, `YOUR TURN`, `SPEAKING`, `AI
 CONNECTED`, `HUMAN CONNECTED`, and `ENDED`.
 
-A full call takes about 5:30 with the real 30 s and 90 s holds. The dev-only
+A full call takes about 5:30 to 5:45 with the real 30 s and 90 s holds. The dev-only
 `DEMO_HOLD_SCALE=0` and `DEMO_NO_AUDIO=1` bypass the detector; the line logs
 that. `DEMO_DETECTOR=off` (or `LINE_DETECTOR=off`) is for unit tests only. A
 live run logs that the detector was on. `LINE_HOLD_SILENT=1`,
@@ -325,17 +336,22 @@ The only shared crate is `seedha-line-protocol`, a types-only crate. The
 - Private prompt, config, and intake strings do not appear in the line log or
   the other side's received transcript. The spoken request and the complaint
   and credit IDs are excluded.
-- A static scan of the caller's prompt, tool descriptions, guard, and fallback
-  finds no care name, department, transfer count, visit window, AI/human label,
-  `AIRTEL-` prefix, or `CR-3DAY` prefix. The same scan of the care sources
-  finds no raw intake.
-- `lookup_customer` and `check_complaint` return no credit. `check_credit`
-  refuses without the credit ID and returns only `{valid:true}` for the pair
-  the caller supplied; no tool reveals an ID the caller did not supply.
+- A static scan of the caller's prompt, `tools.rs`, guard, and fallback finds
+  no care name, department, transfer count, visit window, AI/human label,
+  `AIRTEL-` prefix, or `CR-3DAY` prefix. The scanner includes `tools.rs`; its
+  production source stores only FNV-1a hashes of the expected complaint and
+  complaint/credit pair. The same scan of the care sources finds no raw intake.
+- `lookup_customer` and `check_complaint` return no credit. `check_complaint`
+  returns only `{"status":"open","visit_booked":true}`; it does not return the
+  date, window, engineer, or credit. `check_credit` refuses without the credit
+  ID and returns only `{valid:true}` for the pair the caller supplied; no tool
+  reveals an ID the caller did not supply.
 - The caller guard validates spoken complaint and credit tokens against
   `care_said`, not a constant. The scripted fallback has no care names.
 - The caller learns AI versus human only from `TurnContext.connected` and the
   greeting; the prompt names no role.
+- The full matrix is 21/21; the caller test that scans tool descriptions and
+  the hashed runtime tools run as their own rows.
 - The care debug endpoint refuses the caller's token and the caller's endpoint
   refuses the care token. The observer API refuses an agent token.
 - Each agent's established connections go only to the line and its own
@@ -393,11 +409,17 @@ starting after the spoken message.
   90 s.
 - Both live runs have the fixed 11 s initial queue hold; the 30/90 transfer
   holds are unaffected.
-- The live call is 5:31 at 1280 and 5:27 at 390, not the earlier 4:35 target.
+- The live call is 5:46 at 1280 and 5:32 at 390, not the earlier 4:35 target.
   The real holds, the detector lead-in, and the model/TTS generation account
   for the difference.
 - The e2e uses a 0.05 hold scale to keep the suite fast; it is not the 30/90
-  real-hold evidence. The 1280/390 live runs are.
+  real-hold evidence. The clean 1280/390 captures use real hold scale 1.0; the
+  orb diagnostic uses 0.05 and is labeled as such.
+- The WebGL capture harness uses `--use-gl=angle --use-angle=swiftshader`. The
+  old `--use-gl=swiftshader` flag loses both contexts in this Chromium. The page
+  also removes `data-webgl` and shows the CSS orb core if a context is lost.
+- The result card's bottom offset is measured from the caption's top when the
+  outcome arrives; a viewport resize after that does not re-measure it.
 - The caller's close is detected from a natural sign-off after the credit. A
   caller that never signs off ends at the line's turn budget instead of
   producing an outcome.

@@ -47,9 +47,12 @@ order (fault fixed, engineer visit, complaint ID, three-day credit reference).
 It has no care name, department, transfer count, visit window, AI/human label,
 or credit order. It learns names and departments from the greeting and AI
 versus human from the line's `TurnContext.connected` plus the greeting.
-`check_complaint` returns status and booked visit only. `check_credit` returns
+`check_complaint` returns status and whether a visit is booked only; it does
+not return the date, window, engineer, or credit. `check_credit` returns
 `{valid:true}` only for the pair the caller supplies. Neither tool reveals a
-reference the caller has not heard.
+reference the caller has not heard. The production tool source stores FNV-1a
+hashes of the expected complaint and complaint/credit pair, not the plaintext
+IDs; the plaintext values exist only in `#[cfg(test)]` tests.
 
 The line API is `/line/join` (issued a per-role token), `/line/events` (SSE),
 `/line/say`, `/line/transfer`, `/line/telemetry`, and `/line/leave`. The UI is
@@ -133,8 +136,9 @@ production trace path uses the same `HumanDetector`.
 
 The line's status pill shows the detected state: `IVR`, `TRANSFERRING`, `HOLD
 m:ss`, `OTHER SPEAKING`, `LISTENING`, `WAITING`, `YOUR TURN`, `SPEAKING`, `AI
-CONNECTED`, `HUMAN CONNECTED`, `ENDED`. The five chrome elements and the orbs'
-markup, JS, and shader are unchanged.
+CONNECTED`, `HUMAN CONNECTED`, `ENDED`. The five chrome elements are unchanged.
+The orb shader is unchanged; a lost WebGL context now falls back to the CSS orb
+core.
 
 ### The negative controls
 
@@ -150,40 +154,51 @@ in `C:\Users\vikk\AppData\Local\Temp\opencode`.
 
 ### The live measurements
 
-The full 1280x800 call took 331.0 s (5:31); the 390x667 call 327.5 s (5:27).
+The clean 1280x800 call took 346.2 s (5:46); the 390x667 call 332.1 s (5:32).
 Both reached `AIRTEL-4821`, 29 November 2026, 10:00-12:00, `CR-3DAY-4821`, two
 transfers, and 120 s. The status pill held `HOLD 0:30` and `HOLD 1:30` for
-29.96 s and 90.04 s at 1280, and 30.21 s and 90.07 s at 390. The state records
-carry 30 000 and 90 000 ms. Both runs have the 11 s initial queue hold (11.07 s
-and 11.32 s). There are 5 caller and 9 far-end speech records and zero overlaps
+30.33 s and 89.95 s at 1280, and 30.25 s and 90.12 s at 390. The state records
+carry 30 000 and 90 000 ms. Both runs have the 11 s initial queue hold (11.09 s
+and 11.08 s). There are 5 caller and 9 far-end speech records and zero overlaps
 in each run. The realism eval scored the 1280 transcript 94/100 and the 390
-transcript 90/100. Zero console errors; zero horizontal overflow.
+transcript 96/100. Zero console errors; zero horizontal overflow.
 
-The screenshots, state JSON, status logs, and timelines are `state-1280-*`,
-`state-390-*`, `state-1280.json`, `state-390.json`, `state-1280-timeline.json`,
-and `state-390-timeline.json` in the session temp folder. Both runs have
-`-ivr`, `-neha`, `-hold30`, `-priya`, `-hold90`, and `-result`.
+The clean capture set is `state-clean-1280-*` and `state-clean-390-*` (intake,
+ivr, hold1, hold2, priya, suresh, result, drawer), with state, status, and
+timeline JSON beside it. `hold1` and `hold2` show `HOLD 0:15` and `HOLD 0:45`
+at real hold scale 1.0. The result card sits above the caption; 800 ms after
+the outcome the caption is hidden and the card does not intersect its box. The
+label is `VISIT`. The 0.05 UI diagnostic (fresh page) found both orb canvases
+with live WebGL2 contexts and `data-webgl="true"` at load, Priya, and Suresh;
+the broken gray square was the capture harness's `--use-gl=swiftshader` flag.
+The page now also falls back to the CSS orb core on context loss. The earlier
+390 real-hold evidence is preserved as `state-390-prev-toolhash.json` and
+`state-390-timeline-prev-toolhash.json`; the default `state-390.*` files hold
+the clean run used by the smoke.
 
 ### The tests
 
 - `cargo test --workspace` passes. The core has 139 tests; the line 10; the
-  caller 13; the care 6; the protocol 4; the e2e 6 independence tests plus the
+  caller 14; the care 6; the protocol 4; the e2e 6 independence tests plus the
   ignored live call; the adapters, worker, and API remain green. Eight tests are
   ignored: seven Postgres and the live two-agent e2e.
 - `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all
   -- --check` are clean.
-- The live two-agent e2e passed three times on the final code (211.1 s,
-  214.6 s, 211.1 s) with the 0.05 hold scale. It starts the line on 18080 and
-  the agents on 18091/18092, uses the real model/TTS/detector, and checks the
-  two transfers, the 120 s wait, the complaint and credit, the holds, the
-  closed line log, and zero speech overlaps.
+- The live two-agent e2e passed three times before the hashed tool change
+  (211.1 s, 214.6 s, 211.1 s) and again after it (209.6 s) with the 0.05 hold
+  scale. It starts the line on 18080 and the agents on 18091/18092, uses the
+  real model/TTS/detector, and checks the two transfers, the 120 s wait, the
+  complaint and credit, the holds, the closed line log, and zero speech
+  overlaps.
+- `tools/detection/eval.py` still exits 0: 44/44 segments, turn F1 1.000,
+  0 false-early, 0 overlaps, hold start p95 1200 ms, hold end p95 785 ms.
 - The text-only harness (`DEMO_NO_AUDIO=1`, `DEMO_HOLD_SCALE=0`) last scored
   78/78/64 (median 78) on the goal-only prompt. It bypasses the audio and
   detector; the line logs the bypass. It is a dev harness, not the live
   evidence.
-- `tools/independence_smoke.py` reports a full pass/fail matrix: cargo tree,
-  the transcript and line-log leak scans, static scans of the caller prompt,
-  tool descriptions, guard and fallback against the care plan, the care sources
+- `tools/independence_smoke.py` reports a full 21/21 pass/fail matrix: cargo
+  tree, the transcript and line-log leak scans, static scans of the caller
+  prompt, `tools.rs`, guard and fallback against the care plan, the care sources
   against the raw intake, the caller tool behavior, the debug-token boundaries,
   the connection check, the unknown-event rejection, the line-log schema, and
   the live assertions.
@@ -262,11 +277,16 @@ dev-only and log that they bypass the detector.
   the lead-in, while the state and the result card use 30 s and 90 s.
 - Both live runs have the 11 s initial queue hold; the 30/90 transfer holds are
   unaffected.
-- The live call is 5:31 at 1280 and 5:27 at 390, not the earlier 4:35 target;
+- The live call is 5:46 at 1280 and 5:32 at 390, not the earlier 4:35 target;
   the real holds, the detector lead-in, and the model/TTS generation account
   for the difference.
-- The e2e uses a 0.05 hold scale; the 30/90 real-hold evidence is the 1280/390
-  live runs.
+- The e2e uses a 0.05 hold scale; the 30/90 real-hold evidence is the clean
+  1280/390 captures at scale 1.0. The orb diagnostic uses 0.05 and is labeled.
+- The WebGL capture harness uses `--use-gl=angle --use-angle=swiftshader`. The
+  old `--use-gl=swiftshader` flag loses both contexts in this Chromium. The page
+  removes `data-webgl` and shows the CSS orb core if a context is lost.
+- The result card's bottom offset is measured from the caption's top when the
+  outcome arrives; a later viewport resize does not re-measure it.
 - The caller's close is detected from a natural sign-off after the credit; a
   caller that never signs off ends at the turn budget.
 - If the model is unreachable, the scripted fallback speaks generically and
@@ -280,8 +300,8 @@ dev-only and log that they bypass the detector.
 
 - `crates/seedha-line/src/flow.rs` - the line conductor, holds, transfers,
   turns, evidence, and negative controls.
-- `crates/seedha-line/src/ui.html` - the five-chrome observer page; the orbs
-  and shader are unchanged.
+- `crates/seedha-line/src/ui.html` - the five-chrome observer page; the orb
+  shader is unchanged, with a CSS fallback on context loss.
 - `crates/seedha-core/src/conversation.rs` - the state machine.
 - `crates/seedha-core/src/human.rs` - the AI-disclosure veto and the
   `observe_connect` greeting classifier.
