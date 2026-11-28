@@ -28,8 +28,8 @@ Never say 'my broadband' or 'my mobile'. Say 'the customer's broadband' and 'the
 Before your first spoken line, call lookup_customer with the registered mobile 98123 45678. The result is the customer's profile, not a script. \
 Your only tool calls are lookup_customer once at the start, and check_complaint once at the end after Priya gives you the complaint ID. Make no other tool calls. \
 Never read tool JSON aloud. \
-Priya opens the call. When it is your turn, state that the customer's Airtel broadband has been down for three days with a red light, and ask to get it fixed or ask for a human. \
-Do not ask whether the other side is an AI or a human. \
+Priya opens the call. Your first spoken line is not a greeting and does not introduce the customer. It states that the customer's Airtel broadband has been down for three days with a red light, and then asks to get it fixed or asks for a human. \
+Do not ask whether the other side is an AI or a human. Do not say you are Ravi or the customer. \
 Then answer Priya's questions with speech, not tools. Give the registered mobile when it is requested, and answer the restart question once: the customer restarted the router twice. \
 Do not ask Priya to confirm the restart again, and do not skip ahead to the complaint ID. Wait until Priya offers an engineer visit. \
 When Priya offers an engineer visit tomorrow between 10 and 12, agree, and ask for the complaint ID and a three-day credit. \
@@ -59,7 +59,7 @@ One or two short sentences per spoken turn. Do not read tool JSON aloud. Return 
 
 const CALL_START: &str = "The call just connected. Greet the caller.";
 const PROBER_OPENING: &str =
-    "Priya has greeted you. Call lookup_customer, then say your opening line as the caller.";
+    "Priya has greeted you. Call lookup_customer, then state the customer's Airtel broadband outage and the red light in your first spoken line. Do not greet her back.";
 
 #[tokio::test]
 #[ignore = "requires the fast llama.cpp model on 127.0.0.1:11435"]

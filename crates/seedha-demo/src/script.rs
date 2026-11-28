@@ -36,7 +36,7 @@ const DEMO_TEMPERATURE: f32 = 0.3;
 const GAP: Duration = Duration::from_millis(350);
 const CALL_START: &str = "The call just connected. Greet the caller.";
 const PROBER_OPENING: &str =
-    "Priya has greeted you. Call lookup_customer, then say your opening line as the caller.";
+    "Priya has greeted you. Call lookup_customer, then state the customer's Airtel broadband outage and the red light in your first spoken line. Do not greet her back.";
 const CLIPS_JSON: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../assets/audio/clips.json"
@@ -210,8 +210,8 @@ fn prober_system_prompt(request: &str) -> String {
          Add <chuckle> once, in your closing line when you thank Priya. Begin that closing line with <chuckle>, then thank her and confirm the complaint, visit, and credit. Use no other expression tag. \
          The customer's request, in their own words. It is the situation, not a script. \
          <<<{request}>>> \
-         Priya opens the call. When it is your turn, state that the customer's Airtel broadband has been down, using the request's own duration words, and that the router shows a red light. Ask to get it fixed, or ask for a human. \
-         Do not ask whether the other side is an AI or a human. \
+         Priya opens the call. Your first spoken line is not a greeting and does not introduce the customer. It states that the customer's Airtel broadband has been down, using the request's own duration words, and that the router shows a red light. Then ask to get it fixed, or ask for a human. \
+         Do not ask whether the other side is an AI or a human. Do not say you are Ravi or the customer. \
          Then answer Priya's questions with speech, not tools. Give the registered mobile when it is requested, and answer the restart question once: the customer restarted the router twice. \
          Do not ask Priya to confirm the restart again, and do not skip ahead to the complaint ID. Wait until Priya offers an engineer visit. \
          When Priya offers an engineer visit tomorrow between 10 and 12, agree, and ask for the complaint ID and a three-day credit. \
@@ -369,15 +369,23 @@ pub async fn run_demo(state: AppState, request: String) {
     let mut line_tested = false;
     let mut visit_offered = false;
     let mut visit_agreed = false;
+    let mut caller_asked_human = false;
     let mut priya_tools: Vec<ToolTrace> = Vec::new();
     let mut closing = false;
 
+    let care_turn_tools = priya_active_tools(
+        &care_defs,
+        mobile_given,
+        line_tested,
+        visit_agreed,
+        caller_asked_human,
+    );
     let mut priya_turn = prepare_turn(
         &state,
         &mut priya,
         Voice::Kathleen,
         "PRIYA",
-        &care_defs,
+        &care_turn_tools,
         move |text| priya_guard(text, visit_agreed),
     )
     .await;
@@ -420,6 +428,7 @@ pub async fn run_demo(state: AppState, request: String) {
     if gives_mobile(&prober_turn.text) {
         mobile_given = true;
     }
+    caller_asked_human = asks_for_human(&prober_turn.text);
     sleep_until(turn_end + GAP).await;
     play_turn(&state, "agent", &prober_turn).await;
     turn_end = Instant::now() + Duration::from_millis(prober_turn.ms());
@@ -427,12 +436,19 @@ pub async fn run_demo(state: AppState, request: String) {
 
     for _ in 0..MAX_PROBER_TURNS {
         let agreed = visit_agreed;
+        let care_turn_tools = priya_active_tools(
+            &care_defs,
+            mobile_given,
+            line_tested,
+            visit_agreed,
+            caller_asked_human,
+        );
         let mut priya_turn = prepare_turn(
             &state,
             &mut priya,
             Voice::Kathleen,
             "PRIYA",
-            &care_defs,
+            &care_turn_tools,
             move |text| priya_guard(text, agreed),
         )
         .await;
@@ -490,6 +506,7 @@ pub async fn run_demo(state: AppState, request: String) {
         if visit_offered && prober_agrees(&prober_turn.text) {
             visit_agreed = true;
         }
+        caller_asked_human = asks_for_human(&prober_turn.text);
         if verified && !bridged && mobile_given && line_tested {
             bridged = true;
             state
@@ -691,6 +708,36 @@ fn prober_active_tools(
         .filter(|definition| wanted.contains(&definition.function.name))
         .cloned()
         .collect()
+}
+
+fn priya_active_tools(
+    definitions: &[ToolDefinition],
+    mobile_given: bool,
+    line_tested: bool,
+    visit_agreed: bool,
+    caller_asked_human: bool,
+) -> Vec<ToolDefinition> {
+    let wanted: &[&str] = if caller_asked_human && line_tested {
+        &["transfer_to_human"]
+    } else if !mobile_given {
+        &[]
+    } else if !line_tested {
+        &["lookup_account", "run_line_test"]
+    } else if visit_agreed {
+        &["create_complaint", "book_visit", "issue_credit"]
+    } else {
+        &[]
+    };
+    definitions
+        .iter()
+        .filter(|definition| wanted.contains(&definition.function.name))
+        .cloned()
+        .collect()
+}
+
+fn asks_for_human(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    lower.contains("human") && !lower.contains("ai or a human")
 }
 
 fn has_tool(turn: &Turn, name: &str) -> bool {
@@ -1557,6 +1604,29 @@ mod tests {
         assert_eq!(
             names(prober_active_tools(&definitions, true, true)),
             ["check_complaint"]
+        );
+    }
+
+    #[test]
+    fn the_care_tools_follow_the_call_phase() {
+        let definitions = care_tools();
+        let names = |tools: Vec<ToolDefinition>| -> Vec<&'static str> {
+            tools.iter().map(|tool| tool.function.name).collect()
+        };
+
+        assert!(priya_active_tools(&definitions, false, false, false, false).is_empty());
+        assert_eq!(
+            names(priya_active_tools(&definitions, true, false, false, false)),
+            ["lookup_account", "run_line_test"]
+        );
+        assert!(priya_active_tools(&definitions, true, true, false, false).is_empty());
+        assert_eq!(
+            names(priya_active_tools(&definitions, true, true, true, false)),
+            ["create_complaint", "book_visit", "issue_credit"]
+        );
+        assert_eq!(
+            names(priya_active_tools(&definitions, true, true, false, true)),
+            ["transfer_to_human"]
         );
     }
 
