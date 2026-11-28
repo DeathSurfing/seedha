@@ -19,6 +19,7 @@ BASELINE = {
     "min_silence_ms": 200,
     "music_confidence": 0.2,
     "music_windows": 2,
+    "hop_ms": 480,
     "ai_gap_ms": 600,
     "human_gap_ms": 1000,
     "reprompt_ms": 6000,
@@ -26,20 +27,24 @@ BASELINE = {
 }
 
 ITERATIONS = [
+    ("hop-360", "a 0.36 s music hop cuts the hold start", {"hop_ms": 360}),
+    ("hop-240", "a 0.24 s music hop cuts it further", {"hop_ms": 240}),
     ("music-confidence-025", "a higher music threshold filters speech bleed", {"music_confidence": 0.25}),
-    ("music-windows-3", "three music windows suppress a false hold", {"music_windows": 3}),
+    ("music-confidence-015", "a lower music threshold catches a quiet bed", {"music_confidence": 0.15}),
     ("vad-055", "a higher VAD threshold trims the speech tail", {"vad_threshold": 0.55}),
     ("vad-045", "a lower VAD threshold catches quiet speech", {"vad_threshold": 0.45}),
-    ("min-silence-150", "a shorter silence floor keeps short pauses in a turn", {"min_silence_ms": 150}),
-    ("min-silence-250", "a longer silence floor smooths breath gaps", {"min_silence_ms": 250}),
+    ("min-silence-150", "a shorter silence floor keeps a backchannel in the turn", {"min_silence_ms": 150}),
+    ("min-silence-250", "a longer silence floor smooths a breath gap", {"min_silence_ms": 250}),
     ("gap-margin", "wider AI and human gaps add margin inside the allowed range", {"ai_gap_ms": 650, "human_gap_ms": 1050}),
     ("min-speech-100", "a shorter speech floor catches short words", {"min_speech_ms": 100}),
+    ("music-windows-3", "three music windows suppress a false hold", {"music_windows": 3}),
 ]
 
 
 def target_met(summary: dict) -> bool:
     return (
         summary["fixture_accuracy"] == 1.0
+        and summary["classification_accuracy"] == 1.0
         and summary["false_early_rate"] == 0.0
         and summary["overlaps"] == 0
         and summary["turn_f1"] >= 0.95

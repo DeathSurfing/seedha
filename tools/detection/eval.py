@@ -31,6 +31,7 @@ def load_config(path: Path) -> dict:
     os.environ["SYSTEM1_MUSIC_CONFIDENCE"] = str(config["music_confidence"])
     os.environ["SYSTEM1_MUSIC_WINDOWS"] = str(config["music_windows"])
     os.environ["SYSTEM1_VAD_THRESHOLD"] = str(config["vad_threshold"])
+    os.environ["SYSTEM1_HOP_MS"] = str(config.get("hop_ms", 480))
     return config
 
 
@@ -62,6 +63,20 @@ def pct(values, fraction):
     ordered = sorted(values)
     index = min(len(ordered) - 1, max(0, round((len(ordered) - 1) * fraction)))
     return ordered[index]
+
+
+def target_met(summary: dict) -> bool:
+    """The release gate. A run that misses any line returns exit 1."""
+    return (
+        summary["fixture_accuracy"] == 1.0
+        and summary["classification_accuracy"] == 1.0
+        and summary["false_early_rate"] == 0.0
+        and summary["overlaps"] == 0
+        and summary["turn_f1"] >= 0.95
+        and (summary["decision_latency_p95_ms"] or 0) < 300
+        and (summary["hold_start_latency_p95_ms"] or 9999) < 2000
+        and (summary["hold_end_latency_p95_ms"] or 9999) < 2000
+    )
 
 
 def connected_kind(segment):
@@ -178,6 +193,7 @@ def main(argv: list[str]) -> int:
         results.append(
             {
                 "id": segment["id"],
+                "condition": segment.get("condition", segment["kind"]),
                 "expected": segment["kind"],
                 "predicted": predicted,
                 "correct": predicted == segment["kind"],
@@ -244,6 +260,52 @@ def main(argv: list[str]) -> int:
     hold_start = [row["hold_start_latency_ms"] for row in results if row["hold_start_latency_ms"] is not None]
     hold_end = [row["hold_end_latency_ms"] for row in results if row["hold_end_latency_ms"] is not None]
 
+    conditions: dict[str, dict] = {}
+    for row in results:
+        name = row["condition"]
+        entry = conditions.setdefault(
+            name,
+            {
+                "segments": 0,
+                "correct": 0,
+                "turn_expected": 0,
+                "turn_tp": 0,
+                "false_early": 0,
+                "overlaps": 0,
+                "hold_start_ms": [],
+                "hold_end_ms": [],
+                "decision_ms": [],
+            },
+        )
+        entry["segments"] += 1
+        entry["correct"] += int(row["correct"])
+        if row["turn_expected"]:
+            entry["turn_expected"] += 1
+            entry["turn_tp"] += int(row["turn_correct"])
+        entry["false_early"] += int(row["false_early"])
+        entry["overlaps"] += int(row["overlap"])
+        if row["hold_start_latency_ms"] is not None:
+            entry["hold_start_ms"].append(row["hold_start_latency_ms"])
+        if row["hold_end_latency_ms"] is not None:
+            entry["hold_end_ms"].append(row["hold_end_latency_ms"])
+        if row["detected_end_ms"] is not None and row["true_end_ms"] is not None:
+            entry["decision_ms"].append(max(0, row["detected_end_ms"] - row["true_end_ms"]))
+
+    condition_summary = {}
+    for name, entry in sorted(conditions.items()):
+        condition_summary[name] = {
+            "segments": entry["segments"],
+            "correct": entry["correct"],
+            "classification_accuracy": round(entry["correct"] / entry["segments"], 4),
+            "turn_expected": entry["turn_expected"],
+            "turn_tp": entry["turn_tp"],
+            "false_early": entry["false_early"],
+            "overlaps": entry["overlaps"],
+            "decision_latency_p95_ms": pct(entry["decision_ms"], 0.95),
+            "hold_start_latency_p95_ms": pct(entry["hold_start_ms"], 0.95),
+            "hold_end_latency_p95_ms": pct(entry["hold_end_ms"], 0.95),
+        }
+
     summary = {
         "config": config,
         "model": engine.health()["music_model"],
@@ -270,6 +332,7 @@ def main(argv: list[str]) -> int:
         "frame_latency_p95_ms": round(pct(frame_latencies, 0.95) or 0, 4) if frame_latencies else 0,
         "window_latency_p50_ms": round(pct(window_latencies, 0.50) or 0, 4) if window_latencies else 0,
         "window_latency_p95_ms": round(pct(window_latencies, 0.95) or 0, 4) if window_latencies else 0,
+        "conditions": condition_summary,
         "segments": results,
     }
 
@@ -300,23 +363,36 @@ def main(argv: list[str]) -> int:
         f"per-window: p50 {summary['window_latency_p50_ms']} ms, "
         f"p95 {summary['window_latency_p95_ms']} ms"
     )
+    print("per condition:")
+    for name, entry in summary["conditions"].items():
+        print(
+            f"  {name}: {entry['correct']}/{entry['segments']} correct, "
+            f"turn {entry['turn_tp']}/{entry['turn_expected']}, "
+            f"early {entry['false_early']}, overlaps {entry['overlaps']}, "
+            f"decision p95 {entry['decision_latency_p95_ms']} ms, "
+            f"hold start p95 {entry['hold_start_latency_p95_ms']} ms, "
+            f"hold end p95 {entry['hold_end_latency_p95_ms']} ms"
+        )
 
-    target = (
-        summary["fixture_accuracy"] == 1.0
-        and summary["false_early_rate"] == 0.0
-        and summary["overlaps"] == 0
-        and summary["turn_f1"] >= 0.95
-        and (summary["decision_latency_p95_ms"] or 0) < 300
-        and (summary["hold_start_latency_p95_ms"] or 9999) < 2000
-        and (summary["hold_end_latency_p95_ms"] or 9999) < 2000
-    )
+    target = target_met(summary)
+    failures = [
+        row
+        for row in results
+        if not row["correct"] or row["false_early"] or row["overlap"]
+    ]
     print("TARGET MET" if target else "TARGET NOT MET")
+    if not target:
+        for row in failures:
+            print(
+                f"  FAIL {row['id']}: expected {row['expected']}, got {row['predicted']}, "
+                f"early={row['false_early']}, overlap={row['overlap']}"
+            )
 
     if args.json_out:
         args.json_out.parent.mkdir(parents=True, exist_ok=True)
         args.json_out.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
         print(f"json: {args.json_out}")
-    return 0
+    return 0 if target else 1
 
 
 if __name__ == "__main__":

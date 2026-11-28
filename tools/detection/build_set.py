@@ -39,6 +39,8 @@ TTS = {
     "caller-thanks": "Thanks, Suresh. Everything is confirmed. Have a good day.",
     "barge": "Sorry, one moment, can I add something?",
     "care-line-test": "The line test shows a fault on the line. The engineer can visit tomorrow between ten and twelve. Does that work?",
+    "vocals": "La la la, mm, la la la, mm, la la la.",
+    "backchannel": "Mm-hmm.",
 }
 
 VOICES = {
@@ -52,6 +54,8 @@ VOICES = {
     "caller-thanks": "prober",
     "barge": "prober",
     "care-line-test": "priya",
+    "vocals": "neha",
+    "backchannel": "prober",
 }
 
 
@@ -124,6 +128,24 @@ def hum(ms: int) -> np.ndarray:
     return (0.008 * np.sin(2 * np.pi * 50 * t)).astype(np.float32)
 
 
+def dtmf(digit: str = "2", ms: int = 200) -> np.ndarray:
+    pairs = {"1": (697, 1209), "2": (697, 1336), "3": (697, 1477)}
+    low, high = pairs[digit]
+    t = np.arange(SR * ms // 1000) / SR
+    tone = (np.sin(2 * np.pi * low * t) + np.sin(2 * np.pi * high * t)) / 2
+    return (0.2 * tone).astype(np.float32)
+
+
+def overlay(bed: np.ndarray, voice: np.ndarray, start_ms: int, gain: float = 0.8) -> np.ndarray:
+    out = bed.copy()
+    start = SR * start_ms // 1000
+    need = start + len(voice)
+    if need > len(out):
+        out = np.concatenate([out, np.zeros(need - len(out), dtype=np.float32)])
+    out[start:need] += voice * gain
+    return out
+
+
 def write(name: str, samples: np.ndarray) -> None:
     sf.write(OUT / name, np.clip(samples, -1, 1), SR, subtype="PCM_16")
 
@@ -171,6 +193,7 @@ def main() -> int:
         turn_expected: bool,
         near_speech: list[dict] | None = None,
         note: str = "",
+        condition: str | None = None,
     ) -> None:
         audio = append(parts)
         write(f"{name}.wav", audio)
@@ -179,6 +202,7 @@ def main() -> int:
                 "id": name,
                 "file": f"{name}.wav",
                 "kind": kind,
+                "condition": condition or kind,
                 "speech": speech_intervals,
                 "music": music_intervals,
                 "turn_expected": turn_expected,
@@ -336,20 +360,21 @@ def main() -> int:
         note="speech then hold music",
     )
 
-    # Barge-in: the far end starts while the near end is still speaking.
+    # Barge-in: the far end starts while the near end is still speaking. The
+    # detector hears the far-end tap, so the audio is the far-end barge clip.
     near_start = 200
     near_end = near_start + 3_000
     far_start = 1_000
-    far_end = far_start + len(speech["barge"]) * 1000 // SR
     add(
         "barge-in",
-        [silence(200), speech["caller-issue"], silence(1_500)],
+        [silence(far_start), speech["barge"], silence(1_500)],
         "speech",
         [interval(far_start, len(speech["barge"]) * 1000 // SR)],
         [],
         False,
         near_speech=[{"start_ms": near_start, "end_ms": near_end}],
         note="far-end barge-in over a near-end line",
+        condition="barge-in",
     )
 
     # More negative and mixed boundaries.
@@ -406,6 +431,151 @@ def main() -> int:
         [],
         True,
         note="one caller turn",
+    )
+
+    # The hard conditions. The true intervals are still exact from the
+    # concatenation; the audio is a mix only where a condition needs it.
+    line = speech["care-line-test"]
+    bed = hold(6_000)
+    mixed = overlay(bed, line, 1_200, 0.8)
+    add(
+        "hard-speech-over-music",
+        [mixed, silence(1_000)],
+        "hold",
+        [interval(1_200, len(line) * 1000 // SR)],
+        [interval(0, 6_000)],
+        True,
+        note="care speech over the hold music bed",
+        condition="speech-over-music",
+    )
+
+    vocals = speech["vocals"]
+    mixed = overlay(hold(6_000), vocals, 1_200, 0.6)
+    add(
+        "hard-music-vocals",
+        [mixed, silence(1_000)],
+        "hold",
+        [interval(1_200, len(vocals) * 1000 // SR)],
+        [interval(0, 6_000)],
+        False,
+        note="hold music with a synthetic vocal line",
+        condition="music-vocals",
+    )
+
+    quiet = speech["caller-issue"] * 0.125
+    add(
+        "hard-quiet-18db",
+        [silence(300), quiet, silence(1_000)],
+        "speech",
+        [interval(300, len(quiet) * 1000 // SR)],
+        [],
+        True,
+        note="speech at about -18 dBFS",
+        condition="quiet-18db",
+    )
+
+    clipped = np.clip(speech["priya-greeting"], -0.25, 0.25)
+    add(
+        "hard-clipped",
+        [silence(300), clipped, silence(1_000)],
+        "speech",
+        [interval(300, len(clipped) * 1000 // SR)],
+        [],
+        True,
+        note="hard-clipped speech",
+        condition="clipped",
+    )
+
+    a = speech["caller-issue"]
+    backchannel = speech["backchannel"][: SR * 300 // 1000]
+    b = speech["caller-mobile"]
+    i1 = 200
+    i2 = i1 + len(a) * 1000 // SR + 300
+    i3 = i2 + len(backchannel) * 1000 // SR + 300
+    add(
+        "hard-backchannel-300",
+        [
+            silence(200),
+            a,
+            silence(300),
+            backchannel,
+            silence(300),
+            b,
+            silence(1_200),
+        ],
+        "speech",
+        [
+            interval(i1, len(a) * 1000 // SR),
+            interval(i2, len(backchannel) * 1000 // SR),
+            interval(i3, len(b) * 1000 // SR),
+        ],
+        [],
+        True,
+        note="300 ms backchannel followed by a continuation",
+        condition="backchannel-300",
+    )
+
+    for pause in (600, 900, 1_200):
+        i1 = 200
+        i2 = i1 + len(first) * 1000 // SR + pause
+        add(
+            f"hard-human-pause-{pause}",
+            [silence(200), first, silence(pause), second, silence(1_200)],
+            "speech",
+            [
+                interval(i1, len(first) * 1000 // SR),
+                interval(i2, len(second) * 1000 // SR),
+            ],
+            [],
+            True,
+            note=f"human pause at {pause} ms",
+            condition=f"human-pause-{pause}",
+        )
+
+    add(
+        "hard-dtmf",
+        [silence(300), dtmf("2", 200), silence(1_200)],
+        "silence",
+        [],
+        [],
+        False,
+        note="200 ms DTMF tone",
+        condition="dtmf",
+    )
+
+    cross = overlay(hold(3_000), line, 2_800, 0.8)
+    add(
+        "hard-crossfade-200",
+        [cross, silence(1_000)],
+        "hold",
+        [interval(2_800, len(line) * 1000 // SR)],
+        [interval(0, 3_000)],
+        True,
+        note="music-to-speech crossfade with a 200 ms overlap",
+        condition="crossfade-200",
+    )
+
+    add(
+        "hard-noise-burst",
+        [silence(300), noise(300, 0.05, 31), silence(1_200)],
+        "silence",
+        [],
+        [],
+        False,
+        note="300 ms noise burst",
+        condition="noise-burst",
+    )
+
+    add(
+        "hard-barge-in-2",
+        [silence(1_000), line, silence(1_500)],
+        "speech",
+        [interval(1_000, len(line) * 1000 // SR)],
+        [],
+        False,
+        near_speech=[{"start_ms": 200, "end_ms": 3_200}],
+        note="second far-end barge-in over a near-end line",
+        condition="barge-in-2",
     )
 
     manifest = {
