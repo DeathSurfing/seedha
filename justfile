@@ -7,6 +7,9 @@ compose := "podman compose"
 # Host-side Postgres for `just migrate` and `just test-db`.
 test_db_url := env_var_or_default("TEST_DATABASE_URL", env_var_or_default("DATABASE_URL", "postgres://seedha:seedha@localhost:5433/seedha"))
 
+# Chatterbox 0.5B TTS sidecar venv. This is the demo default.
+chatterbox_python := env_var_or_default("CHATTERBOX_PYTHON", "C:/Users/vikk/AppData/Local/Temp/chatterbox-venv/Scripts/python.exe")
+
 # Orpheus 3B TTS sidecar venv. The script prepends LLAMA_CPP_DLL_DIR to PATH.
 orpheus_python := env_var_or_default("ORPHEUS_PYTHON", "C:/Users/vikk/AppData/Local/Temp/orpheus-venv/Scripts/python.exe")
 
@@ -36,8 +39,14 @@ llama-fast:
 e2e:
     cargo test -p seedha-demo --test two_agent_e2e -- --ignored --nocapture
 
-# Orpheus 3B TTS sidecar on 127.0.0.1:11500. The demo falls back to Piper when it is down.
+# Chatterbox 0.5B TTS sidecar on 127.0.0.1:11500. The demo falls back to Piper when it is down.
 tts:
+    "{{chatterbox_python}}" tools/chatterbox_tts_server.py
+
+# Optional Orpheus 3B TTS sidecar on 127.0.0.1:11501. Point the demo at it with
+# TTS_URL=http://127.0.0.1:11501.
+[env('ORPHEUS_PORT', '11501')]
+tts-orpheus:
     "{{orpheus_python}}" tools/orpheus_tts_server.py
 
 up:

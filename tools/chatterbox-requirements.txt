@@ -1,0 +1,15 @@
+# Chatterbox 0.5B TTS sidecar. Python 3.11.
+#
+# Install torch first from the CUDA wheel index, then the package. If
+# chatterbox-tts pulls a different torch build, reinstall the CUDA pair after it:
+#
+#   uv pip install --python <venv>/Scripts/python.exe torch torchaudio \
+#     --index-url https://download.pytorch.org/whl/cu124
+#   uv pip install --python <venv>/Scripts/python.exe chatterbox-tts
+chatterbox-tts
+fastapi
+uvicorn
+
+# resemble-perth imports pkg_resources, which setuptools 81+ deprecates and 84
+# removes. Without it the Perth watermarker is None and Chatterbox fails to load.
+setuptools<81
