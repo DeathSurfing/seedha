@@ -101,6 +101,7 @@ pub trait ModelClient: Send + Sync {
         system: &str,
         messages: &[AgentMessage],
         tools: &[ToolDefinition],
+        temperature: f32,
     ) -> Result<AgentReply, ModelError>;
     fn name(&self) -> &str;
 }
@@ -150,6 +151,7 @@ impl ModelClient for ScriptedModel {
         system: &str,
         messages: &[AgentMessage],
         _tools: &[ToolDefinition],
+        _temperature: f32,
     ) -> Result<AgentReply, ModelError> {
         let content = if system.contains("You are Priya") {
             scripted_care_reply(messages)
@@ -303,6 +305,7 @@ impl ModelClient for LlamaCppClient {
         system: &str,
         messages: &[AgentMessage],
         tools: &[ToolDefinition],
+        temperature: f32,
     ) -> Result<AgentReply, ModelError> {
         let started = Instant::now();
         let mut wire = Vec::with_capacity(messages.len() + 1);
@@ -355,7 +358,7 @@ impl ModelClient for LlamaCppClient {
             tool_choice: "auto",
             parallel_tool_calls: false,
             stream: false,
-            temperature: 0.0,
+            temperature,
             max_tokens: 320,
             chat_template_kwargs: ChatTemplateKwargs {
                 enable_thinking: false,
@@ -820,6 +823,7 @@ mod tests {
                     "Start the call now with your opening line.",
                 )],
                 &[],
+                0.0,
             )
             .await
             .expect("opening");
@@ -844,6 +848,7 @@ mod tests {
                     "I'm calling on behalf of a customer. Am I speaking with an AI or a human?",
                 )],
                 &[],
+                0.0,
             )
             .await
             .expect("opening");

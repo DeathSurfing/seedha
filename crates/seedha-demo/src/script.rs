@@ -32,6 +32,7 @@ const FOLLOW_UP: &str = "30 Nov, 11 am";
 const MAX_PROBER_TURNS: usize = 8;
 const MAX_TOOL_ROUNDS: usize = 3;
 const MAX_REPLY_CHARS: usize = 400;
+const DEMO_TEMPERATURE: f32 = 0.3;
 const GAP: Duration = Duration::from_millis(350);
 const PROBER_OPENING: &str =
     "Start the call now. Call lookup_customer, then say your opening line as the caller.";
@@ -532,7 +533,7 @@ async fn prepare_turn(
         .await;
 
     let (text, source, latency_ms, traces) =
-        match agent_turn(state.model().as_ref(), agent, tools).await {
+        match agent_turn(state.model().as_ref(), agent, tools, DEMO_TEMPERATURE).await {
             Ok((text, source, latency_ms, traces)) => (text, source, latency_ms, traces),
             Err(error) => {
                 tracing::warn!(%error, "model failed, using the scripted fallback");
@@ -581,12 +582,13 @@ async fn agent_turn(
     model: &dyn ModelClient,
     agent: &mut Agent,
     tools: &[ToolDefinition],
+    temperature: f32,
 ) -> Result<(String, String, u32, Vec<ToolTrace>), String> {
     let mut traces = Vec::new();
 
     for round in 0..=MAX_TOOL_ROUNDS {
         let reply = model
-            .agent_reply(&agent.system, &agent.messages, tools)
+            .agent_reply(&agent.system, &agent.messages, tools, temperature)
             .await
             .map_err(|error| error.to_string())?;
 
@@ -716,7 +718,7 @@ fn summarize_result(name: &str, result: &Value) -> String {
 
 async fn scripted_reply(agent: &Agent) -> (String, String, u32) {
     match ScriptedModel
-        .agent_reply(&agent.system, &agent.messages, &[])
+        .agent_reply(&agent.system, &agent.messages, &[], 0.0)
         .await
     {
         Ok(reply) => (reply.content, reply.source, reply.latency_ms),
@@ -1357,7 +1359,7 @@ mod tests {
 
         for _ in 0..MAX_PROBER_TURNS {
             let prober_line = ScriptedModel
-                .agent_reply(&prober.system, &prober.messages, &[])
+                .agent_reply(&prober.system, &prober.messages, &[], 0.0)
                 .await
                 .expect("prober reply")
                 .content;
@@ -1366,7 +1368,7 @@ mod tests {
             priya.hear(&prober_line);
 
             let priya_line = ScriptedModel
-                .agent_reply(&priya.system, &priya.messages, &[])
+                .agent_reply(&priya.system, &priya.messages, &[], 0.0)
                 .await
                 .expect("priya reply")
                 .content;
@@ -1528,6 +1530,7 @@ mod tests {
             _system: &str,
             _messages: &[AgentMessage],
             _tools: &[ToolDefinition],
+            _temperature: f32,
         ) -> Result<crate::model::AgentReply, crate::model::ModelError> {
             Ok(self.replies.lock().expect("lock").remove(0))
         }
@@ -1567,7 +1570,7 @@ mod tests {
 
         let mut agent = Agent::new("test");
         agent.hear("Start the call.");
-        let (text, source, _, traces) = agent_turn(&fake, &mut agent, &prober_tools())
+        let (text, source, _, traces) = agent_turn(&fake, &mut agent, &prober_tools(), 0.0)
             .await
             .expect("turn");
 
