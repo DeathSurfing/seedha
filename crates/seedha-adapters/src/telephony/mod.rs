@@ -7,10 +7,13 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
+pub mod denoise;
 pub mod mock;
 pub mod pcm;
 pub mod trace;
 pub mod twilio;
+
+pub use denoise::{Activity, Denoiser};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
