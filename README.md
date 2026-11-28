@@ -51,6 +51,19 @@ C:\Users\vikk\llama.cpp\b12814\llama-server.exe `
 
 `just llama` does the same thing. `just llama-9b` starts the larger model. The 9B is slower but stronger on ambiguous Hinglish menus. Both fit in 16 GB.
 
+### Live two-agent test
+
+The recorded demo keeps using `just llama-9b` on port 11434. The live end-to-end test uses the fast 4B on port 11435, so it does not disturb the recorded demo.
+
+```powershell
+just llama-fast   # 4B on 127.0.0.1:11435, alias qwen3.5-4b, 8192 context
+just e2e
+```
+
+`just e2e` runs `cargo test -p seedha-demo --test two_agent_e2e -- --ignored --nocapture`. The test is ignored by default, so `cargo test --workspace` does not need a model. It runs two independent message histories: the prober, an AI assistant calling Airtel support for a customer, and Priya, an Airtel AI support agent. Each side sees its own previous lines as `assistant` and the other side's lines as `user`. Neither side is scripted and there is no fallback. If the model is down, the test fails.
+
+The test asserts that the prober opens by asking whether it is speaking with an AI or a human, that Priya discloses she is an AI assistant, and that Priya either gives `AIRTEL-4821` or offers a human transfer. It fails if Priya gives the complaint ID before the prober agrees to the visit, if she ever claims to be human, or if the call runs past eight prober turns. On start it reads `/v1/models` and rejects a missing alias, the 9B, and any inkling or looped-transformer name (`inkling`, `loop`, `looped`, `ouro`, `huginn`, `rwkv`).
+
 ### Start the app
 
 ```powershell
@@ -186,7 +199,7 @@ The demo footer says "Recorded IVR and hold. Generated care agent and assistant.
 ## Commands
 
 ```bash
-cargo test --workspace          # 245 tests, 7 database tests ignored
+cargo test --workspace          # 245 tests, 8 ignored: 7 database, 1 live model
 cargo run -p seedha-demo        # two-agent orb demo on http://localhost:8080
 cargo run -p seedha-worker      # routing preview
 just db                         # Postgres 16 on localhost:5433
@@ -194,6 +207,8 @@ just migrate                    # apply the schema and the Airtel seed
 just test-db                    # the seven Postgres integration tests
 just llama                      # start llama-server with the 4B model
 just llama-9b                   # start llama-server with the 9B model
+just llama-fast                 # start the fast 4B on 11435 for the e2e test
+just e2e                        # live two-agent test against the fast 4B
 podman compose -f deploy/podman-compose.yml up --build -d
 podman compose -f deploy/podman-compose.yml down
 ```

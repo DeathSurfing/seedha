@@ -74,6 +74,19 @@ Stop it with:
 podman compose -f deploy/podman-compose.yml down
 ```
 
+## Live two-agent test
+
+The recorded demo still uses `just llama-9b` on port 11434. The live end-to-end test uses the fast 4B on port 11435, so both can run at once.
+
+```powershell
+just llama-fast   # 4B on 127.0.0.1:11435, alias qwen3.5-4b, 8192 context
+just e2e
+```
+
+`just e2e` runs `cargo test -p seedha-demo --test two_agent_e2e -- --ignored --nocapture`. The test is ignored by default, so `cargo test --workspace` needs no model. It keeps two independent message histories: the prober is an AI assistant calling Airtel support for a customer, and Priya is an Airtel AI support agent. Each side sees its own previous lines as `assistant` and the other side's lines as `user`. Neither side is scripted and there is no fallback. A missing model fails the test.
+
+It asserts that the prober opens by asking whether it is speaking with an AI or a human, that Priya discloses she is an AI assistant, and that Priya either gives `AIRTEL-4821` or offers a human transfer. It fails when Priya gives the complaint ID before the prober agrees to the visit, when she claims to be human, or when the call runs past eight prober turns. On start it reads `/v1/models` and rejects a missing alias, the 9B, and any inkling or looped-transformer name: `inkling`, `loop`, `looped`, `ouro`, `huginn`, `rwkv`. It passed on five consecutive runs on 28 November 2026, each with three prober turns. A missing alias fails before the call starts with the available model names in the message.
+
 ## Database
 
 The persistence layer is Postgres 16. The compose file runs it with a `pgdata` volume, a `pg_isready` healthcheck, and host port 5433. Copy `deploy/.env.example` to `deploy/.env` and set `POSTGRES_PASSWORD` before `just up`.
