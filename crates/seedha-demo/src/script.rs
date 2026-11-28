@@ -500,7 +500,7 @@ pub async fn run_demo(state: AppState, request: String) {
             phase.voice(),
             phase.label(),
             &first_tools,
-            move |text| care_guard(text, first_check, false, false),
+            move |text, traces| care_guard(text, first_check, false, credit_in_traces(traces)),
         )
         .await,
     );
@@ -519,7 +519,14 @@ pub async fn run_demo(state: AppState, request: String) {
                     phase.voice(),
                     phase.label(),
                     &tools,
-                    move |text| care_guard(text, check_phase, visit_agreed, credit_issued),
+                    move |text, traces| {
+                        care_guard(
+                            text,
+                            check_phase,
+                            visit_agreed,
+                            credit_issued || credit_in_traces(traces),
+                        )
+                    },
                 )
                 .await
             }
@@ -659,7 +666,14 @@ pub async fn run_demo(state: AppState, request: String) {
                 phase.voice(),
                 phase.label(),
                 &tools,
-                move |text| care_guard(text, check_phase, visit_agreed, credit_issued),
+                move |text, traces| {
+                    care_guard(
+                        text,
+                        check_phase,
+                        visit_agreed,
+                        credit_issued || credit_in_traces(traces),
+                    )
+                },
             )
             .await;
             sleep_until(turn_end + GAP).await;
@@ -687,7 +701,7 @@ pub async fn run_demo(state: AppState, request: String) {
             Voice::Danny,
             "ASSISTANT",
             &active_prober_tools(&prober_defs, &call),
-            move |text| prober_guard(text, &heard),
+            move |text, _| prober_guard(text, &heard),
         )
         .await;
 
@@ -774,7 +788,7 @@ async fn prepare_turn(
     voice: Voice,
     agent_label: &'static str,
     tools: &[ToolDefinition],
-    check: impl Fn(&str) -> Result<(), String>,
+    check: impl Fn(&str, &[ToolTrace]) -> Result<(), String>,
 ) -> Turn {
     state
         .emit(DemoEvent::Thinking {
@@ -798,7 +812,7 @@ async fn prepare_turn(
             }
         };
 
-    let (text, source) = match check(&text) {
+    let (text, source) = match check(&text, &traces) {
         Ok(()) => (text, source),
         Err(reason) => {
             tracing::warn!(%reason, %text, "guard rejected the generated reply");
@@ -974,6 +988,12 @@ fn asks_for_human(text: &str) -> bool {
 
 fn has_tool(turn: &Turn, name: &str) -> bool {
     turn.tools.iter().any(|trace| trace.name == name)
+}
+
+fn credit_in_traces(traces: &[ToolTrace]) -> bool {
+    traces
+        .iter()
+        .any(|trace| trace.name == "issue_credit" && trace.data.get("credit_id").is_some())
 }
 
 fn summarize_args(name: &str, args: &Value) -> String {
@@ -2059,6 +2079,25 @@ mod tests {
             Phase::Billing,
             true,
             true
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn a_credit_trace_from_the_same_turn_satisfies_the_guard() {
+        let trace = ToolTrace {
+            name: "issue_credit".into(),
+            args: String::new(),
+            result: String::new(),
+            data: json!({ "credit_id": CREDIT_ID, "days": 3, "status": "approved" }),
+        };
+
+        assert!(credit_in_traces(std::slice::from_ref(&trace)));
+        assert!(care_guard(
+            "The credit reference is CR-3DAY-4821.",
+            Phase::Billing,
+            true,
+            credit_in_traces(std::slice::from_ref(&trace))
         )
         .is_ok());
     }
