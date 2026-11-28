@@ -21,6 +21,8 @@ const EXPRESSION_TAGS: &[&str] = &[
 pub enum Voice {
     Danny,
     Kathleen,
+    Neha,
+    Suresh,
 }
 
 impl Voice {
@@ -28,6 +30,8 @@ impl Voice {
         match self {
             Self::Danny => r"C:\Users\vikk\piper\voices\en_US-danny-low.onnx",
             Self::Kathleen => r"C:\Users\vikk\piper\voices\en_US-kathleen-low.onnx",
+            Self::Neha => r"C:\Users\vikk\piper\voices\en_US-lessac-medium.onnx",
+            Self::Suresh => r"C:\Users\vikk\piper\voices\en_GB-alan-low.onnx",
         }
     }
 
@@ -35,6 +39,8 @@ impl Voice {
         match self {
             Self::Danny => "PIPER_VOICE",
             Self::Kathleen => "PIPER_VOICE_KATHLEEN",
+            Self::Neha => "PIPER_VOICE_NEHA",
+            Self::Suresh => "PIPER_VOICE_SURESH",
         }
     }
 
@@ -42,6 +48,8 @@ impl Voice {
         match self {
             Self::Danny => "dan",
             Self::Kathleen => "tara",
+            Self::Neha => "neha",
+            Self::Suresh => "suresh",
         }
     }
 }
@@ -346,6 +354,24 @@ mod tests {
         assert_eq!(
             strip_expression_tags("A < b and no close"),
             "A < b and no close"
+        );
+    }
+
+    #[test]
+    fn each_voice_has_its_own_sidecar_name_and_env_key() {
+        let voices = [Voice::Danny, Voice::Kathleen, Voice::Neha, Voice::Suresh];
+        let names: Vec<&str> = voices.iter().map(|voice| voice.sidecar_voice()).collect();
+        let keys: Vec<&str> = voices.iter().map(|voice| voice.env_key()).collect();
+
+        assert_eq!(names, ["dan", "tara", "neha", "suresh"]);
+        assert_eq!(
+            keys,
+            [
+                "PIPER_VOICE",
+                "PIPER_VOICE_KATHLEEN",
+                "PIPER_VOICE_NEHA",
+                "PIPER_VOICE_SURESH"
+            ]
         );
     }
 

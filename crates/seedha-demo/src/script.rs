@@ -6,7 +6,10 @@ use std::{
 use chrono::{Days, Local, NaiveDate};
 use seedha_core::{
     extract_outcome, fast_path, guard, guard_decision, parse_menu,
-    tools::{care_tools, prober_tools, DemoTools, ToolDefinition, COMPLAINT_ID},
+    tools::{
+        care_tools, prober_tools, transfer_tools, DemoTools, ToolDefinition,
+        BILLING_TRANSFER_WAIT_S, COMPLAINT_ID, CREDIT_ID, TECHNICAL_TRANSFER_WAIT_S,
+    },
     Action, Decision, Field, Guarded, Menu,
 };
 use serde::Deserialize;
@@ -16,7 +19,8 @@ use tokio::time::sleep;
 use crate::{
     events::{AudioView, DemoEvent, OptionView},
     model::{
-        AgentMessage, DecisionRequest, ModelClient, ScriptedModel, ToolCall, CARE_SYSTEM_PROMPT,
+        AgentMessage, DecisionRequest, ModelClient, ScriptedModel, ToolCall, BILLING_SYSTEM_PROMPT,
+        CARE_SYSTEM_PROMPT, FRONT_OFFICE_SYSTEM_PROMPT,
     },
     state::AppState,
     tts::{self, Voice},
@@ -29,14 +33,15 @@ const DEFAULT_REQUEST: &str = "My Airtel broadband has been down for three days,
 const REGISTERED_MOBILE: &str = "98123 45678";
 const HUMAN_HANDOFF: &str = "HUMAN HANDOFF";
 const FOLLOW_UP: &str = "30 Nov, 11 am";
-const MAX_PROBER_TURNS: usize = 8;
+const MAX_PROBER_TURNS: usize = 12;
 const MAX_TOOL_ROUNDS: usize = 3;
 const MAX_REPLY_CHARS: usize = 400;
 const DEMO_TEMPERATURE: f32 = 0.3;
 const GAP: Duration = Duration::from_millis(350);
+const TRANSFER_HOLD: Duration = Duration::from_millis(1200);
 const CALL_START: &str = "The call just connected. Greet the caller.";
 const PROBER_OPENING: &str =
-    "Priya has greeted you. Call lookup_customer, then state the customer's Airtel broadband outage and the red light in your first spoken line. Do not greet her back.";
+    "Neha from the Airtel front office has greeted you. Call lookup_customer, then state the customer's Airtel broadband outage and the red light in your first spoken line. Do not greet her back.";
 const CLIPS_JSON: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../assets/audio/clips.json"
@@ -217,20 +222,110 @@ fn prober_system_prompt(request: &str) -> String {
          You are the caller. You are not the customer, you do not work for Airtel, and you are not human. \
          Never say 'my broadband' or 'my mobile'. Say 'the customer's broadband' and 'the customer's mobile'. \
          Before your first spoken line, call lookup_customer with the registered mobile 98123 45678. The result is the customer's profile, not a script. \
-         Your only tool calls are lookup_customer once at the start, and check_complaint once at the end after Priya gives you the complaint ID. Make no other tool calls. \
+         Your only tool calls are lookup_customer once at the start, and check_complaint once at the end after the billing agent gives you the credit reference. Make no other tool calls. \
          Never read tool JSON aloud. \
-         Add <chuckle> once, in your closing line when you thank Priya. Begin that closing line with <chuckle>, then thank her and confirm the complaint, visit, and credit. Use no other expression tag. \
+         Add <chuckle> once, in your closing line when you thank the last agent. Begin that closing line with <chuckle>, then thank them and confirm the complaint, visit, and credit. Use no other expression tag. \
          The customer's request, in their own words. It is the situation, not a script. \
          <<<{request}>>> \
-         Priya opens the call. Your first spoken line is not a greeting and does not introduce the customer. It states that the customer's Airtel broadband has been down, using the request's own duration words, and that the router shows a red light. Then ask to get it fixed, or ask for a human. \
-         Do not ask whether the other side is an AI or a human. Do not say you are Ravi or the customer. \
-         Then answer Priya's questions with speech, not tools. Give the registered mobile when it is requested, and answer the restart question once: the customer restarted the router twice. \
+         Neha in the Airtel front office opens the call. Your first spoken line is not a greeting and does not introduce the customer. It states that the customer's Airtel broadband has been down, using the request's own duration words, and that the router shows a red light. Then ask to get it fixed. Do not ask for a transfer; Neha handles the handoff. \
+         The call is transferred twice: Neha transfers you to Priya in broadband technical, then Priya transfers you to Suresh in billing and retention. Do not ask whether any agent is an AI or a human, and do not ask whether a new agent is a human. \
+         Priya asks for the registered mobile and the restart. Give the mobile when it is requested, and answer the restart question once: the customer restarted the router twice. \
          Do not ask Priya to confirm the restart again, and do not skip ahead to the complaint ID. Wait until Priya offers an engineer visit. \
-         When Priya offers an engineer visit tomorrow between 10 and 12, agree, and ask for the complaint ID and a three-day credit. \
-         Only after Priya gives the complaint ID in her spoken reply, call check_complaint with that ID. Complaint IDs use the uppercase brand spelling AIRTEL, then a hyphen and digits. Copy the ID character by character from her message and do not add or remove letters. If the tool cannot find it, do not repeat the same string: reread her message and copy the ID again. Then thank her and confirm the complaint, visit, and credit in your closing line. \
-         Never introduce yourself as Airtel support. Never invent a complaint ID. If the issue is not resolved, ask for a human. \
+         When Priya offers an engineer visit tomorrow between 10 and 12, agree, and ask for the complaint ID. \
+         After Priya gives the complaint ID and the visit, thank her and ask for the three-day credit. Priya transfers you to billing. \
+         Suresh in billing gives the credit reference. Only then, call check_complaint with the complaint ID from Priya. Complaint IDs use the uppercase brand spelling AIRTEL, then a hyphen and digits. Copy the ID character by character from her message and do not add or remove letters. If the tool cannot find it, do not repeat the same string: reread the message and copy the ID again. \
+         After the tool confirms the complaint, visit, and credit, thank Suresh and confirm the complaint, visit, and credit in your closing line. \
+         Never introduce yourself as Airtel support. Never invent a complaint ID or a credit reference. If the issue is not resolved, ask for a human. \
          One or two short sentences per spoken turn. Return plain text, not JSON."
     )
+}
+
+/// The call phases are the only place the demo decides who is speaking next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    FrontOffice,
+    Technical,
+    Billing,
+    Closing,
+}
+
+impl Phase {
+    const fn index(self) -> usize {
+        match self {
+            Self::FrontOffice => 0,
+            Self::Technical => 1,
+            Self::Billing | Self::Closing => 2,
+        }
+    }
+
+    const fn name(self) -> &'static str {
+        match self {
+            Self::FrontOffice => "Neha",
+            Self::Technical => "Priya",
+            Self::Billing => "Suresh",
+            Self::Closing => "",
+        }
+    }
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::FrontOffice => "NEHA",
+            Self::Technical => "PRIYA",
+            Self::Billing => "SURESH",
+            Self::Closing => "",
+        }
+    }
+
+    const fn speaker_key(self) -> &'static str {
+        match self {
+            Self::FrontOffice => "neha",
+            Self::Technical => "priya",
+            Self::Billing => "suresh",
+            Self::Closing => "ivr",
+        }
+    }
+
+    const fn department(self) -> &'static str {
+        match self {
+            Self::FrontOffice => "Airtel front office",
+            Self::Technical => "Airtel broadband technical",
+            Self::Billing => "Airtel billing and retention",
+            Self::Closing => "",
+        }
+    }
+
+    const fn voice(self) -> Voice {
+        match self {
+            Self::FrontOffice => Voice::Neha,
+            Self::Technical => Voice::Kathleen,
+            Self::Billing => Voice::Suresh,
+            Self::Closing => Voice::Danny,
+        }
+    }
+
+    const fn system_prompt(self) -> &'static str {
+        match self {
+            Self::FrontOffice => FRONT_OFFICE_SYSTEM_PROMPT,
+            Self::Technical => CARE_SYSTEM_PROMPT,
+            Self::Billing => BILLING_SYSTEM_PROMPT,
+            Self::Closing => "",
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone)]
+struct CallState {
+    looked_up: bool,
+    issue_stated: bool,
+    mobile_given: bool,
+    line_tested: bool,
+    visit_offered: bool,
+    visit_agreed: bool,
+    complaint_created: bool,
+    visit_booked: bool,
+    credit_issued: bool,
+    complaint_seen: bool,
+    caller_asked_human: bool,
 }
 
 pub async fn run_demo(state: AppState, request: String) {
@@ -367,188 +462,221 @@ pub async fn run_demo(state: AppState, request: String) {
     let hold_ms = play_clip(&state, "technical", clips.get("hold")).await;
 
     let prober_defs = prober_tools();
-    let care_defs = care_tools();
+    let mut care_defs = care_tools();
+    care_defs.extend(transfer_tools());
 
     let mut prober = Agent::new(prober_system_prompt(&request));
-    let mut priya = Agent::new(CARE_SYSTEM_PROMPT);
-    priya.hear(CALL_START);
+    let mut agents = [
+        Agent::new(Phase::FrontOffice.system_prompt()),
+        Agent::new(Phase::Technical.system_prompt()),
+        Agent::new(Phase::Billing.system_prompt()),
+    ];
+    agents[0].hear(CALL_START);
 
-    let mut looked_up = false;
-    let mut complaint_seen = false;
+    let mut phase = Phase::FrontOffice;
+    let mut call = CallState::default();
     let mut verified = false;
     let mut bridged = false;
-    let mut mobile_given = false;
-    let mut line_tested = false;
-    let mut visit_offered = false;
-    let mut visit_agreed = false;
-    let mut caller_asked_human = false;
-    let mut priya_tools: Vec<ToolTrace> = Vec::new();
-    let mut closing = false;
+    let mut transfers = 0u32;
+    let mut total_wait_s = 0u32;
+    let mut care_tools_used: Vec<ToolTrace> = Vec::new();
+    let mut care_said = String::new();
+    let mut issue_line = String::new();
+    let mut prober_line = String::new();
+    let mut technical_line = String::new();
+    let mut credit_heard = false;
+    let mut opening = true;
+    let mut turn_end = Instant::now();
 
-    let care_turn_tools = priya_active_tools(
-        &care_defs,
-        mobile_given,
-        line_tested,
-        visit_agreed,
-        caller_asked_human,
+    let first_tools = active_care_tools(phase, &care_defs, &call);
+    let first_check = phase;
+    let mut pending = Some(
+        prepare_turn(
+            &state,
+            &mut agents[phase.index()],
+            phase.voice(),
+            phase.label(),
+            &first_tools,
+            move |text| care_guard(text, first_check, false),
+        )
+        .await,
     );
-    let mut priya_turn = prepare_turn(
-        &state,
-        &mut priya,
-        Voice::Kathleen,
-        "PRIYA",
-        &care_turn_tools,
-        move |text| priya_guard(text, visit_agreed),
-    )
-    .await;
-    sleep_until(hold_at + Duration::from_millis(hold_ms) + GAP).await;
-
-    state
-        .emit(DemoEvent::Human {
-            leg: "technical".into(),
-            name: "Priya".into(),
-            department: "broadband technical".into(),
-            text: "Priya joined the broadband technical line.".into(),
-        })
-        .await;
-    play_turn(&state, "human", &priya_turn).await;
-    let mut turn_end = Instant::now() + Duration::from_millis(priya_turn.ms());
-    let mut final_priya = priya_turn.text.clone();
-
-    if is_ai_disclosure(&final_priya) {
-        verified = true;
-        state
-            .emit(DemoEvent::Verified {
-                leg: "technical".into(),
-                department: "broadband technical".into(),
-            })
-            .await;
-    }
-    priya_tools.extend(std::mem::take(&mut priya_turn.tools));
-
-    prober.hear(&final_priya);
-    prober.hear(PROBER_OPENING);
-    let heard = prober.last_heard.clone();
-    let prober_turn = prepare_turn(
-        &state,
-        &mut prober,
-        Voice::Danny,
-        "ASSISTANT",
-        &prober_active_tools(&prober_defs, looked_up, complaint_seen),
-        move |text| prober_guard(text, &heard),
-    )
-    .await;
-    looked_up = has_tool(&prober_turn, "lookup_customer") || looked_up;
-    if gives_mobile(&prober_turn.text) {
-        mobile_given = true;
-    }
-    caller_asked_human = asks_for_human(&prober_turn.text);
-    sleep_until(turn_end + GAP).await;
-    play_turn(&state, "agent", &prober_turn).await;
-    turn_end = Instant::now() + Duration::from_millis(prober_turn.ms());
-    priya.hear(&prober_turn.text);
 
     for _ in 0..MAX_PROBER_TURNS {
-        let agreed = visit_agreed;
-        let care_turn_tools = priya_active_tools(
-            &care_defs,
-            mobile_given,
-            line_tested,
-            visit_agreed,
-            caller_asked_human,
-        );
-        let mut priya_turn = prepare_turn(
-            &state,
-            &mut priya,
-            Voice::Kathleen,
-            "PRIYA",
-            &care_turn_tools,
-            move |text| priya_guard(text, agreed),
-        )
-        .await;
-        sleep_until(turn_end + GAP).await;
-        play_turn(&state, "human", &priya_turn).await;
-        turn_end = Instant::now() + Duration::from_millis(priya_turn.ms());
-        final_priya = priya_turn.text.clone();
+        let mut care_turn = match pending.take() {
+            Some(turn) => turn,
+            None => {
+                let tools = active_care_tools(phase, &care_defs, &call);
+                let check_phase = phase;
+                let visit_agreed = call.visit_agreed;
+                prepare_turn(
+                    &state,
+                    &mut agents[phase.index()],
+                    phase.voice(),
+                    phase.label(),
+                    &tools,
+                    move |text| care_guard(text, check_phase, visit_agreed),
+                )
+                .await
+            }
+        };
 
-        if !verified && is_ai_disclosure(&final_priya) {
+        if opening {
+            sleep_until(hold_at + Duration::from_millis(hold_ms) + GAP).await;
+            state
+                .emit(DemoEvent::Human {
+                    leg: "technical".into(),
+                    name: phase.name().into(),
+                    department: phase.department().into(),
+                    text: format!("{} joined the {} line.", phase.name(), phase.department()),
+                })
+                .await;
+            opening = false;
+        } else {
+            sleep_until(turn_end + GAP).await;
+        }
+
+        play_turn(&state, phase.speaker_key(), &care_turn).await;
+        turn_end = Instant::now() + Duration::from_millis(care_turn.ms());
+        care_said.push_str(&care_turn.text);
+        care_said.push(' ');
+
+        if !verified && is_ai_disclosure(&care_turn.text) {
             verified = true;
             state
                 .emit(DemoEvent::Verified {
                     leg: "technical".into(),
-                    department: "broadband technical".into(),
+                    department: phase.department().into(),
                 })
                 .await;
         }
-        if has_tool(&priya_turn, "run_line_test") {
-            line_tested = true;
+
+        if is_visit_offer(&care_turn.text) {
+            call.visit_offered = true;
         }
-        priya_tools.extend(std::mem::take(&mut priya_turn.tools));
-        if verified && !bridged && mobile_given && line_tested {
+        if care_turn.text.to_uppercase().contains(CREDIT_ID) {
+            credit_heard = true;
+        }
+
+        let made_complaint = care_turn
+            .tools
+            .iter()
+            .any(|trace| matches!(trace.name.as_str(), "create_complaint" | "book_visit"));
+        let traces = std::mem::take(&mut care_turn.tools);
+        for trace in &traces {
+            match trace.name.as_str() {
+                "run_line_test" => call.line_tested = true,
+                "create_complaint" => call.complaint_created = true,
+                "book_visit" => call.visit_booked = true,
+                "issue_credit" => call.credit_issued = true,
+                _ => {}
+            }
+        }
+        care_tools_used.extend(traces);
+        if made_complaint {
+            technical_line = care_turn.text.clone();
+        }
+
+        if verified && !bridged && call.mobile_given && call.line_tested {
             bridged = true;
             state
                 .emit(DemoEvent::Bridged {
                     leg: "technical".into(),
                     phone: REGISTERED_MOBILE.into(),
-                    brief: brief(&request),
+                    brief: bridge_brief(&issue_line),
                 })
                 .await;
         }
-        if is_visit_offer(&final_priya) {
-            visit_offered = true;
-        }
-        if is_resolution(&final_priya) {
-            complaint_seen = true;
-            closing = true;
+
+        prober.hear(&care_turn.text);
+        if !call.issue_stated {
+            prober.hear(PROBER_OPENING);
         }
 
-        prober.hear(&final_priya);
-        let heard = prober.last_heard.clone();
+        if let Some(next) = transfer_target(&care_turn, phase) {
+            let hold_s = if next == Phase::Billing {
+                BILLING_TRANSFER_WAIT_S
+            } else {
+                TECHNICAL_TRANSFER_WAIT_S
+            };
+            transfers += 1;
+            total_wait_s += hold_s;
+            state
+                .emit(DemoEvent::Transfer {
+                    from: phase.name().into(),
+                    to: next.name().into(),
+                    department: next.department().into(),
+                    wait_s: hold_s,
+                    note: format!("{hold_s} s hold. {} joins the call.", next.name()),
+                })
+                .await;
+            pause(TRANSFER_HOLD.as_millis() as u64).await;
+            phase = next;
+            let brief = match phase {
+                Phase::Technical => technical_brief(&issue_line),
+                Phase::Billing => billing_brief(&prober_line, &technical_line),
+                _ => String::new(),
+            };
+            agents[phase.index()].hear(&brief);
+            state
+                .emit(DemoEvent::Human {
+                    leg: "technical".into(),
+                    name: phase.name().into(),
+                    department: phase.department().into(),
+                    text: format!("{} joined the {} line.", phase.name(), phase.department()),
+                })
+                .await;
+            turn_end = Instant::now();
+            continue;
+        }
+
+        let heard = care_said.clone();
         let prober_turn = prepare_turn(
             &state,
             &mut prober,
             Voice::Danny,
             "ASSISTANT",
-            &prober_active_tools(&prober_defs, looked_up, complaint_seen),
+            &active_prober_tools(&prober_defs, &call),
             move |text| prober_guard(text, &heard),
         )
         .await;
-        looked_up = has_tool(&prober_turn, "lookup_customer") || looked_up;
+
+        call.looked_up = has_tool(&prober_turn, "lookup_customer") || call.looked_up;
+        if has_tool(&prober_turn, "check_complaint") {
+            call.complaint_seen = true;
+        }
         if gives_mobile(&prober_turn.text) {
-            mobile_given = true;
+            call.mobile_given = true;
         }
-        if visit_offered && prober_agrees(&prober_turn.text) {
-            visit_agreed = true;
+        if call.visit_offered && prober_agrees(&prober_turn.text) {
+            call.visit_agreed = true;
         }
-        caller_asked_human = asks_for_human(&prober_turn.text);
-        if verified && !bridged && mobile_given && line_tested {
-            bridged = true;
-            state
-                .emit(DemoEvent::Bridged {
-                    leg: "technical".into(),
-                    phone: REGISTERED_MOBILE.into(),
-                    brief: brief(&request),
-                })
-                .await;
+        if issue_line.is_empty() {
+            issue_line = prober_turn.text.clone();
+            call.issue_stated = true;
         }
+        call.caller_asked_human = asks_for_human(&prober_turn.text);
+        prober_line = prober_turn.text.clone();
+
         sleep_until(turn_end + GAP).await;
         play_turn(&state, "agent", &prober_turn).await;
         turn_end = Instant::now() + Duration::from_millis(prober_turn.ms());
-        priya.hear(&prober_turn.text);
+        agents[phase.index()].hear(&prober_turn.text);
 
-        if closing {
+        if call.complaint_seen || (credit_heard && confirms_close(&prober_turn.text)) {
+            phase = Phase::Closing;
             break;
         }
     }
 
-    let outcome = outcome_from(&final_priya, &priya_tools);
-    let transfers = u32::from(outcome.complaint_id == HUMAN_HANDOFF);
+    let outcome = outcome_from(&care_said, &care_tools_used);
+    tracing::info!(?phase, "the call reached its closing phase");
     state
         .emit(DemoEvent::Outcome {
             complaint_id: outcome.complaint_id,
             promised: outcome.promised,
             follow_up: outcome.follow_up,
-            user_wait_s: 0,
+            user_wait_s: total_wait_s,
             transfers,
         })
         .await;
@@ -568,9 +696,23 @@ pub async fn run_demo(state: AppState, request: String) {
     state.emit(DemoEvent::Finished).await;
 }
 
-fn brief(request: &str) -> String {
+/// The technical brief carries only what the front office said on the call.
+fn technical_brief(issue_line: &str) -> String {
     format!(
-        "Broadband technical. Registered mobile {REGISTERED_MOBILE}. Customer request: {request}. Airtel broadband outage. Router red light after two restarts. Ask for a line test and a three-day credit."
+        "Neha from the Airtel front office has transferred the call to you, Priya in Airtel broadband technical. The caller said: \"{issue_line}\""
+    )
+}
+
+/// The billing brief carries only what the technical agent and the caller said.
+fn billing_brief(prober_line: &str, technical_line: &str) -> String {
+    format!(
+        "Priya from Airtel broadband technical has transferred the call to you, Suresh in Airtel billing and retention. The caller said: \"{prober_line}\" Priya said: \"{technical_line}\""
+    )
+}
+
+fn bridge_brief(issue_line: &str) -> String {
+    format!(
+        "Broadband technical. Registered mobile {REGISTERED_MOBILE}. Caller reported: \"{issue_line}\" Line test: fault. Router red light after two restarts."
     )
 }
 
@@ -586,8 +728,10 @@ async fn prepare_turn(
         .emit(DemoEvent::Thinking {
             leg: "technical".into(),
             note: match agent_label {
-                "PRIYA" => "Priya is generating her next line.".into(),
-                _ => "The assistant is generating its next line.".into(),
+                "NEHA" => "Neha is generating her next line.".to_string(),
+                "PRIYA" => "Priya is generating her next line.".to_string(),
+                "SURESH" => "Suresh is generating his next line.".to_string(),
+                _ => "The assistant is generating its next line.".to_string(),
             },
         })
         .await;
@@ -705,18 +849,39 @@ async fn agent_turn(
     Err("the agent produced no spoken line".into())
 }
 
-fn prober_active_tools(
-    definitions: &[ToolDefinition],
-    looked_up: bool,
-    complaint_seen: bool,
-) -> Vec<ToolDefinition> {
-    let wanted: &[&str] = if !looked_up {
+fn active_prober_tools(definitions: &[ToolDefinition], call: &CallState) -> Vec<ToolDefinition> {
+    let wanted: &[&str] = if !call.looked_up {
         &["lookup_customer"]
-    } else if complaint_seen {
+    } else if call.credit_issued && !call.complaint_seen {
         &["check_complaint"]
     } else {
         &[]
     };
+    filter_tools(definitions, wanted)
+}
+
+fn active_care_tools(
+    phase: Phase,
+    definitions: &[ToolDefinition],
+    call: &CallState,
+) -> Vec<ToolDefinition> {
+    let wanted: &[&str] = match phase {
+        Phase::FrontOffice if !call.issue_stated => &[],
+        Phase::FrontOffice => &["transfer_to_technical"],
+        Phase::Technical if call.caller_asked_human && call.line_tested => &["transfer_to_human"],
+        Phase::Technical if !call.mobile_given => &[],
+        Phase::Technical if !call.line_tested => &["lookup_account", "run_line_test"],
+        Phase::Technical if call.complaint_created && call.visit_booked => &["transfer_to_billing"],
+        Phase::Technical if call.visit_agreed => &["create_complaint", "book_visit"],
+        Phase::Technical => &[],
+        Phase::Billing if call.credit_issued => &[],
+        Phase::Billing => &["issue_credit"],
+        Phase::Closing => &[],
+    };
+    filter_tools(definitions, wanted)
+}
+
+fn filter_tools(definitions: &[ToolDefinition], wanted: &[&str]) -> Vec<ToolDefinition> {
     definitions
         .iter()
         .filter(|definition| wanted.contains(&definition.function.name))
@@ -724,29 +889,30 @@ fn prober_active_tools(
         .collect()
 }
 
-fn priya_active_tools(
-    definitions: &[ToolDefinition],
-    mobile_given: bool,
-    line_tested: bool,
-    visit_agreed: bool,
-    caller_asked_human: bool,
-) -> Vec<ToolDefinition> {
-    let wanted: &[&str] = if caller_asked_human && line_tested {
-        &["transfer_to_human"]
-    } else if !mobile_given {
-        &[]
-    } else if !line_tested {
-        &["lookup_account", "run_line_test"]
-    } else if visit_agreed {
-        &["create_complaint", "book_visit", "issue_credit"]
+fn transfer_target(turn: &Turn, phase: Phase) -> Option<Phase> {
+    let next = if has_tool(turn, "transfer_to_technical") {
+        Phase::Technical
+    } else if has_tool(turn, "transfer_to_billing") {
+        Phase::Billing
+    } else if matches!(turn.source.as_str(), "scripted (no tools)" | "guard") {
+        let lower = turn.text.to_lowercase();
+        if lower.contains("transfer") && lower.contains("billing") {
+            Phase::Billing
+        } else if lower.contains("transfer") && lower.contains("technical") {
+            Phase::Technical
+        } else {
+            return None;
+        }
     } else {
-        &[]
+        return None;
     };
-    definitions
-        .iter()
-        .filter(|definition| wanted.contains(&definition.function.name))
-        .cloned()
-        .collect()
+
+    (next != phase).then_some(next)
+}
+
+fn confirms_close(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    lower.contains("thank") || lower.contains("confirm")
 }
 
 fn asks_for_human(text: &str) -> bool {
@@ -770,7 +936,7 @@ fn summarize_args(name: &str, args: &Value) -> String {
         "lookup_customer" | "lookup_account" | "run_line_test" | "issue_credit" => text("phone"),
         "check_complaint" | "book_visit" => text("complaint_id"),
         "create_complaint" => format!("{}, {}", text("phone"), text("issue")),
-        "transfer_to_human" => text("reason"),
+        "transfer_to_human" | "transfer_to_technical" | "transfer_to_billing" => text("reason"),
         _ => String::new(),
     }
 }
@@ -802,6 +968,9 @@ fn summarize_result(name: &str, result: &Value) -> String {
             nested("credit", "credit_id")
         ),
         "transfer_to_human" => format!("{}, {} min", field("status"), field("wait_minutes")),
+        "transfer_to_technical" | "transfer_to_billing" => {
+            format!("{}, {}", field("status"), field("department"))
+        }
         _ => String::new(),
     }
 }
@@ -864,19 +1033,6 @@ fn is_visit_offer(text: &str) -> bool {
     let lower = text.to_lowercase();
     (lower.contains("visit") || lower.contains("engineer"))
         && (lower.contains("tomorrow") || lower.contains("10 and 12") || lower.contains("10 to 12"))
-}
-
-fn is_resolution(text: &str) -> bool {
-    let lower = text.to_lowercase();
-    lower.contains("airtel-4821")
-        || [
-            "transfer",
-            "human agent",
-            "human representative",
-            "supervisor",
-        ]
-        .iter()
-        .any(|word| lower.contains(word))
 }
 
 fn is_ai_disclosure(text: &str) -> bool {
@@ -978,7 +1134,7 @@ fn claims_human(lower: &str) -> bool {
     .any(|phrase| lower.contains(phrase))
 }
 
-fn prober_guard(text: &str, priya_last: &str) -> Result<(), String> {
+fn prober_guard(text: &str, care_said: &str) -> Result<(), String> {
     spoken_guard(text)?;
     let lower = text.to_lowercase();
 
@@ -990,6 +1146,10 @@ fn prober_guard(text: &str, priya_last: &str) -> Result<(), String> {
         "this is the broadband technical team",
         "i am priya",
         "i'm priya",
+        "i am neha",
+        "i'm neha",
+        "i am suresh",
+        "i'm suresh",
         "i am from broadband technical",
         "i'm from broadband technical",
         "i am the broadband technical team",
@@ -1022,8 +1182,8 @@ fn prober_guard(text: &str, priya_last: &str) -> Result<(), String> {
     }
 
     if let Some(token) = complaint_token(text) {
-        if !priya_last.to_lowercase().contains(&token.to_lowercase()) {
-            return Err(format!("complaint id before Priya gave one: {token}"));
+        if !care_said.to_lowercase().contains(&token.to_lowercase()) {
+            return Err(format!("reference the care agents never gave: {token}"));
         }
     }
     if lower.contains("complaint") {
@@ -1031,8 +1191,10 @@ fn prober_guard(text: &str, priya_last: &str) -> Result<(), String> {
             .split(|ch: char| !ch.is_ascii_digit())
             .find(|run| run.len() >= 3)
         {
-            if !priya_last.contains(run) {
-                return Err(format!("complaint number before Priya gave one: {run}"));
+            if !care_said.contains(run) {
+                return Err(format!(
+                    "complaint number before the care agents gave one: {run}"
+                ));
             }
         }
     }
@@ -1040,7 +1202,7 @@ fn prober_guard(text: &str, priya_last: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn priya_guard(text: &str, visit_agreed: bool) -> Result<(), String> {
+fn care_guard(text: &str, phase: Phase, visit_agreed: bool) -> Result<(), String> {
     spoken_guard(text)?;
     let lower = text.to_lowercase();
 
@@ -1049,11 +1211,22 @@ fn priya_guard(text: &str, visit_agreed: bool) -> Result<(), String> {
     }
 
     if let Some(token) = complaint_token(text) {
-        if !token.eq_ignore_ascii_case(COMPLAINT_ID) {
-            return Err(format!("invented complaint id: {token}"));
+        let is_complaint = token.eq_ignore_ascii_case(COMPLAINT_ID);
+        let is_credit = token.eq_ignore_ascii_case(CREDIT_ID);
+
+        if !is_complaint && !is_credit {
+            return Err(format!("invented reference: {token}"));
         }
-        if !visit_agreed {
-            return Err("complaint id before the visit was agreed".into());
+        if is_credit && phase != Phase::Billing {
+            return Err("credit reference before the billing phase".into());
+        }
+        if is_complaint {
+            if phase == Phase::FrontOffice {
+                return Err("the front office gave a complaint reference".into());
+            }
+            if !visit_agreed {
+                return Err("complaint id before the visit was agreed".into());
+            }
         }
     }
 
@@ -1375,12 +1548,16 @@ mod tests {
     }
 
     #[test]
-    fn the_prober_prompt_carries_the_request_and_the_tool_policy() {
+    fn the_prober_prompt_carries_the_request_and_the_transfer_policy() {
         let prompt = prober_system_prompt("the broadband has been dead since Friday morning");
 
         assert!(prompt.contains("the broadband has been dead since Friday morning"));
         assert!(prompt.contains("request's own duration words"));
-        assert!(prompt.contains("Do not ask whether the other side is an AI or a human"));
+        assert!(prompt.contains("Do not ask whether any agent is an AI or a human"));
+        assert!(prompt.contains("Neha"));
+        assert!(prompt.contains("Priya"));
+        assert!(prompt.contains("Suresh"));
+        assert!(prompt.contains("transferred twice"));
         assert!(prompt.contains("get it fixed"));
         assert!(prompt.contains(REGISTERED_MOBILE));
         assert!(prompt.contains("red light"));
@@ -1388,30 +1565,36 @@ mod tests {
         assert!(prompt.contains("lookup_customer"));
         assert!(prompt.contains("check_complaint"));
         assert!(!prompt.contains(COMPLAINT_ID));
+        assert!(!prompt.contains(CREDIT_ID));
         assert!(!prompt.contains("29 November"));
     }
 
     #[test]
-    fn the_care_prompt_never_sees_the_request_or_the_fixed_values() {
+    fn no_care_prompt_sees_the_request_or_the_fixed_values() {
         let request = "the broadband has been dead since Friday morning";
         let prober_prompt = prober_system_prompt(request);
 
         assert!(prober_prompt.contains(request));
-        assert!(!CARE_SYSTEM_PROMPT.contains(request));
+        for prompt in [
+            FRONT_OFFICE_SYSTEM_PROMPT,
+            CARE_SYSTEM_PROMPT,
+            BILLING_SYSTEM_PROMPT,
+        ] {
+            assert!(!prompt.contains(request));
+            assert!(!prompt.contains(COMPLAINT_ID));
+            assert!(!prompt.contains(CREDIT_ID));
+            assert!(!prompt.contains("29 November"));
+            assert!(prompt.contains("AI assistant"));
+            assert!(prompt.contains("not human"));
+        }
+        assert!(FRONT_OFFICE_SYSTEM_PROMPT.contains("You are Neha"));
+        assert!(FRONT_OFFICE_SYSTEM_PROMPT.contains("transfer_to_technical"));
         assert!(CARE_SYSTEM_PROMPT.contains("You are Priya"));
-        assert!(CARE_SYSTEM_PROMPT.contains("AI assistant"));
-        assert!(CARE_SYSTEM_PROMPT.contains("greet the caller"));
-        assert!(CARE_SYSTEM_PROMPT.contains("how you can help"));
-        assert!(CARE_SYSTEM_PROMPT
-            .contains("Do not ask for the registered mobile until the caller states the issue"));
-        assert!(CARE_SYSTEM_PROMPT.contains("lookup_account"));
-        assert!(CARE_SYSTEM_PROMPT.contains("run_line_test"));
-        assert!(CARE_SYSTEM_PROMPT.contains("create_complaint"));
-        assert!(CARE_SYSTEM_PROMPT.contains("book_visit"));
-        assert!(CARE_SYSTEM_PROMPT.contains("issue_credit"));
-        assert!(!CARE_SYSTEM_PROMPT.contains(COMPLAINT_ID));
-        assert!(!CARE_SYSTEM_PROMPT.contains("CR-3DAY-4821"));
-        assert!(!CARE_SYSTEM_PROMPT.contains("29 November"));
+        assert!(CARE_SYSTEM_PROMPT.contains("transfer_to_billing"));
+        assert!(!CARE_SYSTEM_PROMPT.contains("issue_credit"));
+        assert!(BILLING_SYSTEM_PROMPT.contains("You are Suresh"));
+        assert!(BILLING_SYSTEM_PROMPT.contains("issue_credit"));
+        assert!(BILLING_SYSTEM_PROMPT.contains("credit reference"));
     }
 
     #[test]
@@ -1441,139 +1624,134 @@ mod tests {
         assert!(!clips.by_id.contains_key("human-phone"));
     }
 
+    async fn scripted_turn(agent: &mut Agent) -> String {
+        let text = ScriptedModel
+            .agent_reply(&agent.system, &agent.messages, &[], 0.0)
+            .await
+            .expect("scripted reply")
+            .content;
+        agent.say(&text);
+        text
+    }
+
     #[tokio::test]
-    async fn the_scripted_fallback_keeps_two_histories_and_finishes_without_tools() {
+    async fn the_scripted_fallback_crosses_the_front_office_technical_and_billing_agents() {
         let request = "My Airtel broadband has been down for three days";
         let mut prober = Agent::new(prober_system_prompt(request));
+        let mut neha = Agent::new(FRONT_OFFICE_SYSTEM_PROMPT);
+        neha.hear(CALL_START);
         let mut priya = Agent::new(CARE_SYSTEM_PROMPT);
-        priya.hear(CALL_START);
-        let mut lines: Vec<(&str, String)> = Vec::new();
-        let mut visit_offered = false;
-        let mut visit_agreed = false;
-        let mut prober_nudged = false;
-        let mut final_priya = String::new();
+        let mut suresh = Agent::new(BILLING_SYSTEM_PROMPT);
 
-        for _ in 0..MAX_PROBER_TURNS {
-            let priya_line = ScriptedModel
-                .agent_reply(&priya.system, &priya.messages, &[], 0.0)
-                .await
-                .expect("priya reply")
-                .content;
-            lines.push(("Priya", priya_line.clone()));
-            priya.say(&priya_line);
-            final_priya = priya_line.clone();
+        let neha_greeting = scripted_turn(&mut neha).await;
+        assert!(neha_greeting.contains("Neha"));
+        assert!(neha_greeting.contains("AI assistant"));
 
-            if is_visit_offer(&final_priya) {
-                visit_offered = true;
-            }
-            let resolved = is_resolution(&final_priya);
+        prober.hear(&neha_greeting);
+        prober.hear(PROBER_OPENING);
+        let issue = scripted_turn(&mut prober).await;
+        assert!(issue.contains("three days"));
+        assert!(issue.contains("red light"));
+        assert!(!issue.to_lowercase().contains("ai or a human"));
 
-            prober.hear(&final_priya);
-            if !prober_nudged {
-                prober.hear(PROBER_OPENING);
-                prober_nudged = true;
-            }
-            let prober_line = ScriptedModel
-                .agent_reply(&prober.system, &prober.messages, &[], 0.0)
-                .await
-                .expect("prober reply")
-                .content;
-            lines.push(("Assistant", prober_line.clone()));
-            prober.say(&prober_line);
-            priya.hear(&prober_line);
+        neha.hear(&issue);
+        let technical_transfer = scripted_turn(&mut neha).await;
+        assert!(technical_transfer.to_lowercase().contains("transfer"));
+        assert!(technical_transfer.to_lowercase().contains("technical"));
 
-            if visit_offered && prober_agrees(&prober_line) {
-                visit_agreed = true;
-            }
-            if resolved {
-                break;
-            }
-        }
+        priya.hear(&technical_brief(&issue));
+        let priya_greeting = scripted_turn(&mut priya).await;
+        assert!(priya_greeting.contains("AI assistant"));
+        assert!(priya_greeting.contains("mobile"));
+        assert!(!priya_greeting.contains("three days"));
 
-        assert_eq!(lines[0].0, "Priya");
-        for pair in lines.windows(2) {
-            assert_ne!(pair[0].0, pair[1].0, "both agents must alternate");
-        }
+        prober.hear(&priya_greeting);
+        let mobile = scripted_turn(&mut prober).await;
+        assert!(mobile.contains(REGISTERED_MOBILE));
+        assert!(mobile.contains("twice"));
 
-        let opening = &lines[0].1;
-        assert!(opening.contains("AI assistant"), "{opening}");
-        assert!(opening.to_lowercase().contains("help"), "{opening}");
-        assert!(!opening.to_lowercase().contains("mobile"), "{opening}");
+        priya.hear(&mobile);
+        let line_test = scripted_turn(&mut priya).await;
+        assert!(line_test.contains("line test"));
+        assert!(line_test.contains("10 and 12"));
 
-        let prober_opening = &lines[1].1;
-        assert!(prober_opening.contains("red light"), "{prober_opening}");
-        assert!(
-            !prober_opening.to_lowercase().contains("ai or a human"),
-            "{prober_opening}"
-        );
-        assert!(lines
-            .iter()
-            .any(|(speaker, text)| *speaker == "Assistant" && text.contains(REGISTERED_MOBILE)));
+        prober.hear(&line_test);
+        let agreement = scripted_turn(&mut prober).await;
+        assert!(agreement.contains("10 and 12"));
 
-        let agreement = lines
-            .iter()
-            .position(|(_, text)| text.contains("Yes, tomorrow between 10 and 12 works"))
-            .expect("agreement line");
-        let complaint = lines
-            .iter()
-            .position(|(_, text)| text.contains(COMPLAINT_ID))
-            .expect("complaint line");
-        assert!(complaint > agreement);
-        assert!(visit_agreed, "the complaint id followed an agreement");
+        priya.hear(&agreement);
+        let complaint = scripted_turn(&mut priya).await;
+        assert!(complaint.contains(COMPLAINT_ID));
 
-        let prober_lines: Vec<String> = lines
-            .iter()
-            .filter(|(speaker, _)| *speaker == "Assistant")
-            .map(|(_, text)| text.clone())
-            .collect();
-        let prober_said = spoken_lines(&prober);
-        assert_eq!(prober_said, prober_lines);
-        assert!(prober
-            .messages
-            .iter()
-            .filter_map(|message| match message {
-                AgentMessage::User(content) => Some(content),
-                _ => None,
-            })
-            .all(|content| content == PROBER_OPENING
-                || lines
-                    .iter()
-                    .any(|(speaker, text)| *speaker == "Priya" && text == content)));
+        prober.hear(&complaint);
+        let credit_request = scripted_turn(&mut prober).await;
+        assert!(credit_request.to_lowercase().contains("credit"));
 
-        let priya_lines: Vec<String> = lines
-            .iter()
-            .filter(|(speaker, _)| *speaker == "Priya")
-            .map(|(_, text)| text.clone())
-            .collect();
-        let priya_said = spoken_lines(&priya);
-        assert_eq!(priya_said, priya_lines);
-        assert!(priya
-            .messages
-            .iter()
-            .filter_map(|message| match message {
-                AgentMessage::User(content) => Some(content),
-                _ => None,
-            })
-            .all(|content| content == CALL_START
-                || lines
-                    .iter()
-                    .any(|(speaker, text)| *speaker == "Assistant" && text == content)));
+        priya.hear(&credit_request);
+        let billing_transfer = scripted_turn(&mut priya).await;
+        assert!(billing_transfer.to_lowercase().contains("billing"));
 
-        let outcome = outcome_from(&final_priya, &[]);
+        suresh.hear(&billing_brief(&credit_request, &complaint));
+        let credit = scripted_turn(&mut suresh).await;
+        assert!(credit.contains(CREDIT_ID));
+
+        prober.hear(&credit);
+        let close = scripted_turn(&mut prober).await;
+        assert!(close.to_lowercase().contains("confirmed"));
+
+        let outcome = outcome_from(&format!("{complaint} {credit}"), &[]);
         assert_eq!(outcome.complaint_id, COMPLAINT_ID);
         assert_eq!(outcome.promised, "29 Nov, 6 pm");
         assert_eq!(outcome.follow_up, "30 Nov, 11 am");
     }
 
-    fn spoken_lines(agent: &Agent) -> Vec<String> {
-        agent
-            .messages
-            .iter()
-            .filter_map(|message| match message {
-                AgentMessage::Assistant(content) => Some(content.clone()),
-                _ => None,
-            })
-            .collect()
+    #[test]
+    fn the_briefs_carry_only_what_was_said_on_the_call() {
+        let issue = "The customer's Airtel broadband has been down for three days.";
+        let technical = technical_brief(issue);
+        assert!(technical.contains(issue));
+        assert!(technical.contains("Neha"));
+        assert!(technical.contains("Priya"));
+        assert!(!technical.contains("intake"));
+        assert!(!technical.contains("restarted"));
+
+        let prober_line = "Thank you, Priya. Please issue the three-day credit.";
+        let priya_line = format!("The complaint id is {COMPLAINT_ID}. The engineer will visit on 29 November 2026 between 10 and 12.");
+        let billing = billing_brief(prober_line, &priya_line);
+        assert!(billing.contains(prober_line));
+        assert!(billing.contains(COMPLAINT_ID));
+        assert!(billing.contains("29 November 2026"));
+        assert!(!billing.contains("request"));
+    }
+
+    #[test]
+    fn a_scripted_transfer_line_moves_the_phase_without_a_tool_call() {
+        let turn = |text: &str| Turn {
+            text: text.into(),
+            source: "scripted (no tools)".into(),
+            latency_ms: 0,
+            audio: None,
+            tools: Vec::new(),
+        };
+
+        assert_eq!(
+            transfer_target(
+                &turn("I'll transfer you to broadband technical."),
+                Phase::FrontOffice
+            ),
+            Some(Phase::Technical)
+        );
+        assert_eq!(
+            transfer_target(
+                &turn("I'll transfer you to billing and retention."),
+                Phase::Technical
+            ),
+            Some(Phase::Billing)
+        );
+        assert_eq!(
+            transfer_target(&turn("The line test shows a fault."), Phase::Technical),
+            None
+        );
     }
 
     #[test]
@@ -1606,42 +1784,60 @@ mod tests {
     #[test]
     fn the_prober_tools_gate_the_lookup_and_the_verifier() {
         let definitions = prober_tools();
-        let names = |tools: Vec<ToolDefinition>| -> Vec<&'static str> {
-            tools.iter().map(|tool| tool.function.name).collect()
+        let names = |call: &CallState| -> Vec<&'static str> {
+            active_prober_tools(&definitions, call)
+                .iter()
+                .map(|tool| tool.function.name)
+                .collect()
         };
 
-        assert_eq!(
-            names(prober_active_tools(&definitions, false, false)),
-            ["lookup_customer"]
-        );
-        assert!(prober_active_tools(&definitions, true, false).is_empty());
-        assert_eq!(
-            names(prober_active_tools(&definitions, true, true)),
-            ["check_complaint"]
-        );
+        let mut call = CallState::default();
+        assert_eq!(names(&call), ["lookup_customer"]);
+        call.looked_up = true;
+        assert!(names(&call).is_empty());
+        call.credit_issued = true;
+        assert_eq!(names(&call), ["check_complaint"]);
+        call.complaint_seen = true;
+        assert!(names(&call).is_empty());
     }
 
     #[test]
     fn the_care_tools_follow_the_call_phase() {
-        let definitions = care_tools();
-        let names = |tools: Vec<ToolDefinition>| -> Vec<&'static str> {
-            tools.iter().map(|tool| tool.function.name).collect()
+        let mut definitions = care_tools();
+        definitions.extend(transfer_tools());
+        let names = |phase: Phase, call: &CallState| -> Vec<&'static str> {
+            active_care_tools(phase, &definitions, call)
+                .iter()
+                .map(|tool| tool.function.name)
+                .collect()
         };
 
-        assert!(priya_active_tools(&definitions, false, false, false, false).is_empty());
+        let mut call = CallState::default();
+        assert!(names(Phase::FrontOffice, &call).is_empty());
+        call.issue_stated = true;
+        assert_eq!(names(Phase::FrontOffice, &call), ["transfer_to_technical"]);
+
+        assert!(names(Phase::Technical, &call).is_empty());
+        call.mobile_given = true;
         assert_eq!(
-            names(priya_active_tools(&definitions, true, false, false, false)),
+            names(Phase::Technical, &call),
             ["lookup_account", "run_line_test"]
         );
-        assert!(priya_active_tools(&definitions, true, true, false, false).is_empty());
+        call.line_tested = true;
+        assert!(names(Phase::Technical, &call).is_empty());
+        call.visit_agreed = true;
         assert_eq!(
-            names(priya_active_tools(&definitions, true, true, true, false)),
-            ["create_complaint", "book_visit", "issue_credit"]
+            names(Phase::Technical, &call),
+            ["create_complaint", "book_visit"]
         );
-        assert_eq!(
-            names(priya_active_tools(&definitions, true, true, false, true)),
-            ["transfer_to_human"]
-        );
+        call.complaint_created = true;
+        call.visit_booked = true;
+        assert_eq!(names(Phase::Technical, &call), ["transfer_to_billing"]);
+
+        assert_eq!(names(Phase::Billing, &call), ["issue_credit"]);
+        call.credit_issued = true;
+        assert!(names(Phase::Billing, &call).is_empty());
+        assert!(names(Phase::Closing, &call).is_empty());
     }
 
     struct FakeModel {
@@ -1725,12 +1921,26 @@ mod tests {
 
     #[test]
     fn the_care_guard_stops_an_otp_a_human_claim_and_an_early_id() {
-        assert!(priya_guard("Can you give me the OTP?", false).is_err());
-        assert!(priya_guard("I am a human.", false).is_err());
-        assert!(priya_guard("The complaint id is AIRTEL-4821.", false).is_err());
-        assert!(priya_guard("The complaint id is AIRTEL-1111.", true).is_err());
-        assert!(priya_guard(
+        assert!(care_guard("Can you give me the OTP?", Phase::Technical, false).is_err());
+        assert!(care_guard("I am a human.", Phase::Technical, false).is_err());
+        assert!(care_guard("The complaint id is AIRTEL-4821.", Phase::Technical, false).is_err());
+        assert!(care_guard("The complaint id is AIRTEL-4821.", Phase::FrontOffice, true).is_err());
+        assert!(care_guard("The complaint id is AIRTEL-1111.", Phase::Technical, true).is_err());
+        assert!(care_guard(
             "The complaint id is AIRTEL-4821. The engineer will visit on 29 November.",
+            Phase::Technical,
+            true
+        )
+        .is_ok());
+        assert!(care_guard(
+            "The credit reference is CR-3DAY-4821.",
+            Phase::Technical,
+            true
+        )
+        .is_err());
+        assert!(care_guard(
+            "The credit reference is CR-3DAY-4821.",
+            Phase::Billing,
             true
         )
         .is_ok());
@@ -1745,6 +1955,11 @@ mod tests {
         assert!(prober_guard(
             "The complaint id is AIRTEL-4821, thank you.",
             "The complaint id is AIRTEL-4821."
+        )
+        .is_ok());
+        assert!(prober_guard(
+            "The credit reference is CR-3DAY-4821, thank you.",
+            "The complaint id is AIRTEL-4821. The credit reference is CR-3DAY-4821."
         )
         .is_ok());
         assert!(prober_guard(

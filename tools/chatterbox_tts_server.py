@@ -39,8 +39,10 @@ LOAD_TIMEOUT_S = 300
 VOICES = {
     "tara": "priya.wav",
     "priya": "priya.wav",
+    "neha": "neha.wav",
     "dan": "prober.wav",
     "prober": "prober.wav",
+    "suresh": "suresh.wav",
 }
 
 logging.basicConfig(
