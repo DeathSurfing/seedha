@@ -35,7 +35,7 @@ async fn main() {
         .init();
 
     let base_url =
-        std::env::var("LLAMA_BASE_URL").unwrap_or_else(|_| "http://127.0.0.1:11434".to_string());
+        std::env::var("LLAMA_BASE_URL").unwrap_or_else(|_| "http://127.0.0.1:11435".to_string());
     let model_hint = std::env::var("LLAMA_MODEL").unwrap_or_default();
 
     let client: Arc<dyn ModelClient> = match LlamaCppClient::connect(&base_url, &model_hint).await {
