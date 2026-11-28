@@ -35,13 +35,13 @@ TAG_RE = re.compile(
 LOAD_TIMEOUT_S = 300
 
 # Both names map to a synthetic reference clip. tara/dan keep the demo's old
-# voice names working.
+# voice names working. The prober clone uses the 22.05 kHz Piper Ryan sample.
 VOICES = {
     "tara": "priya.wav",
     "priya": "priya.wav",
     "neha": "neha.wav",
-    "dan": "prober.wav",
-    "prober": "prober.wav",
+    "dan": "prober-ryan.wav",
+    "prober": "prober-ryan.wav",
     "suresh": "suresh.wav",
 }
 
@@ -54,8 +54,8 @@ log = logging.getLogger("chatterbox-tts")
 
 PORT = int(os.environ.get("CHATTERBOX_PORT", "11500"))
 DEVICE = os.environ.get("CHATTERBOX_DEVICE", "cuda")
-EXAGGERATION = float(os.environ.get("CHATTERBOX_EXAGGERATION", "0.7"))
-CFG_WEIGHT = float(os.environ.get("CHATTERBOX_CFG", "0.3"))
+EXAGGERATION = float(os.environ.get("CHATTERBOX_EXAGGERATION", "0.5"))
+CFG_WEIGHT = float(os.environ.get("CHATTERBOX_CFG", "0.5"))
 
 model = None
 model_error = None
