@@ -75,7 +75,7 @@ const ROOT_OPTIONS: &[(char, &str)] = &[
     ('6', "DTH and TV"),
     ('7', "complaint status"),
     ('8', "change of address"),
-    ('9', "a human"),
+    ('9', "repeat this menu"),
 ];
 const TECHNICAL_OPTIONS: &[(char, &str)] = &[
     ('1', "mobile services"),
@@ -85,9 +85,28 @@ const TECHNICAL_OPTIONS: &[(char, &str)] = &[
     ('5', "new connection status"),
     ('6', "complaint status"),
     ('7', "change of address or plan"),
-    ('8', "a human"),
+    ('8', "service requests"),
     ('9', "repeat this menu"),
 ];
+
+const RETENTION_TOP_TEXT: &str =
+    "For new connections press 1. For existing services press 2. For billing press 3.";
+const RETENTION_TOP_OPTIONS: &[(char, &str)] = &[
+    ('1', "new connections"),
+    ('2', "existing services"),
+    ('3', "billing"),
+];
+const RETENTION_SECOND_TEXT: &str =
+    "For billing press 1. For account changes press 2. To repeat this menu, press 9.";
+const RETENTION_SECOND_OPTIONS: &[(char, &str)] = &[
+    ('1', "billing"),
+    ('2', "account changes"),
+    ('9', "repeat this menu"),
+];
+const CARE_LANGUAGE_TEXT: &str = "For Hindi press 1. For English press 2.";
+const CARE_LANGUAGE_OPTIONS: &[(char, &str)] = &[('1', "Hindi"), ('2', "English")];
+const CARE_SERVICE_TEXT: &str = "For mobile press 1. For broadband press 2. For DTH press 3.";
+const CARE_SERVICE_OPTIONS: &[(char, &str)] = &[('1', "mobile"), ('2', "broadband"), ('3', "DTH")];
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Clip {
@@ -371,12 +390,8 @@ pub async fn run_demo(state: AppState, request: String) {
     prompt(
         &state,
         "retention",
-        "For new connections press 1. For existing services press 2. For billing press 3.",
-        &[
-            ('1', "new connections"),
-            ('2', "existing services"),
-            ('3', "billing"),
-        ],
+        RETENTION_TOP_TEXT,
+        RETENTION_TOP_OPTIONS,
     )
     .await;
     pause(250).await;
@@ -386,36 +401,20 @@ pub async fn run_demo(state: AppState, request: String) {
     prompt(
         &state,
         "retention",
-        "For billing press 1. For account changes press 2. For an agent press 0.",
-        &[
-            ('1', "billing"),
-            ('2', "account changes"),
-            ('0', "an agent"),
-        ],
+        RETENTION_SECOND_TEXT,
+        RETENTION_SECOND_OPTIONS,
     )
     .await;
     pause(250).await;
     scripted_decision(&state, "retention", "1", "billing").await;
     pause(250).await;
 
-    prompt(
-        &state,
-        "care",
-        "For Hindi press 1. For English press 2.",
-        &[('1', "Hindi"), ('2', "English")],
-    )
-    .await;
+    prompt(&state, "care", CARE_LANGUAGE_TEXT, CARE_LANGUAGE_OPTIONS).await;
     pause(250).await;
     scripted_decision(&state, "care", "2", "English").await;
     pause(250).await;
 
-    prompt(
-        &state,
-        "care",
-        "For mobile press 1. For broadband press 2. For DTH press 3.",
-        &[('1', "mobile"), ('2', "broadband"), ('3', "DTH")],
-    )
-    .await;
+    prompt(&state, "care", CARE_SERVICE_TEXT, CARE_SERVICE_OPTIONS).await;
     pause(250).await;
     scripted_decision(&state, "care", "2", "broadband").await;
     pause(250).await;
@@ -1692,6 +1691,58 @@ mod tests {
         assert!(BILLING_SYSTEM_PROMPT.contains("You are Suresh"));
         assert!(BILLING_SYSTEM_PROMPT.contains("issue_credit"));
         assert!(BILLING_SYSTEM_PROMPT.contains("credit reference"));
+    }
+
+    #[test]
+    fn no_menu_offers_a_human_or_an_agent() {
+        fn offers_human(label: &str) -> bool {
+            label.split(|ch: char| !ch.is_alphanumeric()).any(|word| {
+                matches!(
+                    word.to_lowercase().as_str(),
+                    "human" | "agent" | "operator" | "representative"
+                )
+            })
+        }
+
+        let generated = [
+            (RETENTION_TOP_TEXT, RETENTION_TOP_OPTIONS),
+            (RETENTION_SECOND_TEXT, RETENTION_SECOND_OPTIONS),
+            (CARE_LANGUAGE_TEXT, CARE_LANGUAGE_OPTIONS),
+            (CARE_SERVICE_TEXT, CARE_SERVICE_OPTIONS),
+        ];
+        for (text, options) in generated {
+            assert!(!offers_human(text), "menu text offers a human: {text}");
+            for (digit, label) in options {
+                assert!(
+                    !offers_human(label),
+                    "option {digit} offers a human: {label}"
+                );
+            }
+        }
+
+        for (menu, options) in [("root", ROOT_OPTIONS), ("technical", TECHNICAL_OPTIONS)] {
+            let digits: Vec<char> = options.iter().map(|(digit, _)| *digit).collect();
+            assert_eq!(
+                digits,
+                vec!['1', '2', '3', '4', '5', '6', '7', '8', '9'],
+                "{menu}"
+            );
+            for (digit, label) in options {
+                assert!(
+                    !offers_human(label),
+                    "{menu} option {digit} offers a human: {label}"
+                );
+            }
+        }
+
+        let clips = Clips::load();
+        for id in ["ivr-root", "ivr-technical"] {
+            let text = &clips.get(id).text;
+            assert!(!offers_human(text), "{id} offers a human: {text}");
+        }
+        assert_eq!(ROOT_OPTIONS[8].1, "repeat this menu");
+        assert_eq!(TECHNICAL_OPTIONS[7].1, "service requests");
+        assert_eq!(TECHNICAL_OPTIONS[8].1, "repeat this menu");
     }
 
     #[test]
