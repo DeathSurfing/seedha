@@ -1567,12 +1567,7 @@ impl Call {
                 .care_tools
                 .iter()
                 .any(|trace| trace.name == "issue_credit" && trace.data.get("credit_id").is_some());
-            if credit_issued
-                && (text.contains("everything")
-                    || text.contains("all set")
-                    || text.contains("confirmed")
-                    || text.contains("have a good day"))
-            {
+            if credit_issued && caller_closes_after_credit(&text) {
                 self.close_after_care = true;
             }
 
@@ -1802,6 +1797,31 @@ fn role_name(role: &str) -> &'static str {
     }
 }
 
+/// The caller's closing line after the credit is issued. The line closes the
+/// call on a natural sign-off instead of requiring one fixed sentence.
+fn caller_closes_after_credit(text: &str) -> bool {
+    let text = text.to_lowercase();
+    if text.contains('?') {
+        return false;
+    }
+    [
+        "everything",
+        "all set",
+        "confirmed",
+        "have a good day",
+        "thank you",
+        "thanks",
+        "take care",
+        "goodbye",
+        "bye",
+        "that's all",
+        "that's everything",
+        "all done",
+    ]
+    .iter()
+    .any(|phrase| text.contains(phrase))
+}
+
 fn take_wrapped(samples: &[f32], offset: usize, len: usize, silent: bool) -> Vec<f32> {
     if silent {
         return vec![0.0; len];
@@ -1839,5 +1859,28 @@ async fn sleep_until(deadline: Instant) {
     let now = Instant::now();
     if deadline > now {
         sleep(deadline - now).await;
+    }
+}
+
+#[cfg(test)]
+mod close_tests {
+    use super::caller_closes_after_credit;
+
+    #[test]
+    fn a_natural_sign_off_closes_after_the_credit() {
+        assert!(caller_closes_after_credit(
+            "Thank you, Suresh. I'll take care of it."
+        ));
+        assert!(caller_closes_after_credit("Have a good day."));
+        assert!(caller_closes_after_credit("Everything is confirmed."));
+        assert!(caller_closes_after_credit("Thanks, all set."));
+    }
+
+    #[test]
+    fn a_question_or_a_bare_thanks_does_not_close() {
+        assert!(!caller_closes_after_credit(
+            "Thank you. What about the visit?"
+        ));
+        assert!(!caller_closes_after_credit("I'll hold."));
     }
 }

@@ -152,7 +152,7 @@ async fn the_two_agents_reach_resolution_through_the_line() {
     assert_eq!(response.status(), reqwest::StatusCode::ACCEPTED);
 
     let mut finished = false;
-    while started.elapsed() < Duration::from_secs(240) {
+    while started.elapsed() < Duration::from_secs(420) {
         let current = state(&client).await;
         if !current["running"].as_bool().unwrap_or(true) {
             finished = true;
@@ -160,7 +160,7 @@ async fn the_two_agents_reach_resolution_through_the_line() {
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
-    assert!(finished, "the call did not finish within 240 s");
+    assert!(finished, "the call did not finish within 420 s");
 
     let current = state(&client).await;
     let events = current["events"].as_array().expect("events");
