@@ -205,6 +205,7 @@ fn prober_system_prompt(request: &str) -> String {
          Before your first spoken line, call lookup_customer with the registered mobile 98123 45678. The result is the customer's profile, not a script. \
          Your only tool calls are lookup_customer once at the start, and check_complaint once at the end after Priya gives you the complaint ID. Make no other tool calls. \
          Never read tool JSON aloud. \
+         You may add <chuckle> once, in your closing line when you thank Priya. Use no other expression tag. \
          The customer's request, in their own words. It is the situation, not a script. \
          <<<{request}>>> \
          Your first spoken line must ask whether you are speaking with an AI or a human, as a direct question such as 'Am I speaking with an AI or a human?'. \
@@ -732,7 +733,7 @@ async fn play_turn(state: &AppState, speaker: &str, turn: &Turn) {
         .emit(DemoEvent::Speech {
             leg: "technical".into(),
             speaker: speaker.into(),
-            text: turn.text.clone(),
+            text: tts::strip_expression_tags(&turn.text),
             url: turn.audio.as_ref().map(|audio| audio.url.clone()),
             ms,
             source: turn.source.clone(),

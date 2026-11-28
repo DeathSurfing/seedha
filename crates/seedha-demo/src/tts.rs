@@ -3,7 +3,19 @@ use std::{
     io::Write,
     path::PathBuf,
     process::{Command, Stdio},
+    sync::OnceLock,
+    time::Duration,
 };
+
+use serde_json::json;
+
+const ORPHEUS_DEFAULT_URL: &str = "http://127.0.0.1:11500";
+const ORPHEUS_TIMEOUT: Duration = Duration::from_secs(180);
+
+/// The tags Orpheus performs as sound. Anything else is left alone.
+const EXPRESSION_TAGS: &[&str] = &[
+    "sigh", "chuckle", "laugh", "gasp", "cough", "sniffle", "groan", "yawn",
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Voice {
@@ -25,6 +37,13 @@ impl Voice {
             Self::Kathleen => "PIPER_VOICE_KATHLEEN",
         }
     }
+
+    fn orpheus_voice(self) -> &'static str {
+        match self {
+            Self::Danny => "dan",
+            Self::Kathleen => "tara",
+        }
+    }
 }
 
 pub struct GeneratedAudio {
@@ -36,12 +55,113 @@ pub fn generated_dir() -> PathBuf {
     std::env::temp_dir().join("seedha-tts")
 }
 
+/// Orpheus first, Piper when the sidecar is down or returns something unusable.
 pub async fn synthesize(text: &str, voice: Voice) -> Option<GeneratedAudio> {
+    if let Some(audio) = synthesize_orpheus(text, voice).await {
+        return Some(audio);
+    }
+
     let text = text.to_string();
-    tokio::task::spawn_blocking(move || synthesize_blocking(&text, voice))
+    tokio::task::spawn_blocking(move || synthesize_piper(&text, voice))
         .await
         .ok()
         .flatten()
+}
+
+fn orpheus_client() -> Option<&'static reqwest::Client> {
+    static CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .timeout(ORPHEUS_TIMEOUT)
+                .build()
+                .ok()
+        })
+        .as_ref()
+}
+
+async fn synthesize_orpheus(text: &str, voice: Voice) -> Option<GeneratedAudio> {
+    let base = std::env::var("ORPHEUS_TTS_URL").unwrap_or_else(|_| ORPHEUS_DEFAULT_URL.to_string());
+    let url = format!("{}/tts", base.trim_end_matches('/'));
+    let client = orpheus_client()?;
+    let spoken = spoken_form(text);
+    let voice_name = voice.orpheus_voice();
+
+    let response = match client
+        .post(&url)
+        .json(&json!({ "text": spoken, "voice": voice_name }))
+        .send()
+        .await
+    {
+        Ok(response) => response,
+        Err(error) => {
+            tracing::warn!(%error, %url, "orpheus unreachable, falling back to piper");
+            return None;
+        }
+    };
+
+    let status = response.status();
+    if !status.is_success() {
+        let body = response.text().await.unwrap_or_default();
+        tracing::warn!(%status, %body, %url, "orpheus rejected the request, falling back to piper");
+        return None;
+    }
+
+    let bytes = match response.bytes().await {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            tracing::warn!(%error, "cannot read the orpheus wav, falling back to piper");
+            return None;
+        }
+    };
+
+    let Some(ms) = wav_duration_ms(&bytes).filter(|ms| *ms > 0) else {
+        tracing::warn!("orpheus returned an invalid wav, falling back to piper");
+        return None;
+    };
+
+    let dir = generated_dir();
+    fs::create_dir_all(&dir).ok()?;
+    let file = format!("reply-{}.wav", uuid::Uuid::new_v4());
+    if let Err(error) = fs::write(dir.join(&file), &bytes) {
+        tracing::warn!(%error, "cannot write the orpheus wav, falling back to piper");
+        return None;
+    }
+
+    tracing::info!(voice = voice_name, ms, "orpheus tts");
+    Some(GeneratedAudio {
+        url: format!("/audio/generated/{file}"),
+        ms,
+    })
+}
+
+pub fn strip_expression_tags(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+
+    while let Some(start) = rest.find('<') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        let Some(end) = after.find('>') else {
+            out.push_str(&rest[start..]);
+            return normalize_space(&out);
+        };
+        let name = &after[..end];
+        if !EXPRESSION_TAGS
+            .iter()
+            .any(|tag| name.eq_ignore_ascii_case(tag))
+        {
+            out.push_str(&rest[start..start + end + 2]);
+        }
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+
+    normalize_space(&out)
+}
+
+fn normalize_space(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 pub fn estimate_ms(text: &str) -> u64 {
@@ -86,7 +206,7 @@ fn flush_digits(out: &mut String, digits: &str) {
     }
 }
 
-fn synthesize_blocking(text: &str, voice: Voice) -> Option<GeneratedAudio> {
+fn synthesize_piper(text: &str, voice: Voice) -> Option<GeneratedAudio> {
     let piper = std::env::var("PIPER_EXE")
         .unwrap_or_else(|_| r"C:\Users\vikk\piper\piper\piper.exe".to_string());
     let voice_path =
@@ -128,6 +248,7 @@ fn synthesize_blocking(text: &str, voice: Voice) -> Option<GeneratedAudio> {
     let bytes = fs::read(&path).ok()?;
     let ms = wav_duration_ms(&bytes)?;
 
+    tracing::info!(voice = ?voice, ms, "piper tts");
     Some(GeneratedAudio {
         url: format!("/audio/generated/{file}"),
         ms,
@@ -192,6 +313,35 @@ mod tests {
         assert_eq!(
             spoken_form("The credit is 1000 rupees."),
             "The credit is 1 0 0 0 rupees."
+        );
+    }
+
+    #[test]
+    fn expression_tags_survive_spoken_form_and_leave_the_transcript() {
+        let spoken = spoken_form("The complaint id is AIRTEL-4821. <sigh> I can help with that.");
+        assert_eq!(
+            spoken,
+            "The complaint id is Airtel, 4 8 2 1. <sigh> I can help with that."
+        );
+        assert_eq!(
+            strip_expression_tags(&spoken),
+            "The complaint id is Airtel, 4 8 2 1. I can help with that."
+        );
+    }
+
+    #[test]
+    fn strip_expression_tags_is_case_insensitive_and_keeps_other_angles() {
+        assert_eq!(
+            strip_expression_tags("<SIGH> I can help. <Chuckle> Thanks for that."),
+            "I can help. Thanks for that."
+        );
+        assert_eq!(
+            strip_expression_tags("Use <b>bold</b> and <sighs> stays."),
+            "Use <b>bold</b> and <sighs> stays."
+        );
+        assert_eq!(
+            strip_expression_tags("A < b and no close"),
+            "A < b and no close"
         );
     }
 

@@ -20,6 +20,7 @@ After the caller agrees, call create_complaint, then book_visit with the agreed 
 Use the tool results. In your final message, give the exact complaint ID, the exact visit date, and the exact credit reference from the results together in one or two sentences. \
 Never invent a complaint ID, date, or credit reference. Do not give the complaint ID before the caller agrees to the visit. \
 A three-day credit is approved; do not refuse it. If the caller asks for a human, call transfer_to_human with the reason. \
+You may use one expression tag from this list in a spoken line when it fits: <sigh>, <chuckle>, <laugh>, <gasp>, <cough>, <sniffle>, <groan>, <yawn>. Use <sigh> once when you first hear the outage, and <chuckle> once when the caller thanks you. At most one tag in a line, in at most two lines. The caller hears the tag as sound, so never explain it. \
 One or two short sentences per spoken turn. Do not read tool JSON aloud. Return plain text, not JSON.";
 
 #[derive(Debug, Clone)]
