@@ -56,7 +56,7 @@ pub fn prober_tools() -> Vec<ToolDefinition> {
             json!({
                 "phone": {
                     "type": "string",
-                    "description": "Registered mobile number, for example 98123 45678"
+                    "description": "Registered mobile number"
                 }
             }),
             &["phone"],
@@ -67,7 +67,7 @@ pub fn prober_tools() -> Vec<ToolDefinition> {
             json!({
                 "complaint_id": {
                     "type": "string",
-                    "description": "Complaint ID, for example AIRTEL-4821"
+                    "description": "Complaint ID given by the support agent"
                 }
             }),
             &["complaint_id"],
@@ -83,7 +83,7 @@ pub fn care_tools() -> Vec<ToolDefinition> {
             json!({
                 "phone": {
                     "type": "string",
-                    "description": "Registered mobile number, for example 98123 45678"
+                    "description": "Registered mobile number given by the caller"
                 }
             }),
             &["phone"],
@@ -94,7 +94,7 @@ pub fn care_tools() -> Vec<ToolDefinition> {
             json!({
                 "phone": {
                     "type": "string",
-                    "description": "Registered mobile number, for example 98123 45678"
+                    "description": "Registered mobile number given by the caller"
                 }
             }),
             &["phone"],
@@ -105,7 +105,7 @@ pub fn care_tools() -> Vec<ToolDefinition> {
             json!({
                 "phone": {
                     "type": "string",
-                    "description": "Registered mobile number"
+                    "description": "Registered mobile number given by the caller"
                 },
                 "issue": {
                     "type": "string",
@@ -120,15 +120,15 @@ pub fn care_tools() -> Vec<ToolDefinition> {
             json!({
                 "complaint_id": {
                     "type": "string",
-                    "description": "Complaint ID"
+                    "description": "Complaint ID returned by create_complaint"
                 },
                 "date": {
                     "type": "string",
-                    "description": "Visit date, for example 29 November 2026"
+                    "description": "Visit date"
                 },
                 "window": {
                     "type": "string",
-                    "description": "Visit window, for example 10:00-12:00"
+                    "description": "Visit window"
                 }
             }),
             &["complaint_id", "date", "window"],
@@ -139,7 +139,7 @@ pub fn care_tools() -> Vec<ToolDefinition> {
             json!({
                 "phone": {
                     "type": "string",
-                    "description": "Registered mobile number"
+                    "description": "Registered mobile number given by the caller"
                 },
                 "days": {
                     "type": "integer",
