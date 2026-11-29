@@ -6,9 +6,10 @@ use seedha_core::{
     extract_outcome,
     human::HumanDetector,
     parse_menu,
+    scenario::CallPlan,
 };
 use seedha_line_protocol::{
-    AgentRole, ConnectedKind, LineEvent, LineState, Speaker, TurnContext, TurnReason,
+    AgentRole, ConnectedKind, LineEvent, LineState, RoleBrief, Speaker, TurnContext, TurnReason,
 };
 use serde_json::Value;
 use tokio::time::sleep;
@@ -26,10 +27,7 @@ use crate::{
     },
 };
 
-const COMPANY: &str = "Airtel";
 const REGISTERED_MOBILE: &str = "98123 45678";
-const HUMAN_HANDOFF: &str = "HUMAN HANDOFF";
-const FOLLOW_UP: &str = "30 Nov, 11 am";
 const MAX_TURNS: usize = 16;
 const HOLD_CONFIRM_TIMEOUT_MS: u64 = 10_000;
 const GREETING_TIMEOUT_MS: u64 = 60_000;
@@ -103,8 +101,9 @@ struct TransferRequest {
 }
 
 struct OutcomeView {
-    complaint_id: String,
-    promised: String,
+    label: String,
+    reference: String,
+    detail: String,
     follow_up: String,
 }
 
@@ -112,6 +111,7 @@ struct Call {
     app: AppState,
     started: Instant,
     call_id: String,
+    plan: CallPlan,
     machine: ConversationMachine,
     detector: DetectorClient,
     caller: RoleSession,
@@ -122,9 +122,8 @@ struct Call {
     last_state: Option<LineState>,
     transfers: u32,
     total_wait_s: u32,
-    care_role: Option<String>,
-    care_name: String,
-    care_department: String,
+    leg_index: usize,
+    role: Option<RoleBrief>,
     connected: Option<ConnectedKind>,
     hold_ms: u64,
     caller_lines: Vec<String>,
@@ -175,10 +174,13 @@ pub async fn run_call(app: AppState, request: String, call_id: String) {
 }
 
 async fn run(app: &AppState, request: &str, call_id: &str, started: Instant) -> Result<(), String> {
+    let plan = seedha_core::route(request);
     app.emit(UiEvent::Started {
-        company: COMPANY.into(),
+        company: plan.company.clone(),
         issue: request.into(),
         model: app.model_name.clone(),
+        plan: plan.id.as_str().into(),
+        department: plan.department().into(),
     })
     .await;
     sleep(Duration::from_millis(250)).await;
@@ -259,6 +261,7 @@ async fn run(app: &AppState, request: &str, call_id: &str, started: Instant) -> 
         app: app.clone(),
         started,
         call_id: call_id.to_string(),
+        plan: plan.clone(),
         machine: ConversationMachine::new(policy),
         detector,
         caller,
@@ -269,9 +272,8 @@ async fn run(app: &AppState, request: &str, call_id: &str, started: Instant) -> 
         last_state: None,
         transfers: 0,
         total_wait_s: 0,
-        care_role: None,
-        care_name: "Neha".into(),
-        care_department: "Airtel front office".into(),
+        leg_index: 0,
+        role: None,
         connected: None,
         hold_ms: 0,
         caller_lines: Vec::new(),
@@ -295,7 +297,7 @@ async fn run(app: &AppState, request: &str, call_id: &str, started: Instant) -> 
     call.send(
         AgentRole::Caller,
         LineEvent::Request {
-            request: request.to_string(),
+            brief: plan.caller.clone(),
         },
     )?;
     call.publish_state().await;
@@ -603,7 +605,7 @@ impl Call {
     async fn emit_speech(&self, speech: SpeechArgs<'_>) {
         self.app
             .emit(UiEvent::Speech {
-                leg: "technical".into(),
+                leg: "route".into(),
                 speaker: speech.speaker.into(),
                 text: speech.text.into(),
                 url: speech.url,
@@ -617,20 +619,28 @@ impl Call {
     }
 
     async fn precall(&mut self) -> Result<(), String> {
-        for (leg, department, channel, wait) in [
-            ("retention", "Retention", "airtel:retention", 180),
-            ("technical", "Broadband technical", "airtel:bb-tech", 420),
-            ("care", "General care", "airtel:care", 900),
-        ] {
+        for losing in self.plan.losing_legs.clone() {
             self.app
                 .emit(UiEvent::LegOpened {
-                    leg: leg.into(),
-                    department: department.into(),
-                    channel: channel.into(),
-                    expected_wait_s: wait,
+                    leg: losing.leg,
+                    department: losing.department,
+                    channel: losing.channel,
+                    expected_wait_s: losing.wait_s,
                 })
                 .await;
         }
+        self.app
+            .emit(UiEvent::LegOpened {
+                leg: "route".into(),
+                department: self.plan.department().into(),
+                channel: format!(
+                    "{}:{}",
+                    self.plan.company.to_lowercase(),
+                    self.plan.id.as_str()
+                ),
+                expected_wait_s: 11,
+            })
+            .await;
 
         let disclosure = self.clips.get("agent-disclosure").clone();
         let disclosure_ms = if self.app.audio_skipped() {
@@ -674,44 +684,37 @@ impl Call {
         sleep(Duration::from_millis(250)).await;
         self.decision("care", '2', "broadband").await;
 
-        self.play_prompt(
-            "ivr-root",
-            "technical",
-            ROOT_OPTIONS,
-            '5',
-            "broadband and internet",
-        )
-        .await?;
-        self.play_prompt(
-            "ivr-technical",
-            "technical",
-            TECHNICAL_OPTIONS,
-            '2',
-            "broadband technical support",
-        )
-        .await?;
+        for step in self.plan.route.clone() {
+            let options = match step.clip.as_str() {
+                "ivr-root" => ROOT_OPTIONS,
+                "ivr-technical" => TECHNICAL_OPTIONS,
+                _ => &[],
+            };
+            self.play_prompt(&step.clip, "route", options, step.digit, &step.label)
+                .await?;
+        }
 
-        for (leg, seconds, note) in [
-            ("retention", 42, "Recorded message. No human yet."),
-            ("care", 724, "Long queue. No human yet."),
-            ("technical", 11, "Recorded hold music. Waiting for a human."),
-        ] {
+        for losing in &self.plan.losing_legs {
             self.app
                 .emit(UiEvent::Holding {
-                    leg: leg.into(),
-                    seconds,
-                    note: note.into(),
+                    leg: losing.leg.clone(),
+                    seconds: losing.wait_s,
+                    note: "Recorded message. No human yet.".into(),
                 })
                 .await;
         }
+        self.app
+            .emit(UiEvent::Holding {
+                leg: "route".into(),
+                seconds: 11,
+                note: "Recorded hold music. Waiting for a human.".into(),
+            })
+            .await;
 
         self.initial_hold().await?;
-        self.connect_role(
-            "front-office",
-            "Airtel front office",
-            "The call just connected. Greet the caller.",
-        )
-        .await
+        let first = self.plan.legs.first().cloned().ok_or("empty_plan")?;
+        let brief = format!("The call just connected. Greet the caller. {}", first.task);
+        self.connect_role(first, brief).await
     }
 
     async fn prompt(
@@ -745,15 +748,30 @@ impl Call {
     }
 
     async fn decision(&self, leg: &str, digit: char, label: &str) {
+        let (source, assessment) = if leg == "route" {
+            (
+                "system 1",
+                format!(
+                    "System 1 routes {} through {}.",
+                    self.plan.id.label(),
+                    label
+                ),
+            )
+        } else {
+            (
+                "fast path",
+                format!("The route needs {label}; the prompt has ended."),
+            )
+        };
         self.app
             .emit(UiEvent::Decision {
                 leg: leg.into(),
                 action: format!("press {digit}"),
                 digit: Some(digit.to_string()),
-                assessment: format!("The route needs {label}; the prompt has ended."),
+                assessment,
                 plan: vec![format!("press {digit} for {label}")],
                 confidence: 0.95,
-                source: "fast path".into(),
+                source: source.into(),
                 latency_ms: 0,
             })
             .await;
@@ -985,22 +1003,15 @@ impl Call {
         Ok(())
     }
 
-    async fn connect_role(
-        &mut self,
-        role: &str,
-        department: &str,
-        brief: &str,
-    ) -> Result<(), String> {
-        self.care_role = Some(role.to_string());
-        self.care_name = role_name(role).to_string();
-        self.care_department = department.to_string();
+    async fn connect_role(&mut self, role: RoleBrief, brief: String) -> Result<(), String> {
+        self.role = Some(role.clone());
 
         self.app
             .emit(UiEvent::Human {
-                leg: "technical".into(),
-                name: self.care_name.clone(),
-                department: department.into(),
-                text: format!("{} joined the {department} line.", self.care_name),
+                leg: "route".into(),
+                name: role.name.clone(),
+                department: role.department.clone(),
+                text: format!("{} joined the {} line.", role.name, role.department),
             })
             .await;
 
@@ -1015,15 +1026,14 @@ impl Call {
             AgentRole::Care,
             LineEvent::Connect {
                 at_ms: at,
-                role: role.into(),
-                department: department.into(),
-                brief: brief.into(),
+                role: role.clone(),
+                brief,
             },
         )?;
         self.log(LineLog::Connect {
             at_ms: at,
-            role: role.into(),
-            department: department.into(),
+            role: role.key.clone(),
+            department: role.department.clone(),
         })
         .await;
         self.on(MachineEvent::ConnectRequested { at_ms: at }).await;
@@ -1034,7 +1044,7 @@ impl Call {
         let (speech_end, _) = self.play_care_turn(greeting).await?;
         let text = self.last_turn_text.clone();
         let mut detector = HumanDetector::new();
-        let kind = if role == "billing" {
+        let kind = if role.human {
             ConnectedKind::Human
         } else {
             detector
@@ -1050,8 +1060,8 @@ impl Call {
         if kind == ConnectedKind::Ai {
             self.app
                 .emit(UiEvent::Verified {
-                    leg: "technical".into(),
-                    department: department.into(),
+                    leg: "route".into(),
+                    department: role.department.clone(),
                 })
                 .await;
         }
@@ -1322,14 +1332,11 @@ impl Call {
             self.bridged = true;
             self.app
                 .emit(UiEvent::Bridged {
-                    leg: "technical".into(),
+                    leg: "route".into(),
                     phone: REGISTERED_MOBILE.into(),
                     brief: "Line test: fault. The engineer visit is being booked.".into(),
                 })
                 .await;
-        }
-        if name == "issue_credit" {
-            self.close_after_care = false;
         }
     }
 
@@ -1369,7 +1376,11 @@ impl Call {
             None => (None, say.audio_ms),
         };
 
-        let speaker = self.care_name.to_lowercase();
+        let speaker = self
+            .role
+            .as_ref()
+            .map(|role| role.name.to_lowercase())
+            .unwrap_or_else(|| "care".to_string());
         let source = if say.source.is_empty() {
             "generated"
         } else {
@@ -1418,7 +1429,8 @@ impl Call {
         })
         .await;
 
-        let inject = self.barge_in
+        let inject = self.plan.barge_demo
+            && self.barge_in
             && !self.care_barge_done
             && !self.close_after_care
             && samples.is_some()
@@ -1638,7 +1650,8 @@ impl Call {
         })
         .await;
 
-        let inject = self.barge_in
+        let inject = self.plan.barge_demo
+            && self.barge_in
             && !self.caller_barge_done
             && !self.close_after_care
             && say.text.to_lowercase().contains("credit");
@@ -1811,11 +1824,24 @@ impl Call {
                 caller_end = response_end;
             }
 
-            let credit_issued = self
-                .care_tools
+            let outcome_done = self.care_tools.iter().any(|trace| {
+                trace.name == self.plan.outcome.reference_tool
+                    && trace
+                        .data
+                        .get(&self.plan.outcome.reference_key)
+                        .and_then(Value::as_str)
+                        .is_some()
+            });
+            let outcome_reference = self
+                .plan
+                .legs
                 .iter()
-                .any(|trace| trace.name == "issue_credit" && trace.data.get("credit_id").is_some());
-            if credit_issued && caller_closes_after_credit(&text) {
+                .find_map(|leg| leg.facts.get(&self.plan.outcome.reference_key))
+                .cloned();
+            let confirms = outcome_reference
+                .as_deref()
+                .is_some_and(|reference| caller_confirms(&text, reference));
+            if outcome_done && (caller_closes(&text) || confirms) {
                 self.close_after_care = true;
             }
 
@@ -1853,13 +1879,27 @@ impl Call {
         speech_end: u64,
     ) -> Result<(), String> {
         info!(reason = %transfer.reason, "transfer requested by the care role");
-        let (next_role, department, wait_s) = match transfer.department.to_lowercase().as_str() {
-            value if value.contains("billing") => ("billing", "Airtel billing and retention", 90),
-            value if value.contains("technical") => ("technical", "Airtel broadband technical", 30),
-            other => return Err(format!("unknown_transfer_target: {other}")),
+        let next_index = self
+            .plan
+            .legs
+            .iter()
+            .position(|leg| {
+                leg.department.eq_ignore_ascii_case(&transfer.department)
+                    || leg.key.eq_ignore_ascii_case(&transfer.department)
+            })
+            .filter(|index| *index > self.leg_index);
+        let Some(next_index) = next_index else {
+            return Err(format!("unknown_transfer_target: {}", transfer.department));
         };
-        let from = self.care_name.clone();
-        let to = role_name(next_role).to_string();
+        let next = self.plan.legs[next_index].clone();
+        let wait_s = next.wait_s;
+        let from = self
+            .role
+            .as_ref()
+            .map(|role| role.name.clone())
+            .unwrap_or_else(|| "the previous agent".to_string());
+        let to = next.name.clone();
+        self.leg_index = next_index;
         self.transfers += 1;
         self.total_wait_s += wait_s;
         self.hold_ms = u64::from(wait_s) * 1_000;
@@ -1869,7 +1909,7 @@ impl Call {
             .emit(UiEvent::Transfer {
                 from: from.clone(),
                 to: to.clone(),
-                department: department.into(),
+                department: next.department.clone(),
                 wait_s,
                 note: format!("{wait_s} s hold. {to} joins the call."),
                 hold_offset_ms: HOLD_MUSIC_OFFSET_MS,
@@ -1881,7 +1921,7 @@ impl Call {
             at_ms: transfer_at,
             from: from.clone(),
             to: to.clone(),
-            department: department.into(),
+            department: next.department.clone(),
             wait_s,
             hold_start_ms: transfer_at,
             hold_end_ms: transfer_at,
@@ -1890,15 +1930,17 @@ impl Call {
         self.on(MachineEvent::TransferRequested { at_ms: transfer_at })
             .await;
 
-        self.run_hold(wait_s).await?;
+        if wait_s > 0 {
+            self.run_hold(wait_s).await?;
+        }
 
-        let brief = self.transfer_brief(next_role);
-        self.connect_role(next_role, department, &brief).await?;
+        let brief = self.transfer_brief(&next);
+        self.connect_role(next, brief).await?;
         let _ = speech_end;
         Ok(())
     }
 
-    fn transfer_brief(&self, next_role: &str) -> String {
+    fn transfer_brief(&self, next: &RoleBrief) -> String {
         let caller = if self.last_caller_text.is_empty() {
             self.caller_lines.last().cloned().unwrap_or_default()
         } else {
@@ -1909,31 +1951,48 @@ impl Call {
         } else {
             self.last_care_text.clone()
         };
+        let mobile_digits = REGISTERED_MOBILE.replace(' ', "");
         let mobile = self
             .caller_lines
             .iter()
             .rev()
-            .find(|line| digits(line).contains("9812345678"))
+            .find(|line| digits(line).contains(&mobile_digits))
             .cloned()
             .unwrap_or_default();
+        let from = self
+            .role
+            .as_ref()
+            .map(|role| role.name.clone())
+            .unwrap_or_else(|| "the previous agent".to_string());
+        let from_department = self
+            .role
+            .as_ref()
+            .map(|role| role.department.clone())
+            .unwrap_or_default();
 
-        match next_role {
-            "technical" => format!(
-                "Neha from the Airtel front office has transferred the call to you, Priya in Airtel broadband technical. Neha is the agent who transferred the call, not the caller. The caller said: \"{caller}\""
-            ),
-            "billing" => format!(
-                "Priya from Airtel broadband technical has transferred the call to you, Suresh in Airtel billing and retention. Priya is the agent who transferred the call, not the caller. The caller said: \"{caller}\" The caller gave the registered mobile: \"{mobile}\" Priya said: \"{previous}\""
-            ),
-            _ => format!("The call has been transferred to you. The caller said: \"{caller}\""),
+        let mut brief = format!(
+            "{from} from {from_department} has transferred the call to you, {to} in {to_department}. {from} is the agent who transferred the call, not the caller. The caller said: \"{caller}\"",
+            to = next.name,
+            to_department = next.department,
+        );
+        if !previous.is_empty() {
+            brief.push_str(&format!(" {from} said: \"{previous}\""));
         }
+        if !mobile.is_empty() {
+            brief.push_str(&format!(
+                " The caller gave the registered mobile: \"{mobile}\""
+            ));
+        }
+        brief
     }
 
     async fn finish_conversation(&mut self) -> Result<(), String> {
         let outcome = self.outcome();
         self.app
             .emit(UiEvent::Outcome {
-                complaint_id: outcome.complaint_id,
-                promised: outcome.promised,
+                label: outcome.label,
+                reference: outcome.reference,
+                detail: outcome.detail,
                 follow_up: outcome.follow_up,
                 user_wait_s: self.total_wait_s,
                 transfers: self.transfers,
@@ -1973,10 +2032,10 @@ impl Call {
                 text: text.into(),
             });
         }
-        for leg in ["retention", "care"] {
+        for losing in &self.plan.losing_legs {
             self.app
                 .emit(UiEvent::Cancelled {
-                    leg: leg.into(),
+                    leg: losing.leg.clone(),
                     reason: "Another leg reached a verified human first.".into(),
                 })
                 .await;
@@ -1997,37 +2056,42 @@ impl Call {
                 .map(str::to_string)
         };
 
-        let Some(complaint_id) =
-            tool_field("create_complaint", "complaint_id").or(extracted.complaint_id)
-        else {
-            return OutcomeView {
-                complaint_id: HUMAN_HANDOFF.to_string(),
-                promised: "Human agent".to_string(),
-                follow_up: FOLLOW_UP.to_string(),
-            };
-        };
+        let reference = tool_field(
+            &self.plan.outcome.reference_tool,
+            &self.plan.outcome.reference_key,
+        )
+        .or_else(|| extracted.complaint_id.clone())
+        .unwrap_or_else(|| self.plan.outcome.fallback_ref.clone());
 
-        let visit_date = tool_field("book_visit", "date");
-        let promised = match &visit_date {
-            Some(date) => match tool_field("book_visit", "window") {
-                Some(window) => format!("{date}, {window}"),
-                None => date.clone(),
-            },
-            None => extracted
-                .promised_at
-                .map(|date| format!("{}, 6 pm", date_label(date)))
-                .unwrap_or_else(|| "To be confirmed".to_string()),
-        };
-        let follow_up = visit_date
+        let detail = self
+            .plan
+            .outcome
+            .detail_tool
+            .as_deref()
+            .map(|tool| {
+                self.plan
+                    .outcome
+                    .detail_keys
+                    .iter()
+                    .filter_map(|key| tool_field(tool, key))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .filter(|detail| !detail.is_empty())
+            .unwrap_or_else(|| "To be confirmed".to_string());
+
+        let visit_date = tool_field("book_visit", "date")
             .and_then(|date| NaiveDate::parse_from_str(&date, "%d %B %Y").ok())
-            .or(extracted.promised_at)
+            .or(extracted.promised_at);
+        let follow_up = visit_date
             .and_then(|date| date.checked_add_days(Days::new(1)))
             .map(|date| format!("{}, 11 am", date_label(date)))
-            .unwrap_or_else(|| FOLLOW_UP.to_string());
+            .unwrap_or_else(|| self.plan.outcome.follow_up.clone());
 
         OutcomeView {
-            complaint_id,
-            promised,
+            label: self.plan.outcome.label.clone(),
+            reference,
+            detail,
             follow_up,
         }
     }
@@ -2046,16 +2110,8 @@ impl Call {
     }
 }
 
-fn role_name(role: &str) -> &'static str {
-    match role {
-        "technical" => "Priya",
-        "billing" => "Suresh",
-        _ => "Neha",
-    }
-}
-
-/// The caller's closing line after the credit is issued. The line closes the
-/// call on a natural sign-off instead of requiring one fixed sentence.
+/// The caller's closing line after the outcome is confirmed. The line closes
+/// the call on a natural sign-off instead of requiring one fixed sentence.
 fn barge_visit_line(text: &str) -> bool {
     let lower = text.to_lowercase();
     let mentions = lower.contains("visit") || lower.contains("engineer");
@@ -2067,7 +2123,11 @@ fn barge_visit_line(text: &str) -> bool {
     mentions && asks
 }
 
-fn caller_closes_after_credit(text: &str) -> bool {
+fn caller_confirms(text: &str, reference: &str) -> bool {
+    !text.contains('?') && text.to_uppercase().contains(&reference.to_uppercase())
+}
+
+fn caller_closes(text: &str) -> bool {
     let text = text.to_lowercase();
     if text.contains('?') {
         return false;
@@ -2132,23 +2192,32 @@ async fn sleep_until(deadline: Instant) {
 
 #[cfg(test)]
 mod close_tests {
-    use super::caller_closes_after_credit;
+    use super::{caller_closes, caller_confirms};
 
     #[test]
     fn a_natural_sign_off_closes_after_the_credit() {
-        assert!(caller_closes_after_credit(
-            "Thank you, Suresh. I'll take care of it."
-        ));
-        assert!(caller_closes_after_credit("Have a good day."));
-        assert!(caller_closes_after_credit("Everything is confirmed."));
-        assert!(caller_closes_after_credit("Thanks, all set."));
+        assert!(caller_closes("Thank you, Suresh. I'll take care of it."));
+        assert!(caller_closes("Have a good day."));
+        assert!(caller_closes("Everything is confirmed."));
+        assert!(caller_closes("Thanks, all set."));
     }
 
     #[test]
     fn a_question_or_a_bare_thanks_does_not_close() {
-        assert!(!caller_closes_after_credit(
-            "Thank you. What about the visit?"
+        assert!(!caller_closes("Thank you. What about the visit?"));
+        assert!(!caller_closes("I'll hold."));
+    }
+
+    #[test]
+    fn repeating_the_outcome_reference_confirms_the_call() {
+        assert!(caller_confirms(
+            "Order ID: ORDER-5521. Installation date: 2 December 2026.",
+            "ORDER-5521"
         ));
-        assert!(!caller_closes_after_credit("I'll hold."));
+        assert!(!caller_confirms(
+            "Is the order ID ORDER-5521?",
+            "ORDER-5521"
+        ));
+        assert!(!caller_confirms("The order is confirmed.", "ORDER-5521"));
     }
 }

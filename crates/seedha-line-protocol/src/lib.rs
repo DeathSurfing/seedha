@@ -3,6 +3,8 @@
 //! The protocol carries speech, the other side's transcript, line state, and a
 //! turn grant. It has no field for a prompt, a tool, a model, or a future line.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -94,6 +96,73 @@ pub struct TurnContext {
     pub reason: TurnReason,
 }
 
+/// What the caller is allowed to know. The care plan (names, departments,
+/// tools, and the references the far end will produce) is deliberately absent.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CallerBrief {
+    pub request: String,
+    pub company: String,
+    pub goal: String,
+    pub opening: String,
+    pub customer_name: String,
+    pub facts: BTreeMap<String, String>,
+    pub checks: Vec<ReferenceCheck>,
+    pub steps: Vec<String>,
+}
+
+/// A reference the caller may verify after hearing it. Only the FNV-1a hash
+/// travels to the caller, so the caller cannot speak an ID it never heard.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReferenceCheck {
+    pub kind: String,
+    pub hash: u64,
+    pub pair_hash: Option<u64>,
+    pub status: String,
+}
+
+/// The role the line casts for one leg. The line owns the route and the role
+/// choice; the care process acts the role from this brief.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RoleBrief {
+    pub key: String,
+    pub name: String,
+    pub department: String,
+    pub voice: String,
+    pub human: bool,
+    pub persona: String,
+    pub task: String,
+    pub greeting: String,
+    pub tools: Vec<ToolPlan>,
+    pub facts: BTreeMap<String, String>,
+    pub reference_tools: BTreeMap<String, String>,
+    pub transfer_to: Option<String>,
+    /// The hold the line plays before this role joins. The first leg connects
+    /// after the initial queue hold, so its value is ignored there.
+    pub wait_s: u32,
+}
+
+/// One tool the role may use, the gates that must hold before it is offered,
+/// static arguments, and the words that let the line execute the action from a
+/// spoken line when the model omits the tool call.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ToolPlan {
+    pub name: String,
+    pub requires: Vec<ToolGate>,
+    pub args: BTreeMap<String, String>,
+    pub say: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ToolGate {
+    Always,
+    Mobile,
+    Agreement,
+    CallerTurn { min: usize },
+    After { tool: String },
+    CallerSays { words: Vec<String> },
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum LineEvent {
@@ -106,7 +175,7 @@ pub enum LineEvent {
     },
     /// Delivered only to the caller. The care side never receives this event.
     Request {
-        request: String,
+        brief: CallerBrief,
     },
     State {
         at_ms: u64,
@@ -126,8 +195,7 @@ pub enum LineEvent {
     },
     Connect {
         at_ms: u64,
-        role: String,
-        department: String,
+        role: RoleBrief,
         brief: String,
     },
     Transfer {
@@ -223,7 +291,16 @@ mod tests {
                 started_ms: 0,
             },
             LineEvent::Request {
-                request: "the broadband is down".into(),
+                brief: CallerBrief {
+                    request: "the broadband is down".into(),
+                    company: "Airtel".into(),
+                    goal: "get it fixed".into(),
+                    opening: "The broadband is down.".into(),
+                    customer_name: "Ravi Kumar".into(),
+                    facts: BTreeMap::new(),
+                    checks: Vec::new(),
+                    steps: Vec::new(),
+                },
             },
             LineEvent::State {
                 at_ms: 10,
@@ -249,8 +326,21 @@ mod tests {
             },
             LineEvent::Connect {
                 at_ms: 40,
-                role: "technical".into(),
-                department: "broadband technical".into(),
+                role: RoleBrief {
+                    key: "technical".into(),
+                    name: "Priya".into(),
+                    department: "Airtel broadband technical".into(),
+                    voice: "priya".into(),
+                    human: false,
+                    persona: "a broadband technician".into(),
+                    task: "fix the line".into(),
+                    greeting: "Hello.".into(),
+                    tools: Vec::new(),
+                    facts: BTreeMap::new(),
+                    reference_tools: BTreeMap::new(),
+                    transfer_to: None,
+                    wait_s: 0,
+                },
                 brief: "the caller said the line is down".into(),
             },
             LineEvent::Transfer {

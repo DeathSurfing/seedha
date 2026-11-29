@@ -1,16 +1,11 @@
 //! The caller's own deterministic tools. This copy is intentional: the caller
 //! and care agents share no crate except `seedha-line-protocol`.
 
+use std::collections::BTreeMap;
+
+use seedha_line_protocol::ReferenceCheck;
 use serde::Serialize;
 use serde_json::{json, Value};
-
-pub const CUSTOMER_PHONE: &str = "98123 45678";
-
-// FNV-1a 64 of the normalized references. The production source deliberately
-// carries no plaintext care ID; only the hashes of the expected complaint and
-// of the expected complaint/credit pair.
-const COMPLAINT_HASH: u64 = 0x88b0_836d_1f75_a309;
-const PAIR_HASH: u64 = 0x3c48_0105_c759_f82e;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ToolDefinition {
@@ -61,76 +56,93 @@ pub fn prober_tools() -> Vec<ToolDefinition> {
             &["phone"],
         ),
         tool(
-            "check_complaint",
-            "Check a complaint's status and whether a visit is booked. Supply the complaint ID you heard on the call. The result never includes the visit date, the engineer, or a credit reference.",
+            "check_reference",
+            "Confirm a reference you heard on the call. Supply the kind from your brief and the exact reference. For a paired reference, also supply the second reference. The result never reveals a reference you did not supply.",
             json!({
-                "complaint_id": {
+                "kind": {
                     "type": "string",
-                    "description": "Complaint ID you heard on the call"
-                }
-            }),
-            &["complaint_id"],
-        ),
-        tool(
-            "check_credit",
-            "Verify a complaint ID and credit reference you have already heard on the call. Supply both. The result is only a validity confirmation.",
-            json!({
-                "complaint_id": {
-                    "type": "string",
-                    "description": "Complaint ID you heard on the call"
+                    "description": "The kind named in your brief, for example complaint, credit, cancellation, order, or visit"
                 },
-                "credit_id": {
+                "reference": {
                     "type": "string",
-                    "description": "Credit reference you heard on the call"
+                    "description": "The reference you heard on the call"
+                },
+                "paired_with": {
+                    "type": "string",
+                    "description": "The second reference for a paired check, when the brief says the kind is paired"
                 }
             }),
-            &["complaint_id", "credit_id"],
+            &["kind", "reference"],
         ),
     ]
 }
 
-#[derive(Debug, Default, Clone, Copy)]
-pub struct DemoTools;
+#[derive(Debug, Clone, Default)]
+pub struct CallerTools {
+    pub facts: BTreeMap<String, String>,
+    pub checks: Vec<ReferenceCheck>,
+}
 
-impl DemoTools {
+impl CallerTools {
     pub fn call(&self, name: &str, args: Value) -> Result<Value, String> {
         if !args.is_object() {
             return Err(format!("{name}: arguments must be a JSON object"));
         }
         match name {
             "lookup_customer" => {
-                require_customer_phone(&args)?;
-                Ok(customer())
-            }
-            "check_complaint" => {
-                require_complaint(&args)?;
+                let phone = required_str(&args, "phone")?;
+                if normalize_phone(&phone) != normalize_phone(&self.fact("registered_mobile")) {
+                    return Err(format!("no customer found for phone {phone:?}"));
+                }
                 Ok(json!({
-                    "status": "open",
-                    "visit_booked": true,
+                    "name": self.fact("customer_name"),
+                    "phone": self.fact("registered_mobile"),
+                    "plan": self.fact("plan"),
+                    "status": self.fact("status"),
+                    "address": self.fact("address"),
                 }))
             }
-            "check_credit" => {
-                let complaint_id = require_complaint(&args)?;
-                let credit_id = required_str(&args, "credit_id")?;
-                if pair_hash(&complaint_id, &credit_id) == PAIR_HASH {
-                    Ok(json!({ "valid": true }))
+            "check_reference" => {
+                let kind = required_str(&args, "kind")?.to_lowercase();
+                let reference = required_str(&args, "reference")?;
+                let paired = args
+                    .get("paired_with")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty());
+                let Some(check) = self
+                    .checks
+                    .iter()
+                    .find(|check| check.kind.eq_ignore_ascii_case(&kind))
+                else {
+                    return Err(format!("no {kind} reference is expected on this call"));
+                };
+                let valid = match check.pair_hash {
+                    Some(pair) => paired.is_some_and(|paired| {
+                        pair_hash(paired, &reference) == pair
+                            || pair_hash(&reference, paired) == pair
+                    }),
+                    None => reference_hash(&reference) == check.hash,
+                };
+                if valid {
+                    Ok(json!({
+                        "valid": true,
+                        "kind": check.kind,
+                        "status": check.status,
+                    }))
+                } else if check.pair_hash.is_some() {
+                    Err("the two references do not match".into())
                 } else {
-                    Err("the credit reference does not match the complaint".into())
+                    Err("the reference does not match this call".into())
                 }
             }
             other => Err(format!("unknown tool {other:?}")),
         }
     }
-}
 
-fn customer() -> Value {
-    json!({
-        "name": "Ravi Kumar",
-        "phone": CUSTOMER_PHONE,
-        "plan": "Airtel Xstream Fiber 200 Mbps",
-        "status": "active",
-        "address": "Indiranagar, Bengaluru",
-    })
+    fn fact(&self, key: &str) -> String {
+        self.facts.get(key).cloned().unwrap_or_default()
+    }
 }
 
 fn required_str(args: &Value, key: &str) -> Result<String, String> {
@@ -140,24 +152,6 @@ fn required_str(args: &Value, key: &str) -> Result<String, String> {
         .filter(|value| !value.is_empty())
         .map(str::to_string)
         .ok_or_else(|| format!("missing or empty required argument {key:?}"))
-}
-
-fn require_customer_phone(args: &Value) -> Result<(), String> {
-    let phone = required_str(args, "phone")?;
-    if normalize_phone(&phone) == normalize_phone(CUSTOMER_PHONE) {
-        Ok(())
-    } else {
-        Err(format!("no customer found for phone {phone:?}"))
-    }
-}
-
-fn require_complaint(args: &Value) -> Result<String, String> {
-    let complaint_id = required_str(args, "complaint_id")?;
-    if complaint_hash(&complaint_id) == COMPLAINT_HASH {
-        Ok(complaint_id)
-    } else {
-        Err(format!("no complaint found for id {complaint_id:?}"))
-    }
 }
 
 fn normalize_reference(input: &str) -> String {
@@ -177,15 +171,15 @@ fn hash_reference(text: &str) -> u64 {
     hash
 }
 
-fn complaint_hash(complaint_id: &str) -> u64 {
-    hash_reference(&normalize_reference(complaint_id))
+pub fn reference_hash(reference: &str) -> u64 {
+    hash_reference(&normalize_reference(reference))
 }
 
-fn pair_hash(complaint_id: &str, credit_id: &str) -> u64 {
+pub fn pair_hash(first: &str, second: &str) -> u64 {
     hash_reference(&format!(
         "{}|{}",
-        normalize_reference(complaint_id),
-        normalize_reference(credit_id)
+        normalize_reference(first),
+        normalize_reference(second)
     ))
 }
 
@@ -204,63 +198,110 @@ mod tests {
     const DEMO_COMPLAINT: &str = "AIRTEL-4821";
     const DEMO_CREDIT: &str = "CR-3DAY-4821";
 
-    fn call(name: &str, args: Value) -> Result<Value, String> {
-        DemoTools.call(name, args)
+    fn tools() -> CallerTools {
+        CallerTools {
+            facts: [
+                ("customer_name".to_string(), "Ravi Kumar".to_string()),
+                ("registered_mobile".to_string(), "98123 45678".to_string()),
+                (
+                    "plan".to_string(),
+                    "Airtel Xstream Fiber 200 Mbps".to_string(),
+                ),
+                ("status".to_string(), "active".to_string()),
+                ("address".to_string(), "Indiranagar, Bengaluru".to_string()),
+            ]
+            .into_iter()
+            .collect(),
+            checks: vec![
+                ReferenceCheck {
+                    kind: "complaint".into(),
+                    hash: reference_hash(DEMO_COMPLAINT),
+                    pair_hash: None,
+                    status: "open".into(),
+                },
+                ReferenceCheck {
+                    kind: "credit".into(),
+                    hash: reference_hash(DEMO_COMPLAINT),
+                    pair_hash: Some(pair_hash(DEMO_COMPLAINT, DEMO_CREDIT)),
+                    status: "approved".into(),
+                },
+            ],
+        }
     }
 
     #[test]
-    fn the_expected_hashes_match_the_demo_pair() {
-        assert_eq!(complaint_hash(DEMO_COMPLAINT), COMPLAINT_HASH);
-        assert_eq!(pair_hash(DEMO_COMPLAINT, DEMO_CREDIT), PAIR_HASH);
-        assert_eq!(complaint_hash("airtel 4821"), COMPLAINT_HASH);
-        assert_ne!(pair_hash(DEMO_COMPLAINT, "CR-3DAY-0000"), PAIR_HASH);
+    fn the_hashes_match_the_protocol_constants() {
+        assert_eq!(reference_hash(DEMO_COMPLAINT), 0x88b0_836d_1f75_a309);
+        assert_eq!(
+            pair_hash(DEMO_COMPLAINT, DEMO_CREDIT),
+            0x3c48_0105_c759_f82e
+        );
+        assert_eq!(
+            reference_hash("airtel 4821"),
+            reference_hash(DEMO_COMPLAINT)
+        );
     }
 
     #[test]
     fn the_profile_has_no_complaint_or_credit() {
-        let profile = call("lookup_customer", json!({ "phone": "98123 45678" })).unwrap();
+        let profile = tools()
+            .call("lookup_customer", json!({ "phone": "98123 45678" }))
+            .unwrap();
         assert!(profile.get("credit").is_none());
         assert!(profile.get("complaint_id").is_none());
     }
 
     #[test]
-    fn check_complaint_returns_only_status_and_visit_booked() {
-        let result = call("check_complaint", json!({ "complaint_id": DEMO_COMPLAINT })).unwrap();
-        assert_eq!(result, json!({ "status": "open", "visit_booked": true }));
-        assert!(result.get("visit").is_none());
-        assert!(result.get("credit").is_none());
-        assert!(result.get("credit_id").is_none());
-        assert!(result.get("engineer").is_none());
-    }
+    fn a_reference_is_confirmed_only_after_it_was_heard() {
+        let result = tools()
+            .call(
+                "check_reference",
+                json!({ "kind": "complaint", "reference": DEMO_COMPLAINT }),
+            )
+            .unwrap();
+        assert_eq!(result["valid"], true);
 
-    #[test]
-    fn check_complaint_rejects_a_complaint_id_the_caller_did_not_hear() {
-        let error = call("check_complaint", json!({ "complaint_id": "AIRTEL-0000" })).unwrap_err();
+        let error = tools()
+            .call(
+                "check_reference",
+                json!({ "kind": "complaint", "reference": "AIRTEL-0000" }),
+            )
+            .unwrap_err();
         assert!(!error.contains(DEMO_COMPLAINT));
     }
 
     #[test]
-    fn check_credit_refuses_without_the_credit_id() {
-        let error = call("check_credit", json!({ "complaint_id": DEMO_COMPLAINT })).unwrap_err();
-        assert!(error.contains("credit_id") || error.contains("credit reference"));
-        assert!(!error.contains(DEMO_CREDIT));
+    fn a_paired_reference_needs_both_parts() {
+        let error = tools()
+            .call(
+                "check_reference",
+                json!({ "kind": "credit", "reference": DEMO_CREDIT }),
+            )
+            .unwrap_err();
+        assert!(error.contains("do not match"));
+
+        let result = tools()
+            .call(
+                "check_reference",
+                json!({
+                    "kind": "credit",
+                    "reference": DEMO_CREDIT,
+                    "paired_with": DEMO_COMPLAINT,
+                }),
+            )
+            .unwrap();
+        assert_eq!(result["valid"], true);
     }
 
     #[test]
-    fn check_credit_confirms_only_the_pair_the_caller_supplied() {
-        let result = call(
-            "check_credit",
-            json!({ "complaint_id": DEMO_COMPLAINT, "credit_id": DEMO_CREDIT }),
-        )
-        .unwrap();
-        assert_eq!(result, json!({ "valid": true }));
-
-        let error = call(
-            "check_credit",
-            json!({ "complaint_id": DEMO_COMPLAINT, "credit_id": "CR-3DAY-0000" }),
-        )
-        .unwrap_err();
-        assert!(!error.contains(DEMO_CREDIT));
+    fn an_unknown_kind_is_rejected() {
+        let error = tools()
+            .call(
+                "check_reference",
+                json!({ "kind": "order", "reference": "ORDER-5521" }),
+            )
+            .unwrap_err();
+        assert!(error.contains("no order reference"));
     }
 
     #[test]
@@ -278,11 +319,10 @@ mod tests {
             "broadband technical",
             "billing and retention",
             "10 and 12",
-            "10:00-12:00",
             "29 November",
             "CR-3DAY",
             "AIRTEL-",
-            "transfer_to_",
+            "transfer",
         ] {
             assert!(
                 !descriptions.contains(forbidden),

@@ -1,8 +1,7 @@
 # Handover context
 
 Last updated: 29 November 2026, from the Windows PC with the RTX 4080 Super.
-The conversation-state build is on `feat/conversation-state`, based on
-`34fc879`.
+The request-driven build is on `feat/recorded-demo`, based on `1bb7c1b`.
 
 This is the first file to read on the Windows PC. It covers what exists, how
 to run it, what was measured, and what is still open.
@@ -19,6 +18,24 @@ The business is per-call routing, not a cut of a refund. Start with Airtel
 broadband, because the TRAI escalation ladder is public and the pain is
 universal.
 
+## The dynamic call plan
+
+The request is the input to a typed plan. `seedha-core/src/scenario.rs` is the
+System 1 router: a small, local, deterministic classifier that returns one of
+six scenarios. The plan owns the desired outcome, the IVR route, the winning
+department, the ordered care cast, the tools and facts per role, and the
+outcome the line captures. The line executes the plan; the caller gets a
+`CallerBrief` with the customer's goal and hashed reference checks; the care
+process gets a `RoleBrief` per leg with its persona, task, tools, facts, and
+transfer target. The request is no longer just an intake string.
+
+The six scenarios are broadband outage, cancel broadband, new connection,
+billing dispute, complaint status, and engineer visit. The first three take
+different IVR routes and departments. The live gate for each is
+`E2E_SCENARIO=<broadband|cancel|new|billing|status|visit> cargo test -p
+seedha-e2e --test two_agent_e2e -- --ignored --nocapture`; `E2E_EXTERNAL=1`
+drives an already-running Docker stack.
+
 ## Current state
 
 ### The two agents and the line
@@ -29,10 +46,10 @@ The demo is three processes plus the services:
 |---|---|---|
 | `seedha-line` | 8080 | line broker, UI, observer API, DTMF, holds, transfers, state machine |
 | `seedha-caller` | 8091 debug | the AI assistant calling on the customer's behalf |
-| `seedha-care` | 8092 debug | Neha, Priya, and the human Suresh |
+| `seedha-care` | 8092 debug | the role the plan casts for the current leg |
 | `tools/system1/server.py` | 11502 | Silero VAD + YAMNet detector |
 | llama.cpp | 11435 | Docker default `qwen3-4b` (Qwen3-4B-Instruct-2507); local dev `qwen3.5-4b` |
-| Chatterbox | 11500 | the generated voices |
+| TTS | 11500 | TADA-3B-ML on the GPU path; Piper on the CPU path |
 
 The only shared crate is `seedha-line-protocol`, a types-only crate. The
 caller and care each own their prompts, tools, history, model client, and TTS
@@ -42,17 +59,13 @@ the media path, the System 1 detector, the conversation state machine, the
 DTMF, the hold, the transfers, the transcript, and the evidence.
 
 The caller is independent at the prompt and tool level too. Its prompt is
-goal-only: the customer's facts, the intake, and the goal in the customer's
-order (fault fixed, engineer visit, complaint ID, three-day credit reference).
-It has no care name, department, transfer count, visit window, AI/human label,
-or credit order. It learns names and departments from the greeting and AI
-versus human from the line's `TurnContext.connected` plus the greeting.
-`check_complaint` returns status and whether a visit is booked only; it does
-not return the date, window, engineer, or credit. `check_credit` returns
-`{valid:true}` only for the pair the caller supplies. Neither tool reveals a
-reference the caller has not heard. The production tool source stores FNV-1a
-hashes of the expected complaint and complaint/credit pair, not the plaintext
-IDs; the plaintext values exist only in `#[cfg(test)]` tests.
+built from the `CallerBrief`: the customer's facts and goal, with no care name,
+department, transfer count, visit window, AI/human label, or credit order. It
+learns names and departments from the greeting and AI versus human from the
+line's `TurnContext.connected` plus the greeting. `check_reference` confirms a
+reference the caller supplies against the plan's FNV-1a hash; it never reveals
+one. A paired check needs both parts. The plaintext values never appear in the
+caller's source.
 
 The line API is `/line/join` (issued a per-role token), `/line/events` (SSE),
 `/line/say`, `/line/transfer`, `/line/telemetry`, and `/line/leave`. The UI is

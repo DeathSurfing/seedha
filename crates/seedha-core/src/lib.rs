@@ -7,6 +7,7 @@ pub mod leg;
 pub mod menu;
 pub mod outcome;
 pub mod routing;
+pub mod scenario;
 pub mod tools;
 pub mod turn;
 
@@ -32,6 +33,7 @@ pub use leg::{EndReason, LegAction, LegEvent, LegState, LegStateMachine};
 pub use menu::{parse as parse_menu, Menu, MenuItem};
 pub use outcome::{extract_outcome, Outcome};
 pub use routing::{plan_for, EntryPoint, EscalationLevel, IssueKind, RoutePlan};
+pub use scenario::{pair_hash, reference_hash, route, IvrStep, LosingLeg, OutcomePlan, ScenarioId};
 pub use tools::{care_tools, prober_tools, DemoTools, FunctionDefinition, ToolDefinition};
 pub use turn::classify as classify_turn;
 pub use turn::{HandAuthoredLevels, TurnClassifier};

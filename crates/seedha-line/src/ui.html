@@ -560,13 +560,13 @@
 </main>
 
 <section class="result" id="result" aria-hidden="true" inert>
-  <h2 id="result-complaint">AIRTEL-4821</h2>
+  <h2 id="result-complaint">—</h2>
   <div class="result-actions">
     <button id="result-new" class="ghost" type="button">New request</button>
     <button id="result-replay" class="primary" type="button">Replay call</button>
   </div>
   <dl class="result-grid">
-    <div><dt>Visit</dt><dd id="result-engineer">29 Nov</dd></div>
+    <div><dt id="result-detail-label">Result</dt><dd id="result-engineer">—</dd></div>
     <div><dt>Wait</dt><dd id="result-wait">0 min</dd></div>
     <div><dt>Transfers</dt><dd id="result-transfers">0</dd></div>
   </dl>
@@ -591,8 +591,14 @@
   const withToken = (url) => url + (url.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(API_TOKEN);
   const voice = $("voice");
   const holdAudio = $("hold-audio");
-  const SPEAKERS = { agent: "ASSISTANT", neha: "NEHA", priya: "PRIYA", suresh: "SURESH", human: "PRIYA", ivr: "IVR" };
-  const CARE_SPEAKERS = new Set(["human", "neha", "priya", "suresh"]);
+  const SPEAKERS = { agent: "ASSISTANT", neha: "NEHA", priya: "PRIYA", suresh: "SURESH", human: "CARE", ivr: "IVR" };
+  function speakerLabel(speaker) {
+    if (SPEAKERS[speaker]) return SPEAKERS[speaker];
+    return String(speaker || "ivr").toUpperCase();
+  }
+  function isCareSpeaker(speaker) {
+    return speaker !== "agent" && speaker !== "ivr" && speaker !== "system";
+  }
   const LEGS = ["retention", "technical", "care"];
   const KEYPAD_KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
   const DTMF = {
@@ -1103,19 +1109,19 @@ void main() {
   }
 
   function setCaption(speaker, text) {
-    $("caption").dataset.speaker = speaker;
-    $("caption-speaker").textContent = SPEAKERS[speaker] || speaker;
+    $("caption").dataset.speaker = isCareSpeaker(speaker) ? "human" : speaker;
+    $("caption-speaker").textContent = speakerLabel(speaker);
     $("caption-text").textContent = text;
   }
 
   function appendTurn(speaker, text) {
-    const kind = SPEAKERS[speaker] ? speaker : "ivr";
+    const kind = speaker === "agent" ? "agent" : speaker === "ivr" ? "ivr" : "human";
 
     const item = document.createElement("li");
     item.className = "drawer-turn " + kind;
     const who = document.createElement("span");
     who.className = "drawer-who";
-    who.textContent = SPEAKERS[kind];
+    who.textContent = speakerLabel(speaker);
     const said = document.createElement("div");
     said.className = "drawer-said";
     const body = document.createElement("p");
@@ -1310,8 +1316,8 @@ void main() {
     appendTurn(speaker, text, source, latency);
     setCaption(speaker, text, source, latency);
     const side = speaker === "agent" ? "agent" : speaker === "ivr" ? "ivr" : "human";
-    if (CARE_SPEAKERS.has(speaker) && holdLooping) stopHoldAudio();
-    if (CARE_SPEAKERS.has(speaker)) setCareLive(true);
+    if (isCareSpeaker(speaker) && holdLooping) stopHoldAudio();
+    if (isCareSpeaker(speaker)) setCareLive(true);
     setActive(side);
     playLine(url, ms, text);
     clearTimeout(orbLineTimer);
@@ -1354,8 +1360,9 @@ void main() {
   }
 
   function showResult(event) {
-    $("result-complaint").textContent = event.complaint_id;
-    $("result-engineer").textContent = String(event.promised || "").split(",")[0] || "—";
+    $("result-complaint").textContent = event.reference || "—";
+    $("result-detail-label").textContent = event.label || "Result";
+    $("result-engineer").textContent = event.detail || "—";
     $("result-wait").textContent = Number(event.user_wait_s) === 0 ? "0 min" : Math.round(Number(event.user_wait_s) / 60) + " min";
     $("result-transfers").textContent = String(event.transfers);
     const captionTop = document.querySelector(".caption").getBoundingClientRect().top;
@@ -1475,7 +1482,7 @@ void main() {
         break;
 
       case "prompt":
-        if (event.leg !== "technical") break;
+        if (event.leg !== "route" && event.leg !== "technical") break;
         showKeypad();
         setStatus("IVR", "live");
         setActive("ivr");
@@ -1487,13 +1494,13 @@ void main() {
         break;
 
       case "decision":
-        if (event.leg === "technical" && event.digit) pressKey(event.digit);
+        if ((event.leg === "route" || event.leg === "technical") && event.digit) pressKey(event.digit);
         break;
 
       case "holding":
         hideKeypad();
         setActive("ivr");
-        if (event.leg === "technical") startHoldAudio(0, false);
+        if (event.leg === "route" || event.leg === "technical") startHoldAudio(0, false);
         break;
 
       case "human":

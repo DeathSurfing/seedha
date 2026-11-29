@@ -21,29 +21,27 @@ CARE_DEBUG = "care-secret"
 LINE = "http://127.0.0.1:8080"
 
 CALLER_PRIVATE = [
-    "You are an AI assistant phoning Airtel customer care",
+    "You are an AI assistant phoning",
     "Before your first spoken line, call lookup_customer",
     "The customer's request, in their own words",
-    "Call lookup_customer, then state the customer's Airtel broadband",
-    "Goal: get the fault fixed, an engineer visit booked",
+    "Goal: get the fault fixed",
+    "check_reference never reveals a reference",
     "The line-state note tells you whether the far end is an automated assistant or a person.",
-    "check_credit with a complaint ID and credit reference you heard on the call",
 ]
 CARE_PRIVATE = [
-    "You are Neha, an AI assistant at Airtel front office",
-    "You are Priya, an AI assistant at Airtel broadband technical",
-    "You are Suresh, a human agent at Airtel billing and retention",
-    "Your only tool calls are",
-    "The greeting and the credit reference have already been spoken",
-    "The Airtel front office has just transferred the call",
-    "transfer_to_technical",
-    "transfer_to_billing",
-    "transfer_to_human",
+    "You are {name}, an AI assistant at",
+    "Known facts. You may only speak",
+    "Your role's tools are",
+    "The tool list offered in each turn is authoritative",
+    "Never speak a reference before its tool has returned",
     "issue_credit",
     "lookup_account",
     "run_line_test",
     "create_complaint",
     "book_visit",
+    "cancel_service",
+    "create_order",
+    "check_complaint",
 ]
 CONFIG_PRIVATE = [
     "observer-secret-2026",
@@ -281,7 +279,7 @@ def main() -> int:
         text=True,
     )
     add(
-        "caller tools return no credit and refuse check_credit without the ID",
+        "caller tools confirm a reference only after it was heard",
         caller_tests.returncode == 0,
         caller_tests.stderr[-400:] if caller_tests.returncode else "ok",
     )

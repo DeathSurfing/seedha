@@ -8,34 +8,48 @@ human who can actually fix it.
 The promise is not that the queue disappears. It is that you never sit in it,
 and you never get bounced to the wrong desk.
 
-## Status: the conversation-state build
+## Status: the request-driven build
 
-The demo is now two independent agent processes on a real line broker. The
-caller (`seedha-caller`) is the AI assistant phoning on the customer's behalf.
-The care side (`seedha-care`) runs Airtel's three roles: Neha, Priya, and the
-human Suresh. The line broker (`seedha-line`) owns the media path, the System 1
-detector, the state machine, DTMF, hold, transfers, and the transcript. The
-agents share no crate except `seedha-line-protocol`; neither can read the
-other's prompts, tools, history, model output, telemetry, or future lines.
-`cargo tree -p seedha-caller` and `-p seedha-care` show only the protocol
-crate, and the smoke test checks it.
+The demo is two independent agent processes on a real line broker. The caller
+(`seedha-caller`) is the AI assistant phoning on the customer's behalf. The care
+side (`seedha-care`) acts whichever role the line casts for the current leg.
+The line broker (`seedha-line`) owns the media path, the System 1 detector, the
+state machine, DTMF, hold, transfers, and the transcript. The agents share no
+crate except `seedha-line-protocol`; neither can read the other's prompts,
+tools, history, model output, telemetry, or future lines. `cargo tree -p
+seedha-caller` and `-p seedha-care` show only the protocol crate, and the smoke
+test checks it.
 
-The caller is also independent at the prompt and tool level. Its prompt
-contains the customer's facts, the intake, and the goal in the customer's
-order (fault fixed, engineer visit, complaint ID, three-day credit reference).
-It contains no care name, department, transfer count, visit window, AI/human
-label, or credit order. It learns each agent's name and department from the
-greeting, and AI versus human from the line's `TurnContext.connected` and the
-greeting. `check_complaint` returns only status and whether a visit is booked;
-`check_credit` confirms a complaint/credit pair the caller supplies. Neither
-tool reveals a reference the caller has not heard. The production tool source
-stores FNV-1a hashes of the expected references, not the plaintext IDs.
+The request is now the input to a typed call plan, not just an intake string.
+`seedha-core/src/scenario.rs` is the System 1 router: a small, local,
+deterministic classifier that reads the customer's words and returns one
+scenario. The plan carries the desired outcome, the IVR route, the department,
+the ordered cast of care roles, the tools and facts each role may use, and the
+outcome the line must capture. Six scenarios are wired:
+
+| Request | IVR route | Winning department | Outcome |
+|---|---|---|---|
+| Broadband outage | 5, then 2 | broadband technical -> billing | complaint ID, visit, 3-day credit |
+| Cancel broadband | 2, then 1 | retention | cancellation reference, final bill date |
+| New connection | 1, then 1 | new connections | order ID, installation date |
+| Billing dispute | 3, then 1 | billing | credit reference, amount |
+| Complaint status | 7, then 1 | complaint desk | complaint reference, status |
+| Engineer visit | 5, then 2 | broadband technical | visit reference, window |
+
+The line sends the caller a `CallerBrief` with the customer's goal and only
+the customer's own facts; the brief carries FNV-1a hashes of the references the
+caller may verify, never the plaintext IDs. The line sends the care process a
+`RoleBrief` per leg with the persona, task, tools, facts, and transfer target.
+The caller still learns each agent's name and department from the greeting, and
+AI versus human from the line's `TurnContext.connected` and the greeting. It
+contains no care name, department, transfer count, visit window, AI/human label,
+or credit order.
 
 The line serves the UI and the line API on `8080`. The caller and care debug
 endpoints are on `8091` and `8092` with separate tokens. The System 1 detector
-is on `11502`, llama.cpp is on `11435`, and the TTS sidecar is on
-`11500`. The agents are started with only the line URL; no agent URL appears in
-the other's config.
+is on `11502`, llama.cpp is on `11435`, and the TTS sidecar is on `11500`. The
+agents are started with only the line URL; no agent URL appears in the other's
+config.
 
 The detector is the point of the build. The prober is not called after a
 message. The line plays the next agent's greeting, the detector hears the
@@ -165,29 +179,37 @@ the local decision log.
 
 ### The line, the holds, and the transfers
 
-The line plays the caller disclosure, the recorded root IVR, presses **5**
-(broadband and internet) only after the VAD speech end plus the 900 ms IVR gap,
-plays the technical IVR, presses **2** the same way, and reaches the transfer
-queue. The retention and care menus are visual losing legs only.
+The line plays the caller disclosure, then walks the plan's recorded IVR route.
+For the broadband outage that is the root menu, press **5** (broadband and
+internet) after the VAD speech end plus the 900 ms IVR gap, then the technical
+menu, press **2** the same way. A cancellation presses **2** then **1** into the
+retention menu. A new connection presses **1** then **1** into the sales menu. A
+billing dispute presses **3** then **1**. A complaint status check presses **7**
+then **1**. The line reads the menu options from the recorded clip; the plan
+owns only the chosen digit and label. The retention and care menus remain
+visual losing legs.
 
 The initial queue hold plays the recorded hold message and music for its
-natural 11 s. The two transfer holds play the same `hold.wav` from 05:00, after
-the spoken hold message, so the detector hears the music bed. The declared
-waits stay 30 s and 90 s. The detector confirms the music in about 1.2 s; the
-`HOLD` state then runs for the full 30 s or 90 s. The browser hold and the
-far-end tap include the confirmation lead-in before the pill starts, while the
-pill itself measured 30.0 s and 90.0 s. The result card reports the declared
-120 s wait and two transfers.
+natural 11 s. Each transfer hold plays the same `hold.wav` from 05:00, after the
+spoken hold message, so the detector hears the music bed. The broadband plan
+declares 30 s and 90 s; the single-leg plans have no transfer hold. The detector
+confirms the music in about 1.2 s; the `HOLD` state then runs for the declared
+wait. The browser hold and the far-end tap include the confirmation lead-in
+before the pill starts. The result card reports the plan's declared wait and
+transfer count.
 
-Neha and Priya are AI. Suresh is human: the billing model generates his
-greeting, credit line, and goodbye, so there is no scripted Suresh line. The
-line classifies the billing role as human from the transfer, and the AI roles
-from the greeting transcript, not from audio: an AI disclosure
-is a veto, and a name-plus-department greeting with no disclosure reads as a
-person. The caller receives only the line's connected kind and the greeting; it
-is not told who is who in its prompt. Audio alone cannot separate a person from
-a cloned TTS voice, and the docs say so. The same `HumanDetector` is used by
-the production trace path.
+The care cast comes from the plan. The broadband plan casts Neha (front office,
+AI), Priya (broadband technical, AI), and Suresh (billing and retention,
+human). The cancellation plan casts Suresh (retention, human). The new-connection
+plan casts Neha (new connections, AI). The billing-dispute plan casts Suresh
+(billing, human). The complaint-status plan casts Priya (complaint desk, AI).
+The engineer-visit plan casts Priya (broadband technical, AI). A human role is
+forced to `Human`; an AI role is classified from its greeting transcript, not
+from audio: an AI disclosure is a veto, and a name-plus-department greeting
+with no disclosure reads as a person. The caller receives only the line's
+connected kind and the greeting; it is not told who is who in its prompt. Audio
+alone cannot separate a person from a cloned TTS voice, and the docs say so.
+The same `HumanDetector` is used by the production trace path.
 
 ### The negative controls
 
@@ -200,19 +222,22 @@ the production trace path.
   interrupts the caller's credit line. The line stops the speaker, records the
   interrupt, waits 500 ms of silence, and the interrupted agent answers from its
   model. The call continues; the barge is a capability, not a call-ending
-  control.
+  control. The two recorded interruptions are gated to the broadband plan
+  (`barge_demo`), because their audio names a complaint and a visit. The
+  detector-driven barge path itself is unchanged for every plan.
 
 The evidence is in `state-control-a*`, `state-control-b*`, and
 `.audit/model-hillclimb/runs/e2e-barge-both-2.json`.
 
 ### The live runs
 
-The clean 1280x800 call took 346.2 s (5:46) with real holds; the 390x667 call
-took 332.1 s (5:32). Both reached `AIRTEL-4821`, 29 November 2026, 10:00-12:00,
-`CR-3DAY-4821`, 2 transfers, and 120 s. The pill held `HOLD 0:30` and
-`HOLD 1:30` for 30.33 s and 89.95 s at 1280, and 30.25 s and 90.12 s at 390.
-The detector timeline shows 30 000 ms and 90 000 ms HOLD state intervals. Both
-runs have the 11 s initial queue hold (11.09 s and 11.08 s). There are 5 caller
+The original clean 1280x800 broadband call took 346.2 s (5:46) with real holds;
+the 390x667 call took 332.1 s (5:32). Both reached `AIRTEL-4821`, 29 November
+2026, 10:00-12:00, `CR-3DAY-4821`, 2 transfers, and 120 s. The pill held `HOLD
+0:30` and `HOLD 1:30` for 30.33 s and 89.95 s at 1280, and 30.25 s and 90.12 s
+at 390. The detector timeline shows 30 000 ms and 90 000 ms HOLD state
+intervals. Both runs have the 11 s initial queue hold (11.09 s and 11.08 s).
+There are 5 caller
 and 9 far-end speech records and zero overlaps in each run. The realism eval
 scored the 1280 transcript 94/100 and the 390 transcript 96/100. There were
 zero console errors and no horizontal overflow.
@@ -233,28 +258,36 @@ the default `state-390.*` files now hold the clean run used by the smoke.
 
 ### Verification
 
-- `cargo test --workspace` passes. The core has 139 tests; the line 10; the
-  caller 12; the care 14; the protocol 4; the e2e 6 independence tests plus the
+- `cargo test --workspace` passes. The core has 149 tests; the line 10; the
+  caller 14; the care 21; the protocol 4; the e2e 6 independence tests plus the
   ignored live call; the adapters, worker, and API remain green. There are 8
   ignored tests: seven Postgres and the live two-agent e2e.
 - `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all
   -- --check` are clean.
-- The live two-agent e2e passed three times before the hashed tool change
-  (211.1 s, 214.6 s, 211.1 s) and again after it (209.6 s), all with the 0.05
-  hold scale. It runs with the fast model, the TTS sidecar, and the System 1
-  sidecar; it is not part of the default suite.
-- The model-driven GPU barge run passes at gate 100: 228.9 s wall, 1.47 s
-  median TTFA, 6.5 s of generation, 0 fallbacks, 17 model turns, both agents
-  interrupted, both steered replies, 11 states, and 3 holds. The turn records
-  show `gap_ms: 500` and `far_end_speech_end_ms + 500 = at_ms` for both
-  directions. TADA-1B passes at 215.0 s and 2.84 s median TTFA; Indic Parler is
-  332.9 s and 5.97 s.
+- The dynamic live e2e ran on the GPU stack with TADA-3B-ML and qwen3-4b, at
+  `DEMO_HOLD_SCALE=0.05`, `LINE_BARGE_IN=0`. Each row passed the full gate: the
+  plan id, the labelled outcome and reference, the transfer count, the declared
+  wait, the DTMF digits, the care cast, the initial hold, the closed line log,
+  and zero near/far speech overlaps.
+
+  | Scenario | Route | Wait | Outcome | Wall |
+  |---|---|---|---|---|
+  | `broadband_outage` | 5, 2 | 120 s, 2 transfers | `COMPLAINT` / `AIRTEL-4821` | 318.2 s |
+  | `cancel_broadband` | 2, 1 | 0, 0 transfers | `CANCELLATION` / `CANCEL-7788` | 158.3 s |
+  | `new_connection` | 1, 1 | 0, 0 transfers | `ORDER` / `ORDER-5521` | 169.9 s |
+  | `billing_dispute` | 3, 1 | 0, 0 transfers | `CREDIT` / `CREDIT-9911` | 117.6 s |
+  | `complaint_status` | 7, 1 | 0, 0 transfers | `STATUS` / `CMP-3391` | 100.0 s |
+  | `engineer_visit` | 5, 2 | 0, 0 transfers | `VISIT` / `VISIT-2210` | 131.2 s |
+
+  The same broadband gate with `LINE_BARGE_IN=1` passes at 257.9 s with 2
+  interrupts (caller into the care line and far end into the caller line) and
+  2 turns with `gap_ms: 500`. The earlier broadband-only runs (211.1 s, 214.6 s,
+  211.1 s, 209.6 s) remain historical evidence for paths this build preserves.
 - `tools/detection/eval.py` still exits 0: 44/44 segments, turn F1 1.000,
   0 false-early, 0 overlaps, hold start p95 1200 ms, hold end p95 785 ms.
-- The text-only harness, `DEMO_NO_AUDIO=1` and `DEMO_HOLD_SCALE=0`, last scored
-  78/78/64 (median 78) on the goal-only prompt. It is a dev harness: it
-  bypasses the audio and the detector, and the line logs that bypass. The live
-  transcript, not the harness, is the 94/96 evidence.
+- The text-only harness, `DEMO_NO_AUDIO=1` and `DEMO_HOLD_SCALE=0`, is a dev
+  harness: it bypasses the audio and the detector, and the line logs that
+  bypass. The live transcript, not the harness, is the evidence.
 
 ## Run it with Docker
 
@@ -271,8 +304,14 @@ reuse that file. No `.env`, tokens, or secrets are required: every setting has a
 default, and the line injects the observer token into the page.
 `docker compose up --build` forces a rebuild after changing the code.
 
-Open <http://localhost:8080> and press **Connect**. A full call takes about
-5:30 with the real 30 s and 90 s holds.
+Open <http://localhost:8080> and press **Connect**. The request box drives the
+call plan. The sample is the broadband outage; try `cancel my wifi`, `new
+broadband connection`, `billing dispute about an extra charge`, `what is the
+status of my complaint`, or `book an engineer`. A full broadband call takes
+about 5:30 with the real 30 s and 90 s holds; the single-leg plans are shorter.
+The UI shows the route in the keypad, the cast as each role joins, and the
+labelled outcome in the result card. The started event carries the chosen plan
+and department for the observer and the evidence.
 
 ### GPU path
 
@@ -295,7 +334,8 @@ tokenizer is the public `NousResearch/Llama-3.2-1B` mirror in
 The default CPU stack keeps Piper, so the judge path needs no GPU, token, or
 secret. `tools/parler` remains the slower Apache-2.0 fallback; TADA-1B is the
 lighter GPU option (`TADA_MODEL_DIR=/models/tada-1b`). The GPU override enables
-the two-interruption barge demo by default; `LINE_BARGE_IN=0` disables it.
+the two-interruption barge demo by default for the broadband plan;
+`LINE_BARGE_IN=0` disables it.
 
 The GPU weights are not committed. On a fresh checkout:
 
@@ -412,13 +452,17 @@ grants each interrupted agent a turn after 500 ms of silence.
 
 ```powershell
 cargo build -p seedha-line -p seedha-caller -p seedha-care
+$env:E2E_SCENARIO = "cancel"   # broadband | cancel | new | billing | status | visit
 cargo test -p seedha-e2e --test two_agent_e2e -- --ignored --nocapture
 ```
 
 It starts the line on `18080` and the two agents on `18091`/`18092`, drives the
-line's observer API, and asserts the two transfers, the 120 s wait, the
-complaint ID, the credit reference, the closed line log, the holds, and zero
-speech overlaps. It uses the real line protocol; it never calls into an agent.
+line's observer API, and asserts the plan id, the labelled outcome and reference,
+the transfer count, the declared wait, the DTMF digits, the care cast, the
+closed line log, the holds, and zero speech overlaps. It uses the real line
+protocol; it never calls into an agent. To drive an already-running stack
+instead, set `E2E_EXTERNAL=1` (default `http://127.0.0.1:8080`,
+`dev-observer-token`); `E2E_LINE` and `E2E_OBSERVER` override them.
 
 ### Why the agents are independent
 
@@ -429,20 +473,19 @@ The only shared crate is `seedha-line-protocol`, a types-only crate. The
 - The line log uses only `audio`, `transcript`, `dtmf`, `state`, `connect`,
   `turn`, and `interrupt`.
 - Private prompt, config, and intake strings do not appear in the line log or
-  the other side's received transcript. The spoken request and the complaint
-  and credit IDs are excluded.
+  the other side's received transcript. The spoken request and the reference
+  values are excluded.
 - A static scan of the caller's prompt, `tools.rs`, guard, and fallback finds
   no care name, department, transfer count, visit window, AI/human label,
-  `AIRTEL-` prefix, or `CR-3DAY` prefix. The scanner includes `tools.rs`; its
-  production source stores only FNV-1a hashes of the expected complaint and
-  complaint/credit pair. The same scan of the care sources finds no raw intake.
-- `lookup_customer` and `check_complaint` return no credit. `check_complaint`
-  returns only `{"status":"open","visit_booked":true}`; it does not return the
-  date, window, engineer, or credit. `check_credit` refuses without the credit
-  ID and returns only `{valid:true}` for the pair the caller supplied; no tool
-  reveals an ID the caller did not supply.
-- The caller guard validates spoken complaint and credit tokens against
-  `care_said`, not a constant. The scripted fallback has no care names.
+  `AIRTEL-` prefix, or `CR-3DAY` prefix. The production source stores only
+  FNV-1a hashes of the references the caller may check. The same scan of the
+  care sources finds no raw intake.
+- `lookup_customer` returns only the customer profile. `check_reference`
+  confirms a reference the caller supplies, against the plan's hash; it never
+  reveals one. A paired check needs both parts. No tool reveals an ID the caller
+  did not supply.
+- The caller guard validates a spoken reference against `care_said`, not a
+  constant. The scripted fallback has no care names.
 - The caller learns AI versus human only from `TurnContext.connected` and the
   greeting; the prompt names no role.
 - The full matrix is 21/21; the caller test that scans tool descriptions and
@@ -452,7 +495,7 @@ The only shared crate is `seedha-line-protocol`, a types-only crate. The
 - Each agent's established connections go only to the line and its own
   model/TTS; there is no agent-to-agent port.
 - An unknown line event is rejected by the protocol and the line.
-- The call completes with 2 transfers, 2 minutes, and no overlap.
+- The broadband call completes with 2 transfers, 2 minutes, and no overlap.
 
 The caller's model is a transcriber, so a one-character slip (`AIRTTEL-4821`)
 is corrected to a reference the far end actually said; a reference the far end
@@ -513,17 +556,30 @@ starting after the spoken message.
 - The e2e uses a 0.05 hold scale to keep the suite fast; it is not the 30/90
   real-hold evidence. The clean 1280/390 captures use real hold scale 1.0; the
   orb diagnostic uses 0.05 and is labeled as such.
+- The fast decision layer is a typed classifier, not the Layla model. Layla was
+  not found in this repository, the worktrees, or the OpenCode storage, so the
+  intended fast-decision layer is implemented as `seedha-core/src/scenario.rs`:
+  weighted request features return a complete plan. A model-backed router can
+  replace `route` without touching the line or the agents.
+- The six scenarios are a fixed catalogue. A request outside it falls back to
+  the broadband outage plan. Adding a scenario means adding a plan and, when a
+  new capability is needed, a care tool; the model never invents the plan.
+- The care cast is selected from the plan, not generated at runtime. The role
+  prompt is generated from the `RoleBrief`.
+- The single-leg plans may use the account on file without a second mobile
+  challenge; the broadband technical path keeps the mobile challenge.
+- The two recorded barge interruptions are broadband-only because their audio
+  names a complaint and a visit. The detector-driven barge path is unchanged.
 - The WebGL capture harness uses `--use-gl=angle --use-angle=swiftshader`. The
   old `--use-gl=swiftshader` flag loses both contexts in this Chromium. The page
   also removes `data-webgl` and shows the CSS orb core if a context is lost.
 - The result card's bottom offset is measured from the caption's top when the
   outcome arrives; a viewport resize after that does not re-measure it.
-- The caller's close is detected from a natural sign-off after the credit. A
-  caller that never signs off ends at the line's turn budget instead of
-  producing an outcome.
-- If the model is unreachable, the scripted fallback speaks generically and
-  does not exercise `check_complaint` or `check_credit`; it is a safety net,
-  not the verified path.
+- The caller's close is detected from a natural sign-off after the outcome
+  reference. A caller that never signs off ends at the line's turn budget
+  instead of producing an outcome.
+- If the model is unreachable, the scripted fallback follows the plan's gates
+  and speaks the plan's references; it is a safety net, not the verified path.
 - The line log and the other side's transcript are checked; the privileged
   observer state is not part of the leak scan because the UI is allowed to see
   the request and tool telemetry.
@@ -545,6 +601,10 @@ just llama-fast                  # 4B on 11435
 just tts                         # Piper on 11500
 just system1                     # System 1 detector on 11502
 just e2e                         # live two-agent test through the line
+# The same gate for another request shape (broadband | cancel | new | billing | status | visit):
+#   $env:E2E_SCENARIO="cancel"; cargo test -p seedha-e2e --test two_agent_e2e -- --ignored --nocapture
+# Drive an already-running Docker stack:
+#   $env:E2E_EXTERNAL="1"; cargo test -p seedha-e2e --test two_agent_e2e -- --ignored --nocapture
 python tools/independence_smoke.py
 python tools/detection/eval.py --json-out .audit/detection/eval.json
 python tools/detection/hillclimb.py

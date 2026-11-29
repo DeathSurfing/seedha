@@ -1,35 +1,6 @@
-use std::collections::BTreeMap;
+use seedha_line_protocol::CallerBrief;
 
-const REGISTERED_MOBILE: &str = "98123 45678";
-
-const FACTS: &[(&str, &str)] = &[
-    ("registered mobile", REGISTERED_MOBILE),
-    ("issue", "Airtel broadband has been down for three days"),
-    ("symptom", "the router shows a red light"),
-    (
-        "tried",
-        "restarted the router twice, the red light stays on",
-    ),
-    ("ask", "a line test and a credit note for the three days"),
-    (
-        "role",
-        "AI assistant calling on the customer's behalf; not the customer",
-    ),
-];
-
-fn fact_map() -> BTreeMap<String, String> {
-    let mut facts = BTreeMap::new();
-    for (key, value) in FACTS {
-        facts.insert((*key).to_string(), (*value).to_string());
-    }
-    facts.insert(
-        "registered_mobile_digits".into(),
-        REGISTERED_MOBILE.replace(' ', ""),
-    );
-    facts
-}
-
-fn spoken_guard(text: &str) -> Result<(), String> {
+fn spoken_guard(text: &str, brief: &CallerBrief) -> Result<(), String> {
     let lower = text.to_lowercase();
     if lower.contains("<tool_call>") || lower.contains("<function=") {
         return Err("raw tool-call syntax in a spoken line".into());
@@ -42,10 +13,11 @@ fn spoken_guard(text: &str) -> Result<(), String> {
             return Err("agent must not promise an outcome".into());
         }
     }
-    let facts = fact_map();
-    let known_digits: Vec<String> = facts
-        .values()
-        .map(|value| value.chars().filter(char::is_ascii_digit).collect())
+    let known_digits: Vec<String> = brief
+        .facts
+        .iter()
+        .filter(|(key, _)| key.contains("mobile") || key.contains("id"))
+        .map(|(_, value)| value.chars().filter(char::is_ascii_digit).collect())
         .filter(|value: &String| !value.is_empty())
         .collect();
     let mut run = String::new();
@@ -77,29 +49,28 @@ fn claims_human(lower: &str) -> bool {
     .any(|phrase| lower.contains(phrase))
 }
 
-pub fn prober_guard(text: &str, care_said: &str, complaint_id_seen: bool) -> Result<(), String> {
-    spoken_guard(text)?;
+/// The caller guard. It keeps the assistant from acting like the carrier, from
+/// inventing a reference, and from claiming to be a person.
+pub fn prober_guard(text: &str, brief: &CallerBrief, care_said: &str) -> Result<(), String> {
+    spoken_guard(text, brief)?;
     let lower = text.to_lowercase();
-
-    if !complaint_id_seen && lower.contains("credit") {
-        return Err("the caller asked for the credit before the complaint id".into());
-    }
+    let company = brief.company.to_lowercase();
 
     if claims_human(&lower) {
         return Err("the assistant claimed a human".into());
     }
     for phrase in [
-        "i am from airtel support",
-        "i'm from airtel support",
-        "this is airtel support",
-        "i am the airtel support",
-        "i'm the airtel support",
-        "i am a care agent",
-        "i'm a care agent",
-        "this is customer care",
-        "i work for airtel",
+        format!("i am from {company} support"),
+        format!("i'm from {company} support"),
+        format!("this is {company} support"),
+        format!("i work for {company}"),
+        "i am the support".into(),
+        "i'm the support".into(),
+        "i am a care agent".into(),
+        "i'm a care agent".into(),
+        "this is customer care".into(),
     ] {
-        if lower.contains(phrase) {
+        if lower.contains(&phrase) {
             return Err(format!(
                 "the assistant claimed to be the support agent: {phrase}"
             ));
@@ -131,18 +102,6 @@ pub fn prober_guard(text: &str, care_said: &str, complaint_id_seen: bool) -> Res
             return Err(format!("reference the far end never gave: {token}"));
         }
     }
-    if lower.contains("complaint") {
-        if let Some(run) = text
-            .split(|ch: char| !ch.is_ascii_digit())
-            .find(|run| run.len() >= 3)
-        {
-            if !care_said.contains(run) {
-                return Err(format!(
-                    "complaint number before the far end gave one: {run}"
-                ));
-            }
-        }
-    }
     Ok(())
 }
 
@@ -167,51 +126,61 @@ pub(crate) fn reference_token(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use seedha_line_protocol::ReferenceCheck;
+
+    fn brief(company: &str) -> CallerBrief {
+        CallerBrief {
+            request: "cancel my wifi".into(),
+            company: company.into(),
+            goal: "cancel the service".into(),
+            opening: "The customer wants to cancel.".into(),
+            customer_name: "Ravi Kumar".into(),
+            facts: [
+                ("registered_mobile".to_string(), "98123 45678".to_string()),
+                (
+                    "registered_mobile_digits".to_string(),
+                    "9812345678".to_string(),
+                ),
+            ]
+            .into_iter()
+            .collect(),
+            checks: vec![ReferenceCheck {
+                kind: "cancellation".into(),
+                hash: 0,
+                pair_hash: None,
+                status: "confirmed".into(),
+            }],
+            steps: Vec::new(),
+        }
+    }
 
     #[test]
     fn the_caller_guard_rejects_carrier_actions_and_invented_ids() {
+        let brief = brief("Airtel");
+        assert!(prober_guard("I will raise the complaint for you.", &brief, "").is_err());
+        assert!(prober_guard("The reference is 9988776655.", &brief, "").is_err());
+        assert!(prober_guard("The cancellation id is 123456.", &brief, "").is_err());
+        assert!(prober_guard("The mobile is 9812345678.", &brief, "").is_ok());
+        assert!(prober_guard("I am a human.", &brief, "").is_err());
+        assert!(prober_guard("I am from Airtel support.", &brief, "").is_err());
         assert!(prober_guard(
-            "I will raise the complaint for you.",
-            "What is the issue?",
-            false
-        )
-        .is_err());
-        assert!(prober_guard("The reference is 9988776655.", "", false).is_err());
-        assert!(prober_guard("The complaint id is 123456.", "", false).is_err());
-        assert!(prober_guard("The mobile is 9812345678.", "", false).is_ok());
-        assert!(prober_guard("I am a human.", "", false).is_err());
-        assert!(prober_guard("I am from Airtel support.", "", false).is_err());
-        assert!(prober_guard(
-            "The complaint id is AIRTEL-9999.",
-            "Have you restarted?",
-            true
+            "The cancellation id is CANCEL-9999.",
+            &brief,
+            "Have you moved out?"
         )
         .is_err());
         assert!(prober_guard(
-            "The complaint id is AIRTEL-4821, thank you.",
-            "The complaint id is AIRTEL-4821.",
-            true
+            "The cancellation id is CANCEL-7788, thank you.",
+            &brief,
+            "The cancellation id is CANCEL-7788."
         )
         .is_ok());
-        assert!(prober_guard(
-            "The credit reference is CR-3DAY-4821, thank you.",
-            "The complaint id is AIRTEL-4821. The credit reference is CR-3DAY-4821.",
-            true
-        )
-        .is_ok());
-        assert!(prober_guard(
-            "The registered mobile number is 98123 45678.",
-            "Can I have the registered mobile number?",
-            false
-        )
-        .is_ok());
-        assert!(prober_guard("Please give me the three-day credit.", "", false).is_err());
-        assert!(prober_guard(
-            "Please give me the three-day credit.",
-            "The complaint id is AIRTEL-4821.",
-            true
-        )
-        .is_ok());
+    }
+
+    #[test]
+    fn the_support_claim_uses_the_brief_company() {
+        assert!(prober_guard("I work for Acme.", &brief("Acme"), "").is_err());
+        assert!(prober_guard("I work for Acme.", &brief("Airtel"), "").is_ok());
     }
 
     #[test]

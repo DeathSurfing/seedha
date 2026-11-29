@@ -43,7 +43,16 @@ async fn main() {
         .init();
 
     let clips = Clips::load();
-    for id in ["agent-disclosure", "ivr-root", "ivr-technical", "hold"] {
+    for id in [
+        "agent-disclosure",
+        "ivr-root",
+        "ivr-technical",
+        "ivr-retention",
+        "ivr-sales",
+        "ivr-billing",
+        "ivr-complaint",
+        "hold",
+    ] {
         clips.get(id);
     }
 

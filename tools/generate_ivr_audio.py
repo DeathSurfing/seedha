@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 MENUS = {
     "ivr-root": (
-        "Thank you for calling Airtel broadband support. "
+        "Thank you for calling Airtel customer care. "
         "For new connections, press 1. "
         "For existing services, press 2. "
         "For billing and payments, press 3. "
@@ -46,6 +46,29 @@ MENUS = {
         "For complaint status, press 6. "
         "For change of address or plan, press 7. "
         "For service requests, press 8. "
+        "To repeat this menu, press 9."
+    ),
+    "ivr-retention": (
+        "For cancellations, press 1. "
+        "For plan changes, press 2. "
+        "For billing, press 3. "
+        "To repeat this menu, press 9."
+    ),
+    "ivr-sales": (
+        "For a new broadband connection, press 1. "
+        "For new connection status, press 2. "
+        "For a new DTH connection, press 3. "
+        "To repeat this menu, press 9."
+    ),
+    "ivr-billing": (
+        "For a billing dispute, press 1. "
+        "For payment issues, press 2. "
+        "For a duplicate charge, press 3. "
+        "To repeat this menu, press 9."
+    ),
+    "ivr-complaint": (
+        "For complaint status, press 1. "
+        "To escalate a complaint, press 2. "
         "To repeat this menu, press 9."
     ),
 }

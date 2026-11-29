@@ -5,6 +5,7 @@ mod tools;
 mod tts;
 
 use std::{
+    collections::BTreeSet,
     sync::{
         atomic::{AtomicU32, Ordering},
         Arc,
@@ -20,24 +21,25 @@ use axum::{
 };
 use futures_util::StreamExt;
 use seedha_line_protocol::{
-    encode_audio, AgentCommand, AgentRole, LineEvent, Speaker, TurnContext,
+    encode_audio, AgentCommand, AgentRole, LineEvent, RoleBrief, Speaker, ToolGate, ToolPlan,
+    TurnContext,
 };
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use tokio::sync::{mpsc, Mutex};
 use tracing::{info, warn};
 
 use crate::{
-    guard::{care_guard, requires_ai_disclosure, Role},
-    model::{AgentMessage, FunctionCall, ModelClient, ToolCall},
-    prompts::{scripted_greeting, BILLING_GREETING_PROMPT},
-    tools::{care_tools, transfer_tools, DemoTools, ToolDefinition, VISIT_DATE, VISIT_WINDOW},
+    guard::{care_guard, requires_ai_disclosure},
+    model::{AgentMessage, ModelClient, ToolCall},
+    prompts::{greeting_instruction, role_prompt},
+    tools::{definition, DemoTools, ToolDefinition},
     tts::{estimate_ms, strip_expression_tags},
 };
 
-const MAX_TOOL_ROUNDS: usize = 3;
+const MAX_TOOL_ROUNDS: usize = 4;
 const MAX_REPLY_CHARS: usize = 400;
-const REGISTERED_MOBILE: &str = "98123 45678";
+const MAX_TEXT_ACTIONS: usize = 3;
 
 #[tokio::main]
 async fn main() {
@@ -95,24 +97,17 @@ async fn main() {
     let mut runtime = Runtime {
         model,
         line,
-        role: None,
+        brief: None,
         agent: None,
-        state: CareState::default(),
-        caller_lines: Vec::new(),
-        care_lines: Vec::new(),
+        state: RoleState::default(),
         debug,
         interrupts,
     };
 
     while let Some(event) = rx.recv().await {
         match event {
-            LineEvent::Connect {
-                role,
-                department: _,
-                brief,
-                ..
-            } => {
-                if let Err(error) = runtime.connect(&role, &brief).await {
+            LineEvent::Connect { role, brief, .. } => {
+                if let Err(error) = runtime.connect(role, &brief).await {
                     warn!(%error, "care connect failed");
                 }
             }
@@ -325,130 +320,79 @@ impl Agent {
 }
 
 #[derive(Debug, Clone, Default)]
-struct CareState {
-    issue_stated: bool,
-    mobile_given: bool,
-    visit_offered: bool,
-    visit_agreed: bool,
-    line_tested: bool,
-    complaint_created: bool,
-    visit_booked: bool,
-    credit_requested: bool,
-    credit_issued: bool,
-    credit_spoken: bool,
-    billing_greeted: bool,
-    caller_asked_human: bool,
-}
-
-impl Role {
-    fn active_tools(self, state: &CareState) -> Vec<ToolDefinition> {
-        let mut definitions = care_tools();
-        definitions.extend(transfer_tools());
-        let wanted: &[&str] = match self {
-            Role::FrontOffice if state.issue_stated => &["transfer_to_technical"],
-            Role::FrontOffice => &[],
-            Role::Technical if state.caller_asked_human && state.line_tested => {
-                &["transfer_to_human"]
-            }
-            Role::Technical if !state.mobile_given => &[],
-            Role::Technical if !state.line_tested => &["lookup_account", "run_line_test"],
-            Role::Technical
-                if state.complaint_created && state.visit_booked && state.credit_requested =>
-            {
-                &["transfer_to_billing"]
-            }
-            Role::Technical if state.complaint_created && state.visit_booked => &[],
-            Role::Technical if state.visit_agreed => &["create_complaint", "book_visit"],
-            Role::Technical => &[],
-            Role::Billing
-                if state.credit_requested && state.billing_greeted && !state.credit_issued =>
-            {
-                &["issue_credit"]
-            }
-            Role::Billing => &[],
-        };
-        definitions
-            .into_iter()
-            .filter(|definition| wanted.contains(&definition.function.name))
-            .collect()
-    }
-}
-
-fn transfer_is_open(role: Role, state: &CareState) -> bool {
-    role.active_tools(state)
-        .iter()
-        .any(|tool| tool.function.name.starts_with("transfer_to_"))
+struct RoleState {
+    mobile: Option<String>,
+    agreed: bool,
+    offer_made: bool,
+    caller_lines: Vec<String>,
+    done: BTreeSet<String>,
+    spoken_references: BTreeSet<String>,
 }
 
 struct Runtime {
     model: Option<ModelClient>,
     line: LineClient,
-    role: Option<Role>,
+    brief: Option<RoleBrief>,
     agent: Option<Agent>,
-    state: CareState,
-    caller_lines: Vec<String>,
-    care_lines: Vec<String>,
+    state: RoleState,
     debug: Arc<Mutex<DebugState>>,
     interrupts: Arc<AtomicU32>,
 }
 
 impl Runtime {
     fn reset(&mut self) {
-        self.role = None;
+        self.brief = None;
         self.agent = None;
-        self.state = CareState::default();
-        self.caller_lines.clear();
-        self.care_lines.clear();
+        self.state = RoleState::default();
     }
 
-    async fn connect(&mut self, role_key: &str, brief: &str) -> Result<(), String> {
-        let role = Role::from_key(role_key);
-        self.role = Some(role);
-        self.state = CareState::default();
-        self.caller_lines.clear();
-        self.care_lines.clear();
-        let mut agent = Agent::new(role.system().to_string());
-        agent.messages.push(AgentMessage::user(brief));
+    async fn connect(&mut self, brief: RoleBrief, line_brief: &str) -> Result<(), String> {
+        self.brief = Some(brief.clone());
+        self.state = RoleState::default();
+        let mut agent = Agent::new(role_prompt(&brief));
+        agent
+            .messages
+            .push(AgentMessage::user(line_brief.to_string()));
+        agent
+            .messages
+            .push(AgentMessage::user(greeting_instruction(&brief)));
         self.agent = Some(agent);
-        self.debug.lock().await.role = Some(role.key().to_string());
+        self.debug.lock().await.role = Some(brief.key.clone());
+        info!(
+            role = %brief.key,
+            reference_tools = ?brief.reference_tools,
+            tools = ?brief.tools.iter().map(|tool| tool.name.as_str()).collect::<Vec<_>>(),
+            "care role brief"
+        );
 
-        if role == Role::Billing {
-            self.state.credit_requested = true;
-            return self.billing_greeting().await;
-        }
         self.greeting().await
     }
 
     fn hear(&mut self, text: &str) {
-        let Some(role) = self.role else {
+        let Some(brief) = self.brief.clone() else {
             return;
         };
         if let Some(agent) = self.agent.as_mut() {
             agent.messages.push(AgentMessage::user(text));
         }
-        self.caller_lines.push(text.to_string());
+        self.state.caller_lines.push(text.to_string());
+
         let lower = text.to_lowercase();
-        if digits(text).contains("9812345678") {
-            self.state.mobile_given = true;
+        let digits: String = text.chars().filter(char::is_ascii_digit).collect();
+        if let Some(mobile_digits) = brief.facts.get("registered_mobile_digits") {
+            if digits.contains(mobile_digits) {
+                self.state.mobile = brief.facts.get("registered_mobile").cloned();
+            }
         }
-        if lower.contains("human") {
-            self.state.caller_asked_human = true;
-        }
-        if lower.contains("credit") {
-            self.state.credit_requested = true;
-        }
-        if self.state.visit_offered && agrees(&lower) {
-            self.state.visit_agreed = true;
-        }
-        if role == Role::FrontOffice && self.caller_lines.len() == 1 {
-            self.state.issue_stated = true;
+        if self.state.offer_made && agrees(&lower) {
+            self.state.agreed = true;
         }
     }
 
     async fn greeting(&mut self) -> Result<(), String> {
-        let role = self.role.ok_or("no role")?;
+        let brief = self.brief.clone().ok_or("no role")?;
         self.line
-            .thinking(role.name(), &format!("{} checking", role.name()))
+            .thinking(&brief.name, &format!("{} checking", brief.name))
             .await
             .ok();
         let Some(agent) = self.agent.as_ref() else {
@@ -459,7 +403,7 @@ impl Runtime {
                 Ok(reply)
                     if !reply.content.trim().is_empty()
                         && reply.content.chars().count() <= MAX_REPLY_CHARS
-                        && requires_ai_disclosure(&reply.content) =>
+                        && (brief.human || requires_ai_disclosure(&reply.content)) =>
                 {
                     (
                         strip_expression_tags(reply.content.trim()),
@@ -467,45 +411,14 @@ impl Runtime {
                         reply.latency_ms,
                     )
                 }
-                _ => (scripted_greeting(role.key()), "scripted".into(), 0),
+                _ => (brief.greeting.clone(), "scripted".into(), 0),
             },
-            None => (scripted_greeting(role.key()), "scripted".into(), 0),
+            None => (brief.greeting.clone(), "scripted".into(), 0),
         };
         if text.is_empty() {
             return Err("empty greeting".into());
         }
         self.say(&text, true, &source, latency).await
-    }
-
-    async fn billing_greeting(&mut self) -> Result<(), String> {
-        self.line.thinking("SURESH", "Suresh checking").await.ok();
-        let (text, source, latency) = match self.model.as_ref() {
-            Some(model) => match model.agent_reply(BILLING_GREETING_PROMPT, &[], &[]).await {
-                Ok(reply)
-                    if !reply.content.trim().is_empty()
-                        && reply.content.chars().count() <= MAX_REPLY_CHARS =>
-                {
-                    (
-                        strip_expression_tags(reply.content.trim()),
-                        reply.source,
-                        reply.latency_ms,
-                    )
-                }
-                _ => (
-                    "Hi, this is Suresh from billing and retention.".to_string(),
-                    "scripted".to_string(),
-                    0,
-                ),
-            },
-            None => (
-                "Hi, this is Suresh from billing and retention.".to_string(),
-                "scripted".to_string(),
-                0,
-            ),
-        };
-        self.say(&text, true, &source, latency).await?;
-        self.state.billing_greeted = true;
-        Ok(())
     }
 
     async fn say(
@@ -515,8 +428,8 @@ impl Runtime {
         source: &str,
         latency_ms: u32,
     ) -> Result<(), String> {
-        let role = self.role.ok_or("no role")?;
-        let audio = tts::synthesize(text, role.voice()).await;
+        let brief = self.brief.clone().ok_or("no role")?;
+        let audio = tts::synthesize(text, &brief.voice).await;
         let ms = audio
             .as_ref()
             .map(|audio| audio.ms)
@@ -534,12 +447,13 @@ impl Runtime {
         if let Some(agent) = self.agent.as_mut() {
             agent.messages.push(AgentMessage::assistant(text));
         }
-        self.care_lines.push(text.to_string());
-        if text.to_uppercase().contains("CR-3DAY-4821") {
-            self.state.credit_spoken = true;
-        }
-        if offers_visit(text) {
-            self.state.visit_offered = true;
+        let lower = text.to_lowercase();
+        if text.contains('?')
+            || lower.contains("shall i")
+            || lower.contains("would you like")
+            || lower.contains("does that work")
+        {
+            self.state.offer_made = true;
         }
         self.debug.lock().await.last_text = text.to_string();
         self.debug.lock().await.turns += 1;
@@ -547,131 +461,32 @@ impl Runtime {
     }
 
     async fn turn(&mut self, _context: TurnContext) -> Result<(), String> {
-        let role = self.role.ok_or("no role")?;
-        let (text, source, latency, transfer) = self.generate(role).await;
+        let brief = self.brief.clone().ok_or("no role")?;
+        let (text, source, latency, transfer) = self.generate(&brief).await;
         let text = strip_expression_tags(&text);
         self.say(&text, true, &source, latency).await?;
-        if let Some(department) = transfer {
-            self.line
-                .transfer(&department, "the care role completed its handoff")
-                .await?;
+        if let Some((department, reason)) = transfer {
+            self.line.transfer(&department, &reason).await?;
             self.debug.lock().await.last_transfer = Some(department);
         }
         Ok(())
     }
 
-    /// The model speaks the line; the deterministic business action follows from
-    /// what it said. This keeps the prompts in charge of the conversation while
-    /// still executing the complaint, visit, credit, and transfer tools exactly.
-    async fn apply_model_text_tools(&mut self, role: Role, text: &str) -> Option<String> {
-        let lower = text.to_lowercase();
-        let upper = text.to_uppercase();
-        let mut calls: Vec<(&'static str, Value)> = Vec::new();
-        match role {
-            Role::FrontOffice
-                if self.state.issue_stated
-                    && (lower.contains("technical") || lower.contains("hold")) =>
-            {
-                calls.push((
-                    "transfer_to_technical",
-                    json!({"reason": "Broadband down for three days, router red light"}),
-                ));
-            }
-            Role::Technical
-                if self.state.visit_agreed
-                    && !self.state.complaint_created
-                    && upper.contains("AIRTEL-4821") =>
-            {
-                calls.push((
-                    "create_complaint",
-                    json!({
-                        "phone": REGISTERED_MOBILE,
-                        "issue": "Broadband down for three days, router red light"
-                    }),
-                ));
-                if !self.state.visit_booked {
-                    calls.push((
-                        "book_visit",
-                        json!({"date": VISIT_DATE, "window": VISIT_WINDOW}),
-                    ));
-                }
-            }
-            Role::Technical
-                if self.state.credit_requested
-                    && self.state.complaint_created
-                    && self.state.visit_booked
-                    && (lower.contains("billing") || lower.contains("hold")) =>
-            {
-                calls.push((
-                    "transfer_to_billing",
-                    json!({"reason": "Three-day credit for the outage"}),
-                ));
-            }
-            Role::Billing
-                if !self.state.credit_issued
-                    && self.state.credit_requested
-                    && self.state.billing_greeted =>
-            {
-                calls.push((
-                    "issue_credit",
-                    json!({"phone": REGISTERED_MOBILE, "days": 3}),
-                ));
-            }
-            _ => {}
-        }
-        let mut transfer = None;
-        for (name, args) in calls {
-            let call = ToolCall {
-                id: format!("text-{name}"),
-                kind: "function".into(),
-                function: FunctionCall {
-                    name: name.to_string(),
-                    arguments: args.to_string(),
-                },
-            };
-            let (args, result) = execute_tool(&call);
-            self.update_state(name, &result);
-            if let Some(department) = transfer_department(name) {
-                transfer = Some(department.to_string());
-            }
-            self.line
-                .telemetry(
-                    &role.name().to_uppercase(),
-                    name,
-                    &summarize_args(name, &args),
-                    &summarize_result(name, &result),
-                    result.clone(),
-                )
-                .await
-                .ok();
-            self.debug.lock().await.tool_calls += 1;
-            let note = format!("Tool result {name}: {}", summarize_result(name, &result));
-            if let Some(agent) = self.agent.as_mut() {
-                agent.messages.push(AgentMessage::user(note));
-            }
-        }
-        transfer
-    }
-
-    async fn generate(&mut self, role: Role) -> (String, String, u32, Option<String>) {
+    async fn generate(
+        &mut self,
+        brief: &RoleBrief,
+    ) -> (String, String, u32, Option<(String, String)>) {
         self.line
-            .thinking(role.name(), &format!("{} checking", role.name()))
+            .thinking(&brief.name, &format!("{} checking", brief.name))
             .await
             .ok();
         let Some(model) = self.model.clone() else {
-            let text = scripted_turn(
-                role,
-                &self.state,
-                self.caller_lines.last().map(String::as_str),
-            );
-            let transfer = scripted_transfer(role, &self.state);
-            self.advance_scripted(role, &text);
-            return (text, "scripted".into(), 0, transfer);
+            return self.scripted_turn(brief).await;
         };
 
         let mut transfer = None;
         for round in 0..=MAX_TOOL_ROUNDS {
-            let tools = role.active_tools(&self.state);
+            let tools = active_tools(brief, &self.state);
             let Some(agent) = self.agent.as_ref() else {
                 break;
             };
@@ -685,61 +500,49 @@ impl Runtime {
                     break;
                 }
             };
-
             if reply.tool_calls.is_empty() {
                 let text = reply.content.trim().to_string();
                 if text.is_empty() || text.chars().count() > MAX_REPLY_CHARS {
                     break;
                 }
                 if transfer.is_none() {
-                    if let Some(department) = self.apply_model_text_tools(role, &text).await {
-                        transfer = Some(department);
+                    if let Some(action) = self.apply_text_tools(brief, &text).await {
+                        transfer = Some(action);
                     }
                 }
-                if let Err(error) = care_guard(
-                    &text,
-                    role,
-                    self.state.visit_agreed,
-                    self.state.credit_issued,
-                ) {
+                let pending = pending_references(brief, &self.state);
+                if !pending.is_empty() {
+                    info!(pending = ?pending, text = %text, "care reference check");
+                }
+                let missing = pending
+                    .into_iter()
+                    .filter(|(_, value)| !text.to_uppercase().contains(&value.to_uppercase()))
+                    .collect::<Vec<_>>();
+                if !missing.is_empty() && round < MAX_TOOL_ROUNDS {
+                    info!(missing = ?missing, "care reference retry");
+                    if let Some(agent) = self.agent.as_mut() {
+                        agent.messages.push(AgentMessage::assistant(&text));
+                        agent.messages.push(AgentMessage::user(format!(
+                            "The {} tool has returned. Give the exact reference {} now in one short sentence. Do not invent a different value.",
+                            missing[0].0, missing[0].1
+                        )));
+                    }
+                    continue;
+                }
+                if let Err(error) = care_guard(&text, brief, &self.state.done) {
                     if round < MAX_TOOL_ROUNDS {
                         if let Some(agent) = self.agent.as_mut() {
                             agent.messages.push(AgentMessage::assistant(&text));
                             agent.messages.push(AgentMessage::user(format!(
-                                "Your last line was rejected: {error}. Answer again in plain speech, using the tool results, with no tool syntax or invented references."
+                                "Your last line was rejected: {error}. Answer again in plain speech, using only the tool results, with no tool syntax or invented references."
                             )));
                         }
                         continue;
                     }
+                    warn!(%error, text = %text, "care guard rejected the model line");
                     break;
                 }
-                let text = if role == Role::Billing && self.state.credit_issued {
-                    let trimmed = trim_billing_close(&text);
-                    if trimmed.is_empty() {
-                        text
-                    } else {
-                        trimmed
-                    }
-                } else {
-                    text
-                };
-                if role == Role::Billing
-                    && self.state.credit_issued
-                    && !self.state.credit_spoken
-                    && !text.to_uppercase().contains("CR-3DAY-4821")
-                    && round < MAX_TOOL_ROUNDS
-                {
-                    if let Some(agent) = self.agent.as_mut() {
-                        agent.messages.push(AgentMessage::assistant(&text));
-                        agent.messages.push(AgentMessage::user(
-                            "The issue_credit tool has returned. Give the exact credit reference now in one short sentence.",
-                        ));
-                    }
-                    continue;
-                }
-                if transfer.is_none() && transfer_is_open(role, &self.state) {
-                    transfer = infer_transfer(role, &text);
-                }
+                mark_spoken(brief, &mut self.state, &text);
                 return (text, reply.source, reply.latency_ms, transfer);
             }
 
@@ -747,30 +550,57 @@ impl Runtime {
                 break;
             }
 
-            let Some(agent) = self.agent.as_mut() else {
-                break;
-            };
-            agent.messages.push(AgentMessage::AssistantToolCalls {
-                content: reply.content.trim().to_string(),
-                calls: reply.tool_calls.clone(),
-            });
-            for call in &reply.tool_calls {
-                let (args, result) = execute_tool(call);
-                self.update_state(&call.function.name, &result);
-                if let Some(department) = transfer_department(&call.function.name) {
-                    transfer = Some(department.to_string());
+            let calls = reply.tool_calls.clone();
+            if let Some(agent) = self.agent.as_mut() {
+                agent.messages.push(AgentMessage::AssistantToolCalls {
+                    content: reply.content.trim().to_string(),
+                    calls: calls.clone(),
+                });
+            }
+            for call in &calls {
+                let Some(plan) = brief
+                    .tools
+                    .iter()
+                    .find(|plan| plan.name == call.function.name)
+                else {
+                    if let Some(agent) = self.agent.as_mut() {
+                        push_tool_error(agent, call, "that tool is not part of this role");
+                    }
+                    continue;
+                };
+                if !gates_met(plan, &self.state) || self.state.done.contains(&plan.name) {
+                    if let Some(agent) = self.agent.as_mut() {
+                        push_tool_error(agent, call, "that tool is not available yet");
+                    }
+                    continue;
                 }
+                let (args, result) = self.execute_planned(brief, plan).await;
+                info!(tool = %plan.name, result = %summarize_result(&plan.name, &result), "care model tool");
                 self.line
                     .telemetry(
-                        &role.name().to_uppercase(),
-                        &call.function.name,
-                        &summarize_args(&call.function.name, &args),
-                        &summarize_result(&call.function.name, &result),
+                        &brief.name.to_uppercase(),
+                        &plan.name,
+                        &summarize_args(&plan.name, &args),
+                        &summarize_result(&plan.name, &result),
                         result.clone(),
                     )
                     .await
                     .ok();
                 self.debug.lock().await.tool_calls += 1;
+                if plan.name == "transfer" && result.get("error").is_none() {
+                    transfer = Some((
+                        result
+                            .get("department")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string(),
+                        result
+                            .get("reason")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string(),
+                    ));
+                }
                 if let Some(agent) = self.agent.as_mut() {
                     agent.messages.push(AgentMessage::Tool {
                         tool_call_id: call.id.clone(),
@@ -781,144 +611,282 @@ impl Runtime {
             }
         }
 
+        if let Some((fact, value)) = pending_references(brief, &self.state).first().cloned() {
+            mark_spoken(brief, &mut self.state, &value);
+            return (
+                reference_fallback(&fact, &value),
+                "scripted".into(),
+                0,
+                transfer,
+            );
+        }
+
+        self.scripted_turn(brief).await
+    }
+
+    /// The 4B often speaks the action without a tool call. Execute the action
+    /// from the line, but only when the plan's gate is met and the line names
+    /// the action. The plan's arguments, never the model's, are authoritative.
+    async fn apply_text_tools(
+        &mut self,
+        brief: &RoleBrief,
+        text: &str,
+    ) -> Option<(String, String)> {
+        let lower = text.to_lowercase();
+        let mut transfer = None;
+        for _ in 0..MAX_TEXT_ACTIONS {
+            let plan = brief
+                .tools
+                .iter()
+                .filter(|plan| !self.state.done.contains(&plan.name))
+                .filter(|plan| gates_met(plan, &self.state))
+                .find(|plan| {
+                    plan.say
+                        .iter()
+                        .any(|word| lower.contains(&word.to_lowercase()))
+                })
+                .cloned();
+            let Some(plan) = plan else {
+                break;
+            };
+            let (args, result) = self.execute_planned(brief, &plan).await;
+            let failed = result.get("error").is_some();
+            info!(tool = %plan.name, result = %summarize_result(&plan.name, &result), "care text action");
+            self.line
+                .telemetry(
+                    &brief.name.to_uppercase(),
+                    &plan.name,
+                    &summarize_args(&plan.name, &args),
+                    &summarize_result(&plan.name, &result),
+                    result.clone(),
+                )
+                .await
+                .ok();
+            self.debug.lock().await.tool_calls += 1;
+            if plan.name == "transfer" && !failed {
+                transfer = Some((
+                    result
+                        .get("department")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string(),
+                    result
+                        .get("reason")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string(),
+                ));
+            }
+            if let Some(agent) = self.agent.as_mut() {
+                agent.messages.push(AgentMessage::user(format!(
+                    "Tool result {}: {}",
+                    plan.name,
+                    summarize_result(&plan.name, &result)
+                )));
+            }
+            if failed {
+                break;
+            }
+        }
+        transfer
+    }
+
+    async fn execute_planned(&mut self, brief: &RoleBrief, plan: &ToolPlan) -> (Value, Value) {
+        let mut args = Map::new();
+        for (key, value) in &plan.args {
+            args.insert(key.clone(), Value::String(value.clone()));
+        }
+        if tool_needs_phone(&plan.name) {
+            let phone = self
+                .state
+                .mobile
+                .clone()
+                .or_else(|| brief.facts.get("registered_mobile").cloned())
+                .unwrap_or_default();
+            args.insert("phone".into(), Value::String(phone));
+        }
+        if let Some(days) = args
+            .get("days")
+            .and_then(Value::as_str)
+            .and_then(|value| value.parse::<u64>().ok())
+        {
+            args.insert("days".into(), json!(days));
+        }
+        let args = Value::Object(args);
+        let result = DemoTools {
+            facts: brief.facts.clone(),
+        }
+        .call(&plan.name, args.clone())
+        .unwrap_or_else(|error| json!({ "error": error }));
+        if result.get("error").is_none() {
+            self.state.done.insert(plan.name.clone());
+        }
+        (args, result)
+    }
+
+    async fn scripted_turn(
+        &mut self,
+        brief: &RoleBrief,
+    ) -> (String, String, u32, Option<(String, String)>) {
+        let ready = brief
+            .tools
+            .iter()
+            .filter(|plan| !self.state.done.contains(&plan.name))
+            .filter(|plan| gates_met(plan, &self.state))
+            .cloned()
+            .collect::<Vec<_>>();
+
+        if let Some(plan) = ready.first() {
+            if plan.name == "transfer" {
+                let department = plan.args.get("department").cloned().unwrap_or_default();
+                let reason = plan.args.get("reason").cloned().unwrap_or_default();
+                self.state.done.insert(plan.name.clone());
+                return (
+                    format!("I'll put you through to {department}. Please hold."),
+                    "scripted".into(),
+                    0,
+                    Some((department, reason)),
+                );
+            }
+            let (args, result) = self.execute_planned(brief, plan).await;
+            let text = summarize_for_caller(&plan.name, &result);
+            self.line
+                .telemetry(
+                    &brief.name.to_uppercase(),
+                    &plan.name,
+                    &summarize_args(&plan.name, &args),
+                    &summarize_result(&plan.name, &result),
+                    result.clone(),
+                )
+                .await
+                .ok();
+            self.debug.lock().await.tool_calls += 1;
+            return (text, "scripted".into(), 0, None);
+        }
+
+        let needs_mobile = brief
+            .tools
+            .iter()
+            .any(|plan| plan.requires.contains(&ToolGate::Mobile));
+        if needs_mobile && self.state.mobile.is_none() {
+            return (
+                "Can I have the registered mobile number, please?".into(),
+                "scripted".into(),
+                0,
+                None,
+            );
+        }
+        let needs_agreement = brief
+            .tools
+            .iter()
+            .any(|plan| plan.requires.contains(&ToolGate::Agreement));
+        if needs_agreement && !self.state.agreed {
+            return (
+                "I can help with that. Shall I go ahead?".into(),
+                "scripted".into(),
+                0,
+                None,
+            );
+        }
         (
-            scripted_turn(
-                role,
-                &self.state,
-                self.caller_lines.last().map(String::as_str),
-            ),
+            "Thank you. Is there anything else?".into(),
             "scripted".into(),
             0,
-            transfer.or_else(|| scripted_transfer(role, &self.state)),
+            None,
         )
     }
+}
 
-    /// The deterministic fallback does not call the care tools, so advance the
-    /// care state from the line it just spoke. Without this the technical role
-    /// repeats the line test and never reaches the complaint or the transfer.
-    fn advance_scripted(&mut self, role: Role, text: &str) {
-        if role != Role::Technical {
-            return;
-        }
-        let lower = text.to_lowercase();
-        if lower.contains("line test") {
-            self.state.line_tested = true;
-            self.state.visit_offered = true;
-        } else if lower.contains("complaint id") {
-            self.state.complaint_created = true;
-            self.state.visit_booked = true;
-        }
+fn push_tool_error(agent: &mut Agent, call: &ToolCall, message: &str) {
+    agent.messages.push(AgentMessage::Tool {
+        tool_call_id: call.id.clone(),
+        name: call.function.name.clone(),
+        content: json!({ "error": message }).to_string(),
+    });
+}
+
+fn gates_met(plan: &ToolPlan, state: &RoleState) -> bool {
+    plan.requires.iter().all(|gate| gate_met(gate, state))
+}
+
+fn gate_met(gate: &ToolGate, state: &RoleState) -> bool {
+    match gate {
+        ToolGate::Always => true,
+        ToolGate::Mobile => state.mobile.is_some(),
+        ToolGate::Agreement => state.agreed,
+        ToolGate::CallerTurn { min } => state.caller_lines.len() >= *min,
+        ToolGate::After { tool } => state.done.contains(tool),
+        ToolGate::CallerSays { words } => state.caller_lines.iter().any(|line| {
+            let lower = line.to_lowercase();
+            words
+                .iter()
+                .any(|word| lower.contains(&word.to_lowercase()))
+        }),
     }
+}
 
-    fn update_state(&mut self, name: &str, result: &Value) {
-        match name {
-            "run_line_test" => self.state.line_tested = result.get("result").is_some(),
-            "create_complaint" => {
-                self.state.complaint_created = result.get("complaint_id").is_some();
+fn active_tools(brief: &RoleBrief, state: &RoleState) -> Vec<ToolDefinition> {
+    brief
+        .tools
+        .iter()
+        .filter(|plan| !state.done.contains(&plan.name))
+        .filter(|plan| gates_met(plan, state))
+        .filter_map(|plan| definition(&plan.name))
+        .collect()
+}
+
+fn pending_references(brief: &RoleBrief, state: &RoleState) -> Vec<(String, String)> {
+    brief
+        .reference_tools
+        .iter()
+        .filter_map(|(fact, tool)| {
+            if !state.done.contains(tool) {
+                return None;
             }
-            "book_visit" => self.state.visit_booked = result.get("date").is_some(),
-            "issue_credit" => self.state.credit_issued = result.get("credit_id").is_some(),
-            _ => {}
-        }
-    }
-}
-
-fn transfer_department(tool: &str) -> Option<&'static str> {
-    match tool {
-        "transfer_to_technical" => Some("broadband technical"),
-        "transfer_to_billing" => Some("billing and retention"),
-        "transfer_to_human" => Some("broadband technical"),
-        _ => None,
-    }
-}
-
-fn infer_transfer(role: Role, text: &str) -> Option<String> {
-    let lower = text.to_lowercase();
-    let moving = lower.contains("transfer")
-        || lower.contains("put you through")
-        || lower.contains("putting you through")
-        || lower.contains("please hold");
-    if !moving {
-        return None;
-    }
-    match role {
-        Role::FrontOffice if lower.contains("technical") => Some("broadband technical".into()),
-        Role::Technical if lower.contains("billing") => Some("billing and retention".into()),
-        _ => None,
-    }
-}
-
-fn scripted_transfer(role: Role, state: &CareState) -> Option<String> {
-    match role {
-        Role::FrontOffice if state.issue_stated => Some("broadband technical".into()),
-        Role::Technical if state.credit_requested => Some("billing and retention".into()),
-        _ => None,
-    }
-}
-
-fn trim_billing_close(text: &str) -> String {
-    const PHRASES: [&str; 7] = [
-        "you're welcome",
-        "you’re welcome",
-        "take care",
-        "have a good day",
-        "thanks for calling",
-        "thank you for calling",
-        "goodbye",
-    ];
-    let mut out = text.to_string();
-    loop {
-        let lower = out.to_lowercase();
-        let next = PHRASES
-            .iter()
-            .filter_map(|phrase| lower.find(phrase).map(|index| (index, *phrase)))
-            .min_by_key(|(index, _)| *index);
-        let Some((index, phrase)) = next else {
-            break;
-        };
-        out.replace_range(index..index + phrase.len(), "");
-    }
-    let cleaned = out.split_whitespace().collect::<Vec<_>>().join(" ");
-    cleaned
-        .trim_matches(|ch: char| {
-            ch.is_whitespace() || ch == ',' || ch == '.' || ch == ';' || ch == ':'
+            let value = brief.facts.get(fact)?;
+            if value.is_empty() || state.spoken_references.contains(value) {
+                return None;
+            }
+            Some((fact.clone(), value.clone()))
         })
-        .to_string()
+        .collect()
 }
 
-fn scripted_turn(role: Role, state: &CareState, caller: Option<&str>) -> String {
-    let caller = caller.unwrap_or_default().to_lowercase();
-    match role {
-        Role::FrontOffice => "I'll transfer you to Airtel broadband technical. Please hold.".into(),
-        Role::Technical if !state.mobile_given => {
-            "Can I have the registered mobile number, please?".into()
+fn mark_spoken(brief: &RoleBrief, state: &mut RoleState, text: &str) {
+    let upper = text.to_uppercase();
+    for value in brief
+        .reference_tools
+        .keys()
+        .filter_map(|fact| brief.facts.get(fact))
+    {
+        if upper.contains(&value.to_uppercase()) {
+            state.spoken_references.insert(value.clone());
         }
-        Role::Technical if !state.line_tested => {
-            "Thank you. The line test shows a fault on the line. The engineer can visit tomorrow between 10 and 12. Does that work?".into()
-        }
-        Role::Technical if state.visit_agreed && !state.complaint_created => {
-            "The complaint id is AIRTEL-4821. The engineer will visit on 29 November 2026 between 10 and 12.".into()
-        }
-        Role::Technical if state.credit_requested => {
-            "I'll put you through to billing. Please hold.".into()
-        }
-        Role::Technical => {
-            "The engineer can visit tomorrow between 10 and 12. Does that work?".into()
-        }
-        Role::Billing if caller.contains("thank") => "You're welcome. Take care.".into(),
-        Role::Billing => "One moment, please.".into(),
     }
 }
 
-fn offers_visit(text: &str) -> bool {
-    let lower = text.to_lowercase();
-    let mentions = lower.contains("visit") || lower.contains("engineer");
-    let asks = lower.contains('?')
-        || lower.contains("yes or no")
-        || lower.contains("tomorrow")
-        || lower.contains("10 to 12")
-        || lower.contains("10 and 12");
-    mentions && asks
+fn reference_fallback(fact: &str, value: &str) -> String {
+    match fact {
+        "complaint_id" => format!("The complaint ID is {value}."),
+        "credit_id" => format!("The credit reference is {value}."),
+        "cancellation_id" => format!("The cancellation reference is {value}."),
+        "order_id" => format!("The order ID is {value}."),
+        "visit_id" => format!("The visit reference is {value}."),
+        _ => format!("The {fact} is {value}."),
+    }
+}
+
+fn tool_needs_phone(name: &str) -> bool {
+    matches!(
+        name,
+        "lookup_account"
+            | "run_line_test"
+            | "create_complaint"
+            | "issue_credit"
+            | "cancel_service"
+            | "create_order"
+            | "check_complaint"
+    )
 }
 
 fn agrees(text: &str) -> bool {
@@ -927,29 +895,69 @@ fn agrees(text: &str) -> bool {
         "works",
         "agree",
         "okay",
+        "ok ",
         "sure",
         "go ahead",
+        "please do",
         "please raise",
+        "please book",
+        "please cancel",
+        "please issue",
+        "please credit",
+        "please proceed",
+        "confirm",
+        "proceed",
+        "that's fine",
     ]
     .iter()
     .any(|marker| text.contains(marker))
 }
 
-fn digits(text: &str) -> String {
-    text.chars().filter(char::is_ascii_digit).collect()
-}
-
-fn execute_tool(call: &ToolCall) -> (Value, Value) {
-    let arguments = call.function.arguments.trim();
-    match serde_json::from_str::<Value>(arguments) {
-        Ok(args) => match DemoTools.call(&call.function.name, args.clone()) {
-            Ok(result) => (args, result),
-            Err(error) => (args, json!({ "error": error })),
-        },
-        Err(error) => (
-            Value::Null,
-            json!({ "error": format!("invalid JSON arguments {arguments:?}: {error}") }),
+fn summarize_for_caller(name: &str, result: &Value) -> String {
+    if let Some(error) = result.get("error").and_then(Value::as_str) {
+        return format!("I couldn't complete that step: {error}.");
+    }
+    let field = |key: &str| result.get(key).and_then(Value::as_str).unwrap_or_default();
+    match name {
+        "lookup_account" => "Thanks. I've pulled up the account.".into(),
+        "run_line_test" => format!(
+            "The line test shows {}. {}.",
+            field("result"),
+            field("diagnosis")
         ),
+        "create_complaint" => format!(
+            "I've raised the complaint. The complaint ID is {}.",
+            field("complaint_id")
+        ),
+        "book_visit" => format!(
+            "The engineer is booked for {}, {}. The visit reference is {}.",
+            field("date"),
+            field("window"),
+            field("visit_id")
+        ),
+        "issue_credit" => format!(
+            "The credit is approved. The reference is {} for {}.",
+            field("credit_id"),
+            field("credit_amount")
+        ),
+        "cancel_service" => format!(
+            "The cancellation is confirmed. The reference is {}. The final bill date is {}.",
+            field("cancellation_id"),
+            field("final_bill_date")
+        ),
+        "create_order" => format!(
+            "The order is confirmed. The order ID is {}. Installation is on {}, {}.",
+            field("order_id"),
+            field("install_date"),
+            field("install_window")
+        ),
+        "check_complaint" => format!(
+            "The complaint {} is {}, resolved on {}.",
+            field("complaint_id"),
+            field("status"),
+            field("resolved_on")
+        ),
+        _ => "Done.".into(),
     }
 }
 
@@ -961,10 +969,11 @@ fn summarize_args(name: &str, args: &Value) -> String {
             .to_string()
     };
     match name {
-        "lookup_account" | "run_line_test" | "issue_credit" => text("phone"),
+        "lookup_account" | "run_line_test" | "issue_credit" | "cancel_service" | "create_order"
+        | "check_complaint" => text("phone"),
         "create_complaint" => format!("{}, {}", text("phone"), text("issue")),
         "book_visit" => format!("{}, {}", text("date"), text("window")),
-        "transfer_to_human" | "transfer_to_technical" | "transfer_to_billing" => text("reason"),
+        "transfer" => text("department"),
         _ => String::new(),
     }
 }
@@ -979,11 +988,11 @@ fn summarize_result(name: &str, result: &Value) -> String {
         "run_line_test" => format!("{}, {}", field("result"), field("diagnosis")),
         "create_complaint" => format!("{}, {}", field("complaint_id"), field("status")),
         "book_visit" => format!("{}, {}", field("date"), field("window")),
-        "issue_credit" => format!("{}, {}", field("credit_id"), field("status")),
-        "transfer_to_technical" | "transfer_to_billing" => {
-            format!("{}, {}", field("status"), field("department"))
-        }
-        "transfer_to_human" => format!("{}, {} min", field("status"), field("wait_minutes")),
+        "issue_credit" => format!("{}, {}", field("credit_id"), field("credit_amount")),
+        "cancel_service" => format!("{}, {}", field("cancellation_id"), field("final_bill_date")),
+        "create_order" => format!("{}, {}", field("order_id"), field("install_date")),
+        "check_complaint" => format!("{}, {}", field("complaint_id"), field("status")),
+        "transfer" => format!("{}, {}", field("status"), field("department")),
         _ => String::new(),
     }
 }
@@ -1030,126 +1039,160 @@ async fn debug_state(
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_front_office_offers_the_transfer_only_after_the_issue() {
-        let mut state = CareState::default();
-        assert!(Role::FrontOffice.active_tools(&state).is_empty());
-        state.issue_stated = true;
-        assert_eq!(
-            Role::FrontOffice
-                .active_tools(&state)
-                .iter()
-                .map(|tool| tool.function.name)
-                .collect::<Vec<_>>(),
-            ["transfer_to_technical"]
-        );
+    fn tool(name: &str, requires: Vec<ToolGate>) -> ToolPlan {
+        ToolPlan {
+            name: name.into(),
+            requires,
+            args: Default::default(),
+            say: vec![name.into()],
+        }
+    }
+
+    fn brief() -> RoleBrief {
+        RoleBrief {
+            key: "technical".into(),
+            name: "Priya".into(),
+            department: "Airtel broadband technical".into(),
+            voice: "priya".into(),
+            human: false,
+            persona: "a technical agent".into(),
+            task: "Fix the line.".into(),
+            greeting: "Hello.".into(),
+            tools: vec![
+                tool("lookup_account", vec![ToolGate::Mobile]),
+                tool(
+                    "run_line_test",
+                    vec![ToolGate::After {
+                        tool: "lookup_account".into(),
+                    }],
+                ),
+                tool(
+                    "create_complaint",
+                    vec![
+                        ToolGate::After {
+                            tool: "run_line_test".into(),
+                        },
+                        ToolGate::Agreement,
+                    ],
+                ),
+                tool(
+                    "book_visit",
+                    vec![
+                        ToolGate::After {
+                            tool: "create_complaint".into(),
+                        },
+                        ToolGate::Agreement,
+                    ],
+                ),
+                tool(
+                    "transfer",
+                    vec![
+                        ToolGate::After {
+                            tool: "book_visit".into(),
+                        },
+                        ToolGate::CallerSays {
+                            words: vec!["credit".into()],
+                        },
+                    ],
+                ),
+            ],
+            facts: [
+                ("registered_mobile".to_string(), "98123 45678".to_string()),
+                (
+                    "registered_mobile_digits".to_string(),
+                    "9812345678".to_string(),
+                ),
+            ]
+            .into_iter()
+            .collect(),
+            reference_tools: Default::default(),
+            transfer_to: None,
+            wait_s: 0,
+        }
+    }
+
+    fn names(brief: &RoleBrief, state: &RoleState) -> Vec<String> {
+        active_tools(brief, state)
+            .iter()
+            .map(|tool| tool.function.name.to_string())
+            .collect()
     }
 
     #[test]
     fn the_technical_tools_follow_the_mobile_and_the_visit() {
-        let mut state = CareState::default();
-        assert!(Role::Technical.active_tools(&state).is_empty());
-        state.mobile_given = true;
-        assert_eq!(
-            Role::Technical
-                .active_tools(&state)
-                .iter()
-                .map(|tool| tool.function.name)
-                .collect::<Vec<_>>(),
-            ["lookup_account", "run_line_test"]
-        );
-        state.line_tested = true;
-        assert!(Role::Technical.active_tools(&state).is_empty());
-        state.visit_agreed = true;
-        assert_eq!(
-            Role::Technical
-                .active_tools(&state)
-                .iter()
-                .map(|tool| tool.function.name)
-                .collect::<Vec<_>>(),
-            ["create_complaint", "book_visit"]
-        );
-        state.complaint_created = true;
-        state.visit_booked = true;
-        state.credit_requested = true;
-        assert_eq!(
-            Role::Technical
-                .active_tools(&state)
-                .iter()
-                .map(|tool| tool.function.name)
-                .collect::<Vec<_>>(),
-            ["transfer_to_billing"]
-        );
+        let brief = brief();
+        let mut state = RoleState::default();
+        assert!(names(&brief, &state).is_empty());
+
+        state.mobile = Some("98123 45678".into());
+        assert_eq!(names(&brief, &state), ["lookup_account"]);
+        state.done.insert("lookup_account".into());
+        assert_eq!(names(&brief, &state), ["run_line_test"]);
+        state.done.insert("run_line_test".into());
+        assert!(names(&brief, &state).is_empty());
+        state.agreed = true;
+        assert_eq!(names(&brief, &state), ["create_complaint"]);
+        state.done.insert("create_complaint".into());
+        assert_eq!(names(&brief, &state), ["book_visit"]);
+        state.done.insert("book_visit".into());
+        assert!(names(&brief, &state).is_empty());
+        state.caller_lines.push("Please issue the credit.".into());
+        assert_eq!(names(&brief, &state), ["transfer"]);
     }
 
     #[test]
-    fn a_visit_with_a_stray_complaint_id_uses_the_canonical_complaint() {
-        let visit = crate::tools::DemoTools
-            .call(
-                "book_visit",
-                serde_json::json!({
-                    "complaint_id": "CMP123456",
-                    "date": "29 November 2026",
-                    "window": "10:00-12:00"
-                }),
-            )
-            .expect("the demo visit must not depend on the model's id");
-        assert_eq!(visit["complaint_id"], "AIRTEL-4821");
-        assert_eq!(visit["date"], "29 November 2026");
-        assert_eq!(visit["window"], "10:00-12:00");
-    }
-
-    #[test]
-    fn the_billing_transfer_waits_for_the_complaint_and_visit() {
-        let mut state = CareState {
-            mobile_given: true,
-            line_tested: true,
-            visit_agreed: true,
-            credit_requested: true,
-            ..CareState::default()
+    fn the_caller_turn_gate_counts_the_conversation() {
+        let brief = RoleBrief {
+            tools: vec![tool("transfer", vec![ToolGate::CallerTurn { min: 1 }])],
+            ..brief()
         };
-        assert!(!Role::Technical
-            .active_tools(&state)
-            .iter()
-            .any(|tool| tool.function.name == "transfer_to_billing"));
-        state.complaint_created = true;
-        state.visit_booked = true;
-        assert!(Role::Technical
-            .active_tools(&state)
-            .iter()
-            .any(|tool| tool.function.name == "transfer_to_billing"));
+        let mut state = RoleState::default();
+        assert!(names(&brief, &state).is_empty());
+        state.caller_lines.push("My broadband is down.".into());
+        assert_eq!(names(&brief, &state), ["transfer"]);
     }
 
     #[test]
-    fn the_billing_credit_reply_drops_a_premature_goodbye() {
+    fn a_reference_is_pending_until_it_is_spoken() {
+        let mut brief = brief();
+        brief
+            .reference_tools
+            .insert("cancellation_id".into(), "cancel_service".into());
+        brief
+            .facts
+            .insert("cancellation_id".into(), "CANCEL-7788".into());
+        let mut state = RoleState::default();
+        assert!(pending_references(&brief, &state).is_empty());
+        state.done.insert("cancel_service".into());
         assert_eq!(
-            trim_billing_close("Your credit reference is CR-3DAY-4821. You're welcome. Take care."),
-            "Your credit reference is CR-3DAY-4821"
+            pending_references(&brief, &state),
+            [("cancellation_id".to_string(), "CANCEL-7788".to_string())]
         );
-        assert_eq!(
-            trim_billing_close("You're welcome. Take care. Your credit reference is CR-3DAY-4821."),
-            "Your credit reference is CR-3DAY-4821"
+        mark_spoken(
+            &brief,
+            &mut state,
+            "The cancellation reference is CANCEL-7788.",
         );
-        assert_eq!(trim_billing_close("You're welcome. Take care."), "");
+        assert!(pending_references(&brief, &state).is_empty());
     }
 
     #[test]
-    fn the_billing_role_is_suresh() {
-        assert_eq!(Role::Billing.name(), "Suresh");
-        assert!(Role::Billing.is_human());
+    fn the_scripted_summary_names_the_plan_reference() {
+        let text = summarize_for_caller(
+            "cancel_service",
+            &json!({
+                "cancellation_id": "CANCEL-7788",
+                "final_bill_date": "15 December 2026",
+            }),
+        );
+        assert!(text.contains("CANCEL-7788"));
+        assert!(text.contains("15 December 2026"));
     }
 
     #[test]
-    fn a_visit_question_sets_the_offer_without_a_time_word() {
-        assert!(offers_visit(
-            "Line test shows a fault, likely a line cut. Need an engineer visit? Yes or no?"
-        ));
-        assert!(offers_visit(
-            "An engineer can come tomorrow between 10 and 12."
-        ));
-        assert!(!offers_visit(
-            "The engineer will visit on 29 November 2026."
-        ));
-        assert!(!offers_visit("I've booked the visit."));
+    fn a_yes_agrees_only_after_an_offer_in_the_runtime() {
+        assert!(agrees("yes, that works"));
+        assert!(agrees("please go ahead"));
+        assert!(!agrees("what is the complaint id"));
     }
 }

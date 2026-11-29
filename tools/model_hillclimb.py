@@ -2,14 +2,17 @@
 """Run one demo call against a candidate GGUF and score coherence + latency.
 
 The metric is `gen_ms_sum`: the sum of `latency_ms` over the agent speech
-events whose source is llama.cpp. The gate is the canonical Airtel flow, the
+events whose source is llama.cpp. The gate is the canonical broadband flow, the
 exact complaint and credit outcomes, and zero scripted/guard fallbacks from
-Neha, Priya, or the caller.
+Neha, Priya, or the caller. The request-driven gate for the other scenarios is
+`cargo test -p seedha-e2e --test two_agent_e2e` with `E2E_SCENARIO`; this script
+keeps the broadband beat scorer.
 
 Examples:
   python tools/model_hillclimb.py score --state .audit/model-hillclimb/runs/x.json
   python tools/model_hillclimb.py run --candidate qwen2.5-3b-instruct-q4_k_m
   python tools/model_hillclimb.py run --candidate qwen3-1.7b-q4_k_m --temperature 0.2 --max-tokens 128
+  python tools/model_hillclimb.py run --candidate qwen3-1.7b-q4_k_m --prompt "cancel my wifi"
   python tools/model_hillclimb.py report
   python tools/model_hillclimb.py selftest
 
@@ -712,7 +715,7 @@ def run_call(args: argparse.Namespace) -> dict:
                 f"{BASE_URL}/api/demo/start?token={TOKEN}",
                 10,
                 "POST",
-                b'{"prompt":""}',
+                json.dumps({"prompt": args.prompt}).encode(),
             )
         except urllib.error.HTTPError as error:
             if error.code != 409:
@@ -722,7 +725,7 @@ def run_call(args: argparse.Namespace) -> dict:
                 f"{BASE_URL}/api/demo/start?token={TOKEN}",
                 10,
                 "POST",
-                b'{"prompt":""}',
+                json.dumps({"prompt": args.prompt}).encode(),
             )
         deadline = time.time() + args.timeout
         state = {"events": [], "running": True}
@@ -879,6 +882,7 @@ def main() -> int:
     run.add_argument("--alias")
     run.add_argument("--run-id")
     run.add_argument("--hold-scale", type=float, default=DEFAULT_HOLD_SCALE)
+    run.add_argument("--prompt", default="", help="customer request; empty uses the broadband default")
     run.add_argument("--temperature", type=float, default=0.2)
     run.add_argument("--max-tokens", type=int, default=128)
     run.add_argument("--top-p", type=float)

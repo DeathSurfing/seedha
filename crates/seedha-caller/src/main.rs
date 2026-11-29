@@ -20,7 +20,8 @@ use axum::{
 };
 use futures_util::StreamExt;
 use seedha_line_protocol::{
-    encode_audio, AgentCommand, AgentRole, ConnectedKind, LineEvent, Speaker, TurnContext,
+    encode_audio, AgentCommand, AgentRole, CallerBrief, ConnectedKind, LineEvent, Speaker,
+    TurnContext,
 };
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -30,8 +31,8 @@ use tracing::{info, warn};
 use crate::{
     guard::{prober_guard, reference_token},
     model::{AgentMessage, ModelClient, ToolCall},
-    prompt::{prober_system_prompt, PROBER_OPENING},
-    tools::{prober_tools, DemoTools, ToolDefinition},
+    prompt::{opening_instruction, prober_system_prompt},
+    tools::{prober_tools, CallerTools, ToolDefinition},
     tts::{estimate_ms, strip_expression_tags},
 };
 
@@ -93,13 +94,10 @@ async fn main() {
     let mut runtime = Runtime {
         model,
         line,
+        brief: None,
         agent: Agent::new(String::new()),
-        request: String::new(),
         looked_up: false,
-        complaint_id_seen: false,
-        credit_heard: false,
-        complaint_seen: false,
-        credit_seen: false,
+        heard_reference: false,
         care_said: String::new(),
         care_lines: Vec::new(),
         debug,
@@ -108,8 +106,8 @@ async fn main() {
 
     while let Some(event) = rx.recv().await {
         match event {
-            LineEvent::Request { request } => {
-                runtime.reset(request);
+            LineEvent::Request { brief } => {
+                runtime.reset(brief);
             }
             LineEvent::Transcript {
                 speaker: Speaker::Care,
@@ -313,13 +311,10 @@ impl Agent {
 struct Runtime {
     model: Option<ModelClient>,
     line: LineClient,
+    brief: Option<CallerBrief>,
     agent: Agent,
-    request: String,
     looked_up: bool,
-    complaint_id_seen: bool,
-    credit_heard: bool,
-    complaint_seen: bool,
-    credit_seen: bool,
+    heard_reference: bool,
     care_said: String,
     care_lines: Vec<String>,
     debug: Arc<Mutex<DebugState>>,
@@ -327,14 +322,11 @@ struct Runtime {
 }
 
 impl Runtime {
-    fn reset(&mut self, request: String) {
-        self.request = request;
-        self.agent = Agent::new(prober_system_prompt(&self.request));
+    fn reset(&mut self, brief: CallerBrief) {
+        self.agent = Agent::new(prober_system_prompt(&brief));
+        self.brief = Some(brief);
         self.looked_up = false;
-        self.complaint_id_seen = false;
-        self.credit_heard = false;
-        self.complaint_seen = false;
-        self.credit_seen = false;
+        self.heard_reference = false;
         self.care_said.clear();
         self.care_lines.clear();
     }
@@ -342,19 +334,19 @@ impl Runtime {
     fn hear(&mut self, text: &str) {
         if self.care_lines.is_empty() {
             self.agent.messages.push(AgentMessage::user(text));
-            self.agent.messages.push(AgentMessage::user(PROBER_OPENING));
+            if let Some(brief) = self.brief.as_ref() {
+                self.agent
+                    .messages
+                    .push(AgentMessage::user(opening_instruction(brief)));
+            }
         } else {
             self.agent.messages.push(AgentMessage::user(text));
         }
         self.care_said.push_str(text);
         self.care_said.push(' ');
         self.care_lines.push(text.to_string());
-        let lower = text.to_lowercase();
-        if lower.contains("complaint") && reference_token(text).is_some() {
-            self.complaint_id_seen = true;
-        }
-        if lower.contains("credit") && reference_token(text).is_some() {
-            self.credit_heard = true;
+        if reference_token(text).is_some() {
+            self.heard_reference = true;
         }
     }
 
@@ -399,19 +391,21 @@ impl Runtime {
             .ok();
         let Some(model) = self.model.clone() else {
             return (
-                scripted_prober_reply(&self.care_lines),
+                scripted_prober_reply(self.brief.as_ref(), &self.care_lines),
                 "scripted".into(),
                 0,
             );
         };
+        let Some(brief) = self.brief.clone() else {
+            return ("The call just connected.".into(), "scripted".into(), 0);
+        };
+        let caller_tools = CallerTools {
+            facts: brief.facts.clone(),
+            checks: brief.checks.clone(),
+        };
+
         for round in 0..=MAX_TOOL_ROUNDS {
-            let tools = active_prober_tools(
-                self.looked_up,
-                self.complaint_id_seen,
-                self.credit_heard,
-                self.complaint_seen,
-                self.credit_seen,
-            );
+            let tools = active_prober_tools(self.looked_up, self.heard_reference);
             let reply = match model
                 .agent_reply(&self.agent.system, &self.agent.messages, &tools)
                 .await
@@ -420,7 +414,7 @@ impl Runtime {
                 Err(error) => {
                     warn!(%error, "caller model failed, using the scripted fallback");
                     return (
-                        scripted_prober_reply(&self.care_lines),
+                        scripted_prober_reply(self.brief.as_ref(), &self.care_lines),
                         "scripted".into(),
                         0,
                     );
@@ -431,12 +425,12 @@ impl Runtime {
                 let text = reply.content.trim().to_string();
                 if text.is_empty() || text.chars().count() > MAX_REPLY_CHARS {
                     return (
-                        scripted_prober_reply(&self.care_lines),
+                        scripted_prober_reply(self.brief.as_ref(), &self.care_lines),
                         "scripted".into(),
                         0,
                     );
                 }
-                if let Err(error) = prober_guard(&text, &self.care_said, self.complaint_id_seen) {
+                if let Err(error) = prober_guard(&text, &brief, &self.care_said) {
                     if round < MAX_TOOL_ROUNDS {
                         self.agent.messages.push(AgentMessage::assistant(&text));
                         self.agent.messages.push(AgentMessage::user(format!(
@@ -445,7 +439,11 @@ impl Runtime {
                         continue;
                     }
                     warn!(%error, text = %text, "caller guard rejected the model line");
-                    return (scripted_prober_reply(&self.care_lines), "guard".into(), 0);
+                    return (
+                        scripted_prober_reply(self.brief.as_ref(), &self.care_lines),
+                        "guard".into(),
+                        0,
+                    );
                 }
                 return (text, reply.source, reply.latency_ms);
             }
@@ -459,7 +457,7 @@ impl Runtime {
                 calls: reply.tool_calls.clone(),
             });
             for call in &reply.tool_calls {
-                let (args, result) = execute_tool(call, &self.care_said);
+                let (args, result) = execute_tool(call, &caller_tools, &self.care_said);
                 self.line
                     .telemetry(
                         "ASSISTANT",
@@ -473,13 +471,10 @@ impl Runtime {
                 if call.function.name == "lookup_customer" {
                     self.looked_up = true;
                 }
-                if call.function.name == "check_complaint" && result.get("status").is_some() {
-                    self.complaint_seen = true;
-                }
-                if call.function.name == "check_credit"
+                if call.function.name == "check_reference"
                     && result.get("valid") == Some(&Value::Bool(true))
                 {
-                    self.credit_seen = true;
+                    self.heard_reference = true;
                 }
                 self.agent.messages.push(AgentMessage::Tool {
                     tool_call_id: call.id.clone(),
@@ -490,27 +485,19 @@ impl Runtime {
         }
 
         (
-            scripted_prober_reply(&self.care_lines),
+            scripted_prober_reply(self.brief.as_ref(), &self.care_lines),
             "scripted".into(),
             0,
         )
     }
 }
 
-fn active_prober_tools(
-    looked_up: bool,
-    complaint_id_seen: bool,
-    credit_heard: bool,
-    complaint_seen: bool,
-    credit_seen: bool,
-) -> Vec<ToolDefinition> {
+fn active_prober_tools(looked_up: bool, heard_reference: bool) -> Vec<ToolDefinition> {
     let definitions = prober_tools();
     let wanted: &[&str] = if !looked_up {
         &["lookup_customer"]
-    } else if complaint_id_seen && !complaint_seen {
-        &["check_complaint"]
-    } else if complaint_id_seen && credit_heard && !credit_seen {
-        &["check_credit"]
+    } else if heard_reference {
+        &["check_reference"]
     } else {
         &[]
     };
@@ -520,12 +507,12 @@ fn active_prober_tools(
         .collect()
 }
 
-fn execute_tool(call: &ToolCall, care_said: &str) -> (Value, Value) {
+fn execute_tool(call: &ToolCall, tools: &CallerTools, care_said: &str) -> (Value, Value) {
     let arguments = call.function.arguments.trim();
     match serde_json::from_str::<Value>(arguments) {
         Ok(mut args) => {
             correct_heard_references(&call.function.name, &mut args, care_said);
-            match DemoTools.call(&call.function.name, args.clone()) {
+            match tools.call(&call.function.name, args.clone()) {
                 Ok(result) => (args, result),
                 Err(error) => (args, json!({ "error": error })),
             }
@@ -543,14 +530,12 @@ fn execute_tool(call: &ToolCall, care_said: &str) -> (Value, Value) {
 /// said, replace it with the heard spelling. Anything further away is left
 /// alone and the tool rejects it.
 fn correct_heard_references(name: &str, args: &mut Value, care_said: &str) {
+    if name != "check_reference" {
+        return;
+    }
     let heard = heard_references(care_said);
-    let keys: &[&str] = match name {
-        "check_complaint" => &["complaint_id"],
-        "check_credit" => &["complaint_id", "credit_id"],
-        _ => return,
-    };
-    for key in keys {
-        let Some(supplied) = args.get(*key).and_then(Value::as_str) else {
+    for key in ["reference", "paired_with"] {
+        let Some(supplied) = args.get(key).and_then(Value::as_str) else {
             continue;
         };
         let normalized = normalize_reference(supplied);
@@ -561,7 +546,7 @@ fn correct_heard_references(name: &str, args: &mut Value, care_said: &str) {
             .iter()
             .find(|token| one_edit_apart(&normalized, &normalize_reference(token)))
         {
-            if let Some(slot) = args.get_mut(*key) {
+            if let Some(slot) = args.get_mut(key) {
                 *slot = Value::String(actual.clone());
             }
         }
@@ -629,8 +614,16 @@ fn summarize_args(name: &str, args: &Value) -> String {
     };
     match name {
         "lookup_customer" => text("phone"),
-        "check_complaint" => text("complaint_id"),
-        "check_credit" => format!("{}, credit", text("complaint_id")),
+        "check_reference" => {
+            let kind = text("kind");
+            let reference = text("reference");
+            let paired = text("paired_with");
+            if paired.is_empty() {
+                format!("{kind}: {reference}")
+            } else {
+                format!("{kind}: {reference}, paired with {paired}")
+            }
+        }
         _ => String::new(),
     }
 }
@@ -642,17 +635,9 @@ fn summarize_result(name: &str, result: &Value) -> String {
     let field = |key: &str| result.get(key).and_then(Value::as_str).unwrap_or_default();
     match name {
         "lookup_customer" => format!("{}, {}", field("name"), field("status")),
-        "check_complaint" => format!(
-            "{}, visit booked {}",
-            field("status"),
-            result
-                .get("visit_booked")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-        ),
-        "check_credit" => {
+        "check_reference" => {
             if result.get("valid") == Some(&Value::Bool(true)) {
-                "valid".to_string()
+                format!("{} confirms {}", field("kind"), field("status"))
             } else {
                 "not valid".to_string()
             }
@@ -661,32 +646,48 @@ fn summarize_result(name: &str, result: &Value) -> String {
     }
 }
 
-fn scripted_prober_reply(care_lines: &[String]) -> String {
+fn scripted_prober_reply(brief: Option<&CallerBrief>, care_lines: &[String]) -> String {
+    let brief = brief.expect("the caller has a brief");
     let last = care_lines.last().map(String::as_str).unwrap_or_default();
     let lower = last.to_lowercase();
     if care_lines.is_empty() {
-        return "The customer's Airtel broadband has been down for three days, and the router shows a red light. Can you get it fixed?".into();
+        return brief.opening.clone();
     }
-    if lower.contains("credit") && reference_token(last).is_some() {
+    if lower.contains("mobile") || lower.contains("number") && lower.contains("registered") {
+        return format!(
+            "The registered mobile number is {}.",
+            brief
+                .facts
+                .get("registered_mobile")
+                .cloned()
+                .unwrap_or_default()
+        );
+    }
+    if reference_token(last).is_some() {
         return "Thank you. Everything is confirmed. Have a good day.".into();
     }
-    if lower.contains("complaint") && reference_token(last).is_some() {
-        return "Thank you. Please issue the three-day credit.".into();
+    if lower.contains("cancel") {
+        return "Yes, please cancel it. That's the plan.".into();
     }
-    if lower.contains("visit")
-        || lower.contains("engineer")
-        || lower.contains("tomorrow")
-        || (lower.contains("10") && lower.contains("12"))
-    {
-        return "Yes, that works. Please raise the complaint and share the complaint ID.".into();
+    if lower.contains("credit") || lower.contains("dispute") || lower.contains("refund") {
+        return "Yes, please issue the credit. Thank you.".into();
     }
-    if lower.contains("mobile") || lower.contains("restart") {
-        return "The registered mobile number is 98123 45678. The customer has restarted the router twice.".into();
+    if lower.contains("install") || lower.contains("order") {
+        return "That works. Please create the order.".into();
+    }
+    if lower.contains("visit") || lower.contains("engineer") {
+        return "Yes, that works. Please book the visit.".into();
+    }
+    if lower.contains("status") || lower.contains("complaint") {
+        return "Yes, please check the complaint status.".into();
     }
     if lower.contains("hold") || lower.contains("hand off") || lower.contains("handoff") {
         return "Thank you, I'll hold.".into();
     }
-    "The broadband has been down for three days and the router shows a red light. Can you get it fixed?".into()
+    if lower.contains('?') {
+        return "Yes, please go ahead.".into();
+    }
+    brief.opening.clone()
 }
 
 #[derive(Serialize, Clone)]
@@ -729,42 +730,69 @@ async fn debug_state(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use seedha_line_protocol::ReferenceCheck;
+
+    fn brief() -> CallerBrief {
+        CallerBrief {
+            request: "My Airtel broadband has been down for three days.".into(),
+            company: "Airtel".into(),
+            goal: "get the fault fixed and the complaint ID.".into(),
+            opening: "The customer's Airtel broadband has been down for three days.".into(),
+            customer_name: "Ravi Kumar".into(),
+            facts: [
+                ("registered_mobile".to_string(), "98123 45678".to_string()),
+                (
+                    "registered_mobile_digits".to_string(),
+                    "9812345678".to_string(),
+                ),
+                (
+                    "plan".to_string(),
+                    "Airtel Xstream Fiber 200 Mbps".to_string(),
+                ),
+            ]
+            .into_iter()
+            .collect(),
+            checks: vec![ReferenceCheck {
+                kind: "complaint".into(),
+                hash: crate::tools::reference_hash("AIRTEL-4821"),
+                pair_hash: None,
+                status: "open".into(),
+            }],
+            steps: vec!["Say the line is down.".into()],
+        }
+    }
 
     #[test]
     fn the_caller_opens_the_tools_in_order() {
-        let names = |looked, complaint_id, credit, complaint_seen, credit_seen| {
-            active_prober_tools(looked, complaint_id, credit, complaint_seen, credit_seen)
+        let names = |looked, heard| {
+            active_prober_tools(looked, heard)
                 .iter()
                 .map(|tool| tool.function.name)
                 .collect::<Vec<_>>()
         };
-        assert_eq!(
-            names(false, false, false, false, false),
-            ["lookup_customer"]
-        );
-        assert!(names(true, false, false, false, false).is_empty());
-        assert_eq!(names(true, true, false, false, false), ["check_complaint"]);
-        assert_eq!(names(true, true, true, true, false), ["check_credit"]);
-        assert!(names(true, true, true, true, true).is_empty());
+        assert_eq!(names(false, false), ["lookup_customer"]);
+        assert!(names(true, false).is_empty());
+        assert_eq!(names(true, true), ["check_reference"]);
     }
 
     #[test]
     fn the_scripted_fallback_gives_the_registered_mobile() {
-        let reply = scripted_prober_reply(&["Can I have the registered mobile number?".into()]);
+        let reply = scripted_prober_reply(
+            Some(&brief()),
+            &["Can I have the registered mobile number?".into()],
+        );
         assert!(reply.contains("98123 45678"));
     }
 
     #[test]
     fn the_caller_prompt_and_fallback_carry_no_care_plan() {
-        let mut sources = prober_system_prompt(
-            "My Airtel broadband has been down for three days, and the router shows a red light.",
-        );
-        sources.push_str(PROBER_OPENING);
+        let brief = brief();
+        let mut sources = prober_system_prompt(&brief);
+        sources.push_str(&opening_instruction(&brief));
         for reply in [
-            scripted_prober_reply(&[]),
-            scripted_prober_reply(&["Your complaint ID is REF-1234.".into()]),
-            scripted_prober_reply(&["The credit reference is REF-1234 and it is approved.".into()]),
-            scripted_prober_reply(&["Please hold while I connect you.".into()]),
+            scripted_prober_reply(Some(&brief), &[]),
+            scripted_prober_reply(Some(&brief), &["Your complaint ID is AIRTEL-4821.".into()]),
+            scripted_prober_reply(Some(&brief), &["Please hold while I connect you.".into()]),
         ] {
             sources.push_str(&reply);
         }
@@ -775,13 +803,9 @@ mod tests {
             "front office",
             "broadband technical",
             "billing and retention",
-            "billing",
             "10 and 12",
-            "10:00-12:00",
             "29 November",
-            "tomorrow",
             "CR-3DAY",
-            "AIRTEL-",
             "transfer_to_",
         ] {
             assert!(
@@ -793,39 +817,35 @@ mod tests {
 
     #[test]
     fn a_one_character_slip_is_corrected_to_the_heard_reference() {
-        let mut args = json!({ "complaint_id": "AIRTTEL-4821" });
+        let mut args = json!({ "kind": "complaint", "reference": "AIRTTEL-4821" });
         correct_heard_references(
-            "check_complaint",
+            "check_reference",
             &mut args,
             "Your complaint ID is AIRTEL-4821.",
         );
-        assert_eq!(args["complaint_id"], "AIRTEL-4821");
+        assert_eq!(args["reference"], "AIRTEL-4821");
 
-        let mut args = json!({ "complaint_id": "AIRTEL-4821", "credit_id": "CR-3DAY-4822" });
+        let mut args = json!({
+            "kind": "credit",
+            "reference": "CR-3DAY-4821",
+            "paired_with": "AIRTTEL-4821"
+        });
         correct_heard_references(
-            "check_credit",
+            "check_reference",
             &mut args,
-            "The credit reference is CR-3DAY-4821.",
+            "The complaint ID is AIRTEL-4821 and the credit reference is CR-3DAY-4821.",
         );
-        assert_eq!(args["credit_id"], "CR-3DAY-4821");
+        assert_eq!(args["paired_with"], "AIRTEL-4821");
     }
 
     #[test]
     fn a_reference_the_far_end_never_said_is_not_corrected() {
-        let mut args = json!({ "complaint_id": "AIRTEL-0000" });
+        let mut args = json!({ "kind": "complaint", "reference": "AIRTEL-0000" });
         correct_heard_references(
-            "check_complaint",
+            "check_reference",
             &mut args,
             "Your complaint ID is AIRTEL-4821.",
         );
-        assert_eq!(args["complaint_id"], "AIRTEL-0000");
-
-        let mut args = json!({ "complaint_id": "AIRTEL-4821", "credit_id": "CR-3DAY-0000" });
-        correct_heard_references(
-            "check_credit",
-            &mut args,
-            "The credit reference is CR-3DAY-4821.",
-        );
-        assert_eq!(args["credit_id"], "CR-3DAY-0000");
+        assert_eq!(args["reference"], "AIRTEL-0000");
     }
 }

@@ -10,6 +10,8 @@ pub enum UiEvent {
         company: String,
         issue: String,
         model: String,
+        plan: String,
+        department: String,
     },
     LegOpened {
         leg: String,
@@ -91,8 +93,9 @@ pub enum UiEvent {
         brief: String,
     },
     Outcome {
-        complaint_id: String,
-        promised: String,
+        label: String,
+        reference: String,
+        detail: String,
         follow_up: String,
         user_wait_s: u32,
         transfers: u32,
