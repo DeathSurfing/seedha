@@ -28,9 +28,18 @@ services:
       LINE_BARGE_IN: "${LINE_BARGE_IN:-}"
       RUST_LOG: "${RUST_LOG:-info}"
       SYSTEM1_URL: "${SYSTEM1_URL:-http://system1:11502}"
+      LLAMA_BASE_URL: "${LLAMA_BASE_URL:-http://llm:11435}"
+      LLAMA_MODEL: "${LLAMA_MODEL:-qwen3-4b}"
+      TTS_URL: "${TTS_URL:-http://tts:11500}"
+      SYSTEM1_PLANNER: "${SYSTEM1_PLANNER:-on}"
+      SYSTEM1_TIMEOUT_MS: "${SYSTEM1_TIMEOUT_MS:-30000}"
       LINE_URL: "${LINE_URL:-http://line:8080}"
     depends_on:
       system1:
+        condition: service_healthy
+      tts:
+        condition: service_healthy
+      llm:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8080/api/health"]

@@ -872,6 +872,10 @@ fn reference_fallback(fact: &str, value: &str) -> String {
         "cancellation_id" => format!("The cancellation reference is {value}."),
         "order_id" => format!("The order ID is {value}."),
         "visit_id" => format!("The visit reference is {value}."),
+        "address_id" => format!("The address reference is {value}."),
+        "port_id" => format!("The porting reference is {value}."),
+        "bill_id" => format!("The bill reference is {value}."),
+        "ticket_id" => format!("The support reference is {value}."),
         _ => format!("The {fact} is {value}."),
     }
 }
@@ -886,6 +890,11 @@ fn tool_needs_phone(name: &str) -> bool {
             | "cancel_service"
             | "create_order"
             | "check_complaint"
+            | "check_order_status"
+            | "update_address"
+            | "request_port"
+            | "send_duplicate_bill"
+            | "reset_app_access"
     )
 }
 

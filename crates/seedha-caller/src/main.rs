@@ -5,6 +5,7 @@ mod tools;
 mod tts;
 
 use std::{
+    collections::BTreeSet,
     sync::{
         atomic::{AtomicU32, Ordering},
         Arc,
@@ -100,6 +101,7 @@ async fn main() {
         heard_reference: false,
         care_said: String::new(),
         care_lines: Vec::new(),
+        verified: BTreeSet::new(),
         debug,
         interrupts,
     };
@@ -317,6 +319,7 @@ struct Runtime {
     heard_reference: bool,
     care_said: String,
     care_lines: Vec<String>,
+    verified: BTreeSet<String>,
     debug: Arc<Mutex<DebugState>>,
     interrupts: Arc<AtomicU32>,
 }
@@ -329,6 +332,7 @@ impl Runtime {
         self.heard_reference = false;
         self.care_said.clear();
         self.care_lines.clear();
+        self.verified.clear();
     }
 
     fn hear(&mut self, text: &str) {
@@ -350,6 +354,65 @@ impl Runtime {
         }
     }
 
+    /// A reference the caller actually heard is verified deterministically
+    /// before the model's next turn. The model still speaks every line; this
+    /// only stops a 4B from saying thanks without checking what it heard.
+    async fn verify_heard_references(&mut self) {
+        let Some(brief) = self.brief.clone() else {
+            return;
+        };
+        let tools = CallerTools {
+            facts: brief.facts.clone(),
+            checks: brief.checks.clone(),
+        };
+        let tokens = heard_references(&self.care_said);
+        for check in &brief.checks {
+            if self.verified.contains(&check.kind) {
+                continue;
+            }
+            let Some(reference) = tokens
+                .iter()
+                .find(|token| crate::tools::reference_hash(token) == check.hash)
+            else {
+                continue;
+            };
+            let paired = check.pair_hash.and_then(|pair| {
+                tokens
+                    .iter()
+                    .find(|token| crate::tools::pair_hash(reference, token) == pair)
+            });
+            if check.pair_hash.is_some() && paired.is_none() {
+                continue;
+            }
+            let mut args = json!({ "kind": check.kind, "reference": reference });
+            if let Some(paired) = paired {
+                args["paired_with"] = json!(paired);
+            }
+            match tools.call("check_reference", args) {
+                Ok(result) => {
+                    self.line
+                        .telemetry(
+                            "ASSISTANT",
+                            "check_reference",
+                            &format!("{} reference", check.kind),
+                            "verified",
+                            result,
+                        )
+                        .await
+                        .ok();
+                    self.verified.insert(check.kind.clone());
+                    self.agent.messages.push(AgentMessage::user(format!(
+                        "[line] the {} reference was verified.",
+                        check.kind
+                    )));
+                }
+                Err(error) => {
+                    warn!(%error, kind = %check.kind, "the heard reference did not verify");
+                }
+            }
+        }
+    }
+
     async fn turn(&mut self, context: TurnContext) -> Result<(), String> {
         let connected = match context.connected {
             Some(ConnectedKind::Ai) => "the far end is an automated assistant",
@@ -361,6 +424,7 @@ impl Runtime {
             context.hold_ms / 1_000,
             context.gap_ms
         )));
+        self.verify_heard_references().await;
 
         let (text, source, latency_ms) = self.generate().await;
         let text = strip_expression_tags(&text);
@@ -492,12 +556,10 @@ impl Runtime {
     }
 }
 
-fn active_prober_tools(looked_up: bool, heard_reference: bool) -> Vec<ToolDefinition> {
+fn active_prober_tools(looked_up: bool, _heard_reference: bool) -> Vec<ToolDefinition> {
     let definitions = prober_tools();
     let wanted: &[&str] = if !looked_up {
         &["lookup_customer"]
-    } else if heard_reference {
-        &["check_reference"]
     } else {
         &[]
     };
@@ -756,14 +818,12 @@ mod tests {
                 kind: "complaint".into(),
                 hash: crate::tools::reference_hash("AIRTEL-4821"),
                 pair_hash: None,
-                status: "open".into(),
             }],
-            steps: vec!["Say the line is down.".into()],
         }
     }
 
     #[test]
-    fn the_caller_opens_the_tools_in_order() {
+    fn the_caller_opens_only_the_lookup_tool() {
         let names = |looked, heard| {
             active_prober_tools(looked, heard)
                 .iter()
@@ -772,7 +832,7 @@ mod tests {
         };
         assert_eq!(names(false, false), ["lookup_customer"]);
         assert!(names(true, false).is_empty());
-        assert_eq!(names(true, true), ["check_reference"]);
+        assert!(names(true, true).is_empty());
     }
 
     #[test]

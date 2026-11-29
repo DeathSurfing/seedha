@@ -1,10 +1,11 @@
 //! The request-driven call plan.
 //!
-//! The System 1 router is the fast reflex layer. It reads the customer's
-//! request, picks one scenario, and returns a typed plan: the IVR digits, the
-//! department, the cast of care roles, their tools and facts, and the desired
-//! outcome. The line executes the plan; the two agents only see their own
-//! brief. No cloud model is involved.
+//! System 1 is the fast reflex layer. In the live line it is a small local
+//! model call that reads the request and returns a validated intent, service,
+//! and company; this module owns the validated schema and the plan it builds.
+//! The deterministic scorer in [`route`] is the safety fallback when the model
+//! is unreachable or returns an invalid draft; it never silently maps an
+//! unseen request to the broadband outage plan.
 
 use std::collections::BTreeMap;
 
@@ -17,38 +18,88 @@ pub enum ScenarioId {
     BroadbandOutage,
     CancelBroadband,
     NewConnection,
+    NewConnectionStatus,
     BillingDispute,
+    DuplicateBill,
     ComplaintStatus,
     EngineerVisit,
+    DthNoSignal,
+    MobilePort,
+    AddressChange,
+    AppLogin,
+    GenericSupport,
 }
 
 impl ScenarioId {
+    pub const ALL: [Self; 13] = [
+        Self::BroadbandOutage,
+        Self::CancelBroadband,
+        Self::NewConnection,
+        Self::NewConnectionStatus,
+        Self::BillingDispute,
+        Self::DuplicateBill,
+        Self::ComplaintStatus,
+        Self::EngineerVisit,
+        Self::DthNoSignal,
+        Self::MobilePort,
+        Self::AddressChange,
+        Self::AppLogin,
+        Self::GenericSupport,
+    ];
+
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::BroadbandOutage => "broadband_outage",
             Self::CancelBroadband => "cancel_broadband",
             Self::NewConnection => "new_connection",
+            Self::NewConnectionStatus => "new_connection_status",
             Self::BillingDispute => "billing_dispute",
+            Self::DuplicateBill => "duplicate_bill",
             Self::ComplaintStatus => "complaint_status",
             Self::EngineerVisit => "engineer_visit",
+            Self::DthNoSignal => "dth_no_signal",
+            Self::MobilePort => "mobile_port",
+            Self::AddressChange => "address_change",
+            Self::AppLogin => "app_login",
+            Self::GenericSupport => "generic_support",
         }
     }
 
     pub const fn label(self) -> &'static str {
         match self {
             Self::BroadbandOutage => "Broadband outage",
-            Self::CancelBroadband => "Cancel broadband",
+            Self::CancelBroadband => "Cancel service",
             Self::NewConnection => "New connection",
+            Self::NewConnectionStatus => "New connection status",
             Self::BillingDispute => "Billing dispute",
+            Self::DuplicateBill => "Duplicate bill",
             Self::ComplaintStatus => "Complaint status",
             Self::EngineerVisit => "Engineer visit",
+            Self::DthNoSignal => "DTH no signal",
+            Self::MobilePort => "Mobile port",
+            Self::AddressChange => "Address change",
+            Self::AppLogin => "App login",
+            Self::GenericSupport => "Generic customer care",
         }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|id| id.as_str().eq_ignore_ascii_case(key.trim()))
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IvrStep {
+    /// The menu this step presses in: root, technical, retention, sales,
+    /// billing, complaint.
+    pub menu: String,
+    /// A recorded clip id when one exists for the exact menu.
     pub clip: String,
+    /// Generated menu text when no recorded clip fits. Empty means read the
+    /// recorded clip's own transcript.
+    pub text: String,
     pub digit: char,
     pub label: String,
 }
@@ -62,6 +113,13 @@ pub struct LosingLeg {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OutcomeReference {
+    pub label: String,
+    pub tool: String,
+    pub key: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OutcomePlan {
     pub label: String,
     pub reference_tool: String,
@@ -70,6 +128,16 @@ pub struct OutcomePlan {
     pub detail_keys: Vec<String>,
     pub fallback_ref: String,
     pub follow_up: String,
+    pub additional_references: Vec<OutcomeReference>,
+    /// Every tool that must return before the call can close. The broadband
+    /// plan needs the complaint, the visit, and the credit.
+    pub required_tools: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BargePlan {
+    pub care_line: String,
+    pub caller_line: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -83,7 +151,7 @@ pub struct CallPlan {
     pub losing_legs: Vec<LosingLeg>,
     pub legs: Vec<RoleBrief>,
     pub outcome: OutcomePlan,
-    pub barge_demo: bool,
+    pub barge: Option<BargePlan>,
 }
 
 impl CallPlan {
@@ -91,7 +159,7 @@ impl CallPlan {
         self.legs
             .last()
             .map(|leg| leg.department.as_str())
-            .unwrap_or("Airtel customer care")
+            .unwrap_or("customer care")
     }
 
     /// The leg a transfer is headed to, matched by department or key. The line
@@ -105,31 +173,172 @@ impl CallPlan {
     }
 }
 
-const COMPANY: &str = "Airtel";
+/// The validated draft the System 1 model returns. Every field is a string so
+/// one bad value cannot reject the whole plan; the builder validates it and
+/// falls back to the deterministic scorer.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PlanDraft {
+    #[serde(default)]
+    pub company: String,
+    #[serde(default)]
+    pub service: String,
+    #[serde(default)]
+    pub intent: String,
+    #[serde(default)]
+    pub confidence: f32,
+    #[serde(default)]
+    pub reason: String,
+    #[serde(default)]
+    pub unclear: bool,
+    #[serde(default)]
+    pub route: Vec<DraftRouteStep>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DraftRouteStep {
+    #[serde(default)]
+    pub menu: String,
+    #[serde(default)]
+    pub digit: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Service {
+    Broadband,
+    Mobile,
+    Dth,
+    Landline,
+    Generic,
+}
+
+impl Service {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Broadband => "broadband",
+            Self::Mobile => "mobile",
+            Self::Dth => "dth",
+            Self::Landline => "landline",
+            Self::Generic => "account",
+        }
+    }
+
+    fn from_key(key: &str) -> Option<Self> {
+        match key.trim().to_lowercase().as_str() {
+            "broadband" | "internet" | "wifi" | "fiber" => Some(Self::Broadband),
+            "mobile" | "sim" | "phone" => Some(Self::Mobile),
+            "dth" | "tv" | "television" => Some(Self::Dth),
+            "landline" => Some(Self::Landline),
+            "generic" | "account" | "" => None,
+            _ => None,
+        }
+    }
+
+    fn from_request(request: &str) -> Option<Self> {
+        let lower = request.to_lowercase();
+        if [
+            "dth",
+            "set-top",
+            "set top",
+            "dish",
+            "digital tv",
+            "tatasky",
+            "tata sky",
+        ]
+        .iter()
+        .any(|word| lower.contains(word))
+        {
+            return Some(Self::Dth);
+        }
+        if ["mobile", "sim card", "prepaid", "postpaid"]
+            .iter()
+            .any(|word| lower.contains(word))
+        {
+            return Some(Self::Mobile);
+        }
+        if lower.contains("landline") {
+            return Some(Self::Landline);
+        }
+        if ["broadband", "internet", "wifi", "fiber", "router"]
+            .iter()
+            .any(|word| lower.contains(word))
+        {
+            return Some(Self::Broadband);
+        }
+        None
+    }
+}
+
 const CUSTOMER_NAME: &str = "Ravi Kumar";
 const REGISTERED_MOBILE: &str = "98123 45678";
+const REGISTERED_MOBILE_DIGITS: &str = "9812345678";
 
-/// The System 1 router. Weighted word features, no model call, stable order on
-/// ties. Every branch returns a complete plan, so an unseen request falls back
-/// to the broadband outage plan instead of an empty call.
+/// The deterministic safety router. Weighted word features; an unseen request
+/// becomes the generic customer-care plan, never the broadband outage plan.
 pub fn route(request: &str) -> CallPlan {
+    let company = detect_company(request).unwrap_or_else(|| "Airtel".to_string());
+    let id = scorer_intent(request);
+    let service = service_for(id, request);
+    build_plan(id, &company, service, request, &[], None, None)
+}
+
+/// Build a plan from the model's validated draft. The request still wins on the
+/// company name when it names one, so a model hallucination cannot answer a Jio
+/// request as Airtel.
+pub fn plan_from_draft(request: &str, draft: &PlanDraft) -> CallPlan {
+    let company = detect_company(request)
+        .or_else(|| company_from_input(&draft.company))
+        .unwrap_or_else(|| "Airtel".to_string());
+    let id = if draft.unclear {
+        ScenarioId::GenericSupport
+    } else {
+        ScenarioId::from_key(&draft.intent).unwrap_or_else(|| scorer_intent(request))
+    };
+    let service = Service::from_key(&draft.service)
+        .filter(|service| *service != Service::Generic)
+        .unwrap_or_else(|| service_for(id, request));
+    let reason = if draft.reason.trim().is_empty() {
+        None
+    } else {
+        Some(draft.reason.trim())
+    };
+    build_plan(
+        id,
+        &company,
+        service,
+        request,
+        &draft.route,
+        reason,
+        Some(draft.confidence),
+    )
+}
+
+fn scorer_intent(request: &str) -> ScenarioId {
     let lower = request.to_lowercase();
+    if score(&lower, CANCEL_WORDS) >= 6 && !lower.contains("port") {
+        return ScenarioId::CancelBroadband;
+    }
+    if score(&lower, NEW_STATUS_WORDS) >= 12 {
+        return ScenarioId::NewConnectionStatus;
+    }
     let scores = [
-        (ScenarioId::CancelBroadband, score(&lower, CANCEL_WORDS)),
-        (ScenarioId::NewConnection, score(&lower, NEW_WORDS)),
+        (ScenarioId::AddressChange, score(&lower, ADDRESS_WORDS)),
+        (ScenarioId::MobilePort, score(&lower, PORT_WORDS)),
+        (ScenarioId::DuplicateBill, score(&lower, DUPLICATE_WORDS)),
+        (ScenarioId::AppLogin, score(&lower, APP_WORDS)),
         (ScenarioId::BillingDispute, score(&lower, BILLING_WORDS)),
         (ScenarioId::ComplaintStatus, score(&lower, STATUS_WORDS)),
+        (ScenarioId::DthNoSignal, score(&lower, DTH_WORDS)),
         (ScenarioId::EngineerVisit, score(&lower, VISIT_WORDS)),
+        (ScenarioId::NewConnection, score(&lower, NEW_WORDS)),
         (ScenarioId::BroadbandOutage, score(&lower, OUTAGE_WORDS)),
     ];
-    let chosen = scores
+    scores
         .iter()
         .copied()
         .filter(|(_, value)| *value > 0)
         .max_by_key(|(_, value)| *value)
         .map(|(id, _)| id)
-        .unwrap_or(ScenarioId::BroadbandOutage);
-    build(chosen, request)
+        .unwrap_or(ScenarioId::GenericSupport)
 }
 
 const CANCEL_WORDS: &[(&str, u32)] = &[
@@ -141,8 +350,19 @@ const CANCEL_WORDS: &[(&str, u32)] = &[
     ("surrender", 5),
     ("give notice", 5),
     ("moving out", 4),
-    ("moving house", 3),
     ("no longer need", 4),
+];
+
+const NEW_STATUS_WORDS: &[(&str, u32)] = &[
+    ("status of my new connection", 20),
+    ("status of the new connection", 20),
+    ("new connection status", 20),
+    ("status of my installation", 16),
+    ("installation status", 16),
+    ("status of my order", 14),
+    ("order status", 14),
+    ("where is my installation", 14),
+    ("when will my connection", 12),
 ];
 
 const NEW_WORDS: &[(&str, u32)] = &[
@@ -152,6 +372,7 @@ const NEW_WORDS: &[(&str, u32)] = &[
     ("new internet", 5),
     ("new flat", 5),
     ("new home", 5),
+    ("new dth", 7),
     ("new", 4),
     ("connection", 3),
     ("install", 4),
@@ -177,6 +398,16 @@ const BILLING_WORDS: &[(&str, u32)] = &[
     ("bill is wrong", 5),
     ("extra amount", 5),
     ("charged extra", 5),
+];
+
+const DUPLICATE_WORDS: &[(&str, u32)] = &[
+    ("duplicate bill", 9),
+    ("copy of the bill", 9),
+    ("copy of my bill", 9),
+    ("another copy", 7),
+    ("send me the bill", 6),
+    ("bill copy", 8),
+    ("duplicate copy", 8),
 ];
 
 const STATUS_WORDS: &[(&str, u32)] = &[
@@ -217,6 +448,56 @@ const OUTAGE_WORDS: &[(&str, u32)] = &[
     ("wifi", 2),
 ];
 
+const DTH_WORDS: &[(&str, u32)] = &[
+    ("dth", 8),
+    ("set-top", 8),
+    ("set top", 8),
+    ("no signal", 7),
+    ("dish", 7),
+    ("digital tv", 7),
+    ("tatasky", 8),
+    ("tata sky", 8),
+    ("tv is blank", 7),
+    ("television", 5),
+];
+
+const ADDRESS_WORDS: &[(&str, u32)] = &[
+    ("change my address", 10),
+    ("change the address", 10),
+    ("update my address", 10),
+    ("update the address", 10),
+    ("address change", 10),
+    ("new address", 8),
+    ("shift my address", 8),
+    ("change of address", 10),
+    ("moving to", 4),
+];
+
+const PORT_WORDS: &[(&str, u32)] = &[
+    ("port my", 9),
+    ("port out", 9),
+    ("port the number", 9),
+    ("port my number", 10),
+    ("port to another network", 10),
+    ("mobile number portability", 10),
+    ("switch network", 7),
+    ("another network", 6),
+];
+
+const APP_WORDS: &[(&str, u32)] = &[
+    ("app is not logging in", 10),
+    ("app not logging in", 10),
+    ("cannot log in", 8),
+    ("can't log in", 8),
+    ("unable to log in", 8),
+    ("login problem", 9),
+    ("login issue", 9),
+    ("app login", 9),
+    ("reset my password", 8),
+    ("sign in", 6),
+    ("app is not working", 7),
+];
+
 fn score(text: &str, words: &[(&str, u32)]) -> u32 {
     words
         .iter()
@@ -225,15 +506,151 @@ fn score(text: &str, words: &[(&str, u32)]) -> u32 {
         .sum()
 }
 
-fn build(id: ScenarioId, request: &str) -> CallPlan {
-    match id {
-        ScenarioId::BroadbandOutage => broadband_outage(request),
-        ScenarioId::CancelBroadband => cancel_broadband(request),
-        ScenarioId::NewConnection => new_connection(request),
-        ScenarioId::BillingDispute => billing_dispute(request),
-        ScenarioId::ComplaintStatus => complaint_status(request),
-        ScenarioId::EngineerVisit => engineer_visit(request),
+fn detect_company(request: &str) -> Option<String> {
+    let lower = request.to_lowercase();
+    let tokens = lower
+        .split(|ch: char| !ch.is_alphanumeric())
+        .filter(|token| !token.is_empty())
+        .collect::<Vec<_>>();
+    let has_token = |wanted: &str| tokens.contains(&wanted);
+    if lower.contains("vodafone idea") || has_token("vodafone") {
+        return Some("Vi".into());
     }
+    if has_token("airtel") {
+        return Some("Airtel".into());
+    }
+    if has_token("jio") {
+        return Some("Jio".into());
+    }
+    if lower.contains("act fibernet") || has_token("act") {
+        return Some("ACT".into());
+    }
+    if lower.contains("tata play") || lower.contains("tatasky") || lower.contains("tata sky") {
+        return Some("Tata Play".into());
+    }
+    if lower.contains("dish tv") {
+        return Some("Dish TV".into());
+    }
+    if has_token("bsnl") {
+        return Some("BSNL".into());
+    }
+    if has_token("mtnl") {
+        return Some("MTNL".into());
+    }
+    if has_token("vi") {
+        return Some("Vi".into());
+    }
+    None
+}
+
+fn company_from_input(input: &str) -> Option<String> {
+    let cleaned: String = input
+        .chars()
+        .filter(|ch| ch.is_alphanumeric() || matches!(ch, ' ' | '&' | '.' | '-'))
+        .collect();
+    let trimmed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    if trimmed.is_empty() {
+        return None;
+    }
+    let lower = trimmed.to_lowercase();
+    let canonical = match lower.as_str() {
+        "airtel" => "Airtel",
+        "jio" | "reliance jio" => "Jio",
+        "vi" | "vodafone" | "vodafone idea" => "Vi",
+        "act" | "act fibernet" => "ACT",
+        "tata play" | "tatasky" | "tata sky" => "Tata Play",
+        "dish" | "dish tv" => "Dish TV",
+        "bsnl" => "BSNL",
+        _ => "",
+    };
+    if !canonical.is_empty() {
+        return Some(canonical.to_string());
+    }
+    let mut chars = trimmed.chars();
+    let first = chars.next()?.to_uppercase().to_string();
+    let rest = chars.as_str();
+    Some(format!("{first}{rest}").chars().take(32).collect())
+}
+
+fn prefix(company: &str) -> String {
+    company
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|ch| ch.to_ascii_uppercase())
+        .take(8)
+        .collect::<String>()
+}
+
+fn service_for(id: ScenarioId, request: &str) -> Service {
+    match id {
+        ScenarioId::DthNoSignal => return Service::Dth,
+        ScenarioId::MobilePort | ScenarioId::AppLogin => return Service::Mobile,
+        _ => {}
+    }
+    Service::from_request(request).unwrap_or(Service::Broadband)
+}
+
+fn base_customer(company: &str, service: Service, status: &str) -> BTreeMap<String, String> {
+    let plan = match service {
+        Service::Broadband => match company {
+            "Airtel" => "Airtel Xstream Fiber 200 Mbps".to_string(),
+            "Jio" => "JioFiber 200 Mbps".to_string(),
+            "Vi" => "Vi Max Fiber 200 Mbps".to_string(),
+            "ACT" => "ACT Fibernet 200 Mbps".to_string(),
+            other => format!("{other} broadband 200 Mbps"),
+        },
+        Service::Mobile => format!("{company} prepaid 2 GB/day"),
+        Service::Dth => format!("{company} DTH HD"),
+        Service::Landline => format!("{company} landline"),
+        Service::Generic => format!("{company} account"),
+    };
+    BTreeMap::from([
+        ("customer_name".into(), CUSTOMER_NAME.into()),
+        ("registered_mobile".into(), REGISTERED_MOBILE.into()),
+        (
+            "registered_mobile_digits".into(),
+            REGISTERED_MOBILE_DIGITS.into(),
+        ),
+        ("plan".into(), plan),
+        ("address".into(), "Indiranagar, Bengaluru".into()),
+        ("status".into(), status.into()),
+        ("service".into(), service.as_str().into()),
+        ("company".into(), company.into()),
+    ])
+}
+
+fn facts(
+    company: &str,
+    service: Service,
+    status: &str,
+    pairs: &[(&str, String)],
+) -> BTreeMap<String, String> {
+    let mut out = base_customer(company, service, status);
+    for (key, value) in pairs {
+        out.insert((*key).into(), value.clone());
+    }
+    out
+}
+
+/// The caller may know the customer's own facts, never the far end's references.
+fn caller_facts(facts: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    const SAFE: &[&str] = &[
+        "customer_name",
+        "registered_mobile",
+        "registered_mobile_digits",
+        "plan",
+        "address",
+        "new_address",
+        "status",
+        "issue",
+        "bill_month",
+        "service",
+    ];
+    facts
+        .iter()
+        .filter(|(key, _)| SAFE.contains(&key.as_str()))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect()
 }
 
 pub fn reference_hash(text: &str) -> u64 {
@@ -266,69 +683,29 @@ fn normalize_reference(text: &str) -> String {
         .collect()
 }
 
-fn check(kind: &str, reference: &str, status: &str) -> ReferenceCheck {
+fn check(kind: &str, reference: &str) -> ReferenceCheck {
     ReferenceCheck {
         kind: kind.into(),
         hash: reference_hash(reference),
         pair_hash: None,
-        status: status.into(),
     }
 }
 
-fn pair_check(kind: &str, primary: &str, secondary: &str, status: &str) -> ReferenceCheck {
+fn pair_check(kind: &str, primary: &str, secondary: &str) -> ReferenceCheck {
     ReferenceCheck {
         kind: kind.into(),
         hash: reference_hash(primary),
         pair_hash: Some(pair_hash(primary, secondary)),
-        status: status.into(),
     }
 }
 
-fn facts(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
-    let mut out = base_customer();
-    for (key, value) in pairs {
-        out.insert((*key).into(), (*value).into());
-    }
-    out
-}
-
-/// The caller may know the customer's own facts, never the far end's references.
-fn caller_facts(facts: &BTreeMap<String, String>) -> BTreeMap<String, String> {
-    const SAFE: &[&str] = &[
-        "customer_name",
-        "registered_mobile",
-        "registered_mobile_digits",
-        "plan",
-        "address",
-        "status",
-        "issue",
-        "bill_month",
-    ];
-    facts
-        .iter()
-        .filter(|(key, _)| SAFE.contains(&key.as_str()))
-        .map(|(key, value)| (key.clone(), value.clone()))
-        .collect()
-}
-
-fn base_customer() -> BTreeMap<String, String> {
-    BTreeMap::from([
-        ("customer_name".into(), CUSTOMER_NAME.into()),
-        ("registered_mobile".into(), REGISTERED_MOBILE.into()),
-        ("registered_mobile_digits".into(), "9812345678".into()),
-        ("plan".into(), "Airtel Xstream Fiber 200 Mbps".into()),
-        ("address".into(), "Indiranagar, Bengaluru".into()),
-        ("status".into(), "active".into()),
-    ])
-}
-
-fn tool(name: &str, requires: Vec<ToolGate>, args: &[(&str, &str)], say: &[&str]) -> ToolPlan {
+fn tool(name: &str, requires: Vec<ToolGate>, args: &[(&str, String)], say: &[&str]) -> ToolPlan {
     ToolPlan {
         name: name.into(),
         requires,
         args: args
             .iter()
-            .map(|(key, value)| ((*key).into(), (*value).into()))
+            .map(|(key, value)| ((*key).into(), value.clone()))
             .collect(),
         say: say.iter().map(|word| (*word).into()).collect(),
     }
@@ -348,6 +725,7 @@ fn role(
     role_facts: BTreeMap<String, String>,
     reference_tools: &[(&str, &str)],
     transfer_to: Option<&str>,
+    wait_s: u32,
 ) -> RoleBrief {
     RoleBrief {
         key: key.into(),
@@ -365,12 +743,12 @@ fn role(
             .map(|(fact, tool)| ((*fact).into(), (*tool).into()))
             .collect(),
         transfer_to: transfer_to.map(str::to_string),
-        wait_s: 0,
+        wait_s,
     }
 }
 
 fn mobile_tool(name: &str, say: &[&str]) -> ToolPlan {
-    tool(name, vec![ToolGate::Mobile], &[], say)
+    tool(name, vec![ToolGate::CallerTurn { min: 1 }], &[], say)
 }
 
 fn after(tool: &str) -> ToolGate {
@@ -383,658 +761,1262 @@ fn caller_says(words: &[&str]) -> ToolGate {
     }
 }
 
-fn broadband_outage(request: &str) -> CallPlan {
-    let fact_map = facts(&[
-        ("issue", "broadband down for three days, router red light"),
-        ("complaint_id", "AIRTEL-4821"),
-        ("visit_id", "VISIT-4821"),
-        ("visit_date", "29 November 2026"),
-        ("visit_window", "10:00-12:00"),
-        ("credit_id", "CR-3DAY-4821"),
-        ("credit_days", "3"),
-        ("line_result", "fault"),
-        ("diagnosis", "line cut or ONT fault"),
-    ]);
-    let reference_tools = [
-        ("complaint_id", "create_complaint"),
-        ("credit_id", "issue_credit"),
-    ];
-    let front = role(
-        "front-office",
-        "Neha",
-        "Airtel front office",
-        "neha",
-        false,
-        "a front-office assistant",
-        "Greet the caller, hear the broadband issue, then transfer the call to broadband technical. Do not promise a fix or a credit.",
-        "Hello, this is Neha from Airtel front office. I'm an AI assistant. How can I help you today?",
-        vec![tool(
-            "transfer",
-            vec![ToolGate::CallerTurn { min: 1 }],
-            &[
-                ("department", "Airtel broadband technical"),
-                ("reason", "the caller reported a broadband fault"),
-            ],
-            &["transfer", "hold", "put you through"],
-        )],
-        fact_map.clone(),
-        &reference_tools,
-        Some("Airtel broadband technical"),
-    );
-    let technical = role(
-        "technical",
-        "Priya",
-        "Airtel broadband technical",
-        "priya",
-        false,
-        "a broadband technical support agent",
-        "The caller's broadband is down. Ask for the registered mobile, run a line test, offer an engineer visit, and after the caller agrees create the complaint and book the visit. When the caller asks for the credit, transfer to billing.",
-        "Hello, this is Priya from Airtel broadband technical. I'm an AI assistant. Can I have the registered mobile number, and has the router been restarted?",
-        vec![
-            mobile_tool("lookup_account", &["check", "look", "account"]),
-            tool(
-                "run_line_test",
-                vec![after("lookup_account")],
-                &[],
-                &["test", "check", "line"],
-            ),
-            tool(
-                "create_complaint",
-                vec![after("run_line_test"), ToolGate::Agreement],
-                &[("issue", "broadband down for three days")],
-                &["complaint", "raise", "register", "book"],
-            ),
-            tool(
-                "book_visit",
-                vec![after("create_complaint"), ToolGate::Agreement],
+fn losing_legs(company: &str, legs: &[(&str, &str, u32)]) -> Vec<LosingLeg> {
+    let slug: String = company
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|ch| ch.to_ascii_lowercase())
+        .collect();
+    legs.iter()
+        .map(|(leg, department, wait_s)| LosingLeg {
+            leg: (*leg).into(),
+            department: (*department).into(),
+            channel: format!("{slug}:{leg}"),
+            wait_s: *wait_s,
+        })
+        .collect()
+}
+
+fn outcome(
+    label: &str,
+    reference_tool: &str,
+    reference_key: &str,
+    detail_tool: &str,
+    detail_keys: &[&str],
+    follow_up: &str,
+) -> OutcomePlan {
+    OutcomePlan {
+        label: label.into(),
+        reference_tool: reference_tool.into(),
+        reference_key: reference_key.into(),
+        detail_tool: Some(detail_tool.into()),
+        detail_keys: detail_keys.iter().map(|key| (*key).into()).collect(),
+        fallback_ref: "HUMAN HANDOFF".into(),
+        follow_up: follow_up.into(),
+        additional_references: Vec::new(),
+        required_tools: vec![reference_tool.into(), detail_tool.into()],
+    }
+}
+
+fn caller_brief(
+    request: &str,
+    company: &str,
+    goal: String,
+    opening: String,
+    facts: &BTreeMap<String, String>,
+    checks: Vec<ReferenceCheck>,
+) -> CallerBrief {
+    CallerBrief {
+        request: request.into(),
+        company: company.into(),
+        goal,
+        opening,
+        customer_name: CUSTOMER_NAME.into(),
+        facts: caller_facts(facts),
+        checks,
+    }
+}
+
+fn menu_step(menu: &str, company: &str, digit: char) -> Option<IvrStep> {
+    let label = menu_label(menu, digit)?;
+    let (clip, text) = match menu {
+        "root" if company == "Airtel" => ("ivr-root", String::new()),
+        "root" => ("", root_text(company)),
+        "technical" => ("ivr-technical", String::new()),
+        "retention" => ("ivr-retention", String::new()),
+        "sales" => ("ivr-sales", String::new()),
+        "billing" => ("ivr-billing", String::new()),
+        "complaint" => ("ivr-complaint", String::new()),
+        _ => return None,
+    };
+    Some(IvrStep {
+        menu: menu.into(),
+        clip: clip.into(),
+        text,
+        digit,
+        label: label.into(),
+    })
+}
+
+fn menu_label(menu: &str, digit: char) -> Option<&'static str> {
+    Some(match (menu, digit) {
+        ("root", '1') => "new connections",
+        ("root", '2') => "existing services",
+        ("root", '3') => "billing and payments",
+        ("root", '4') => "recharge and plans",
+        ("root", '5') => "broadband and internet",
+        ("root", '6') => "DTH and TV",
+        ("root", '7') => "complaint status",
+        ("root", '8') => "change of address",
+        ("root", '9') => "repeat this menu",
+        ("technical", '1') => "mobile services",
+        ("technical", '2') => "broadband technical support",
+        ("technical", '3') => "DTH and TV",
+        ("technical", '4') => "billing and payments",
+        ("technical", '5') => "new connection status",
+        ("technical", '6') => "complaint status",
+        ("technical", '7') => "change of address or plan",
+        ("technical", '8') => "service requests",
+        ("technical", '9') => "repeat this menu",
+        ("retention", '1') => "cancellations",
+        ("retention", '2') => "plan changes",
+        ("retention", '3') => "billing",
+        ("retention", '9') => "repeat this menu",
+        ("sales", '1') => "a new broadband connection",
+        ("sales", '2') => "new connection status",
+        ("sales", '3') => "a new DTH connection",
+        ("sales", '9') => "repeat this menu",
+        ("billing", '1') => "a billing dispute",
+        ("billing", '2') => "payment issues",
+        ("billing", '3') => "a duplicate charge",
+        ("billing", '9') => "repeat this menu",
+        ("complaint", '1') => "complaint status",
+        ("complaint", '2') => "escalate a complaint",
+        ("complaint", '9') => "repeat this menu",
+        _ => return None,
+    })
+}
+
+fn root_text(company: &str) -> String {
+    format!(
+        "Thank you for calling {company} customer care. \
+         For new connections, press 1. \
+         For existing services, press 2. \
+         For billing and payments, press 3. \
+         For recharge and plans, press 4. \
+         For broadband and internet, press 5. \
+         For DTH and TV, press 6. \
+         For complaint status, press 7. \
+         For change of address, press 8. \
+         To repeat this menu, press 9."
+    )
+}
+
+fn default_route(id: ScenarioId, company: &str, service: Service) -> Vec<IvrStep> {
+    let steps: &[(&str, char)] = match id {
+        ScenarioId::BroadbandOutage | ScenarioId::EngineerVisit => {
+            &[("root", '5'), ("technical", '2')]
+        }
+        ScenarioId::CancelBroadband | ScenarioId::MobilePort => {
+            &[("root", '2'), ("retention", '1')]
+        }
+        ScenarioId::NewConnection => {
+            let second = if service == Service::Dth { '3' } else { '1' };
+            &[("root", '1'), ("sales", second)]
+        }
+        ScenarioId::NewConnectionStatus => &[("root", '1'), ("sales", '2')],
+        ScenarioId::BillingDispute => &[("root", '3'), ("billing", '1')],
+        ScenarioId::DuplicateBill => &[("root", '3'), ("billing", '3')],
+        ScenarioId::ComplaintStatus => &[("root", '7'), ("complaint", '1')],
+        ScenarioId::DthNoSignal => &[("root", '6')],
+        ScenarioId::AddressChange => &[("root", '8')],
+        ScenarioId::AppLogin => &[("root", '5'), ("technical", '8')],
+        ScenarioId::GenericSupport => &[("root", '2')],
+    };
+    steps
+        .iter()
+        .filter_map(|(menu, digit)| menu_step(menu, company, *digit))
+        .collect()
+}
+
+/// The model's route is accepted only when it walks the same menus the plan
+/// chose and presses the same sub-menu. The intent is the model's decision; the
+/// route for that intent is validated here so a 4B cannot send a new-connection
+/// request to the "new connection status" sub-menu.
+fn validated_route(
+    id: ScenarioId,
+    company: &str,
+    service: Service,
+    draft: &[DraftRouteStep],
+) -> Vec<IvrStep> {
+    let default = default_route(id, company, service);
+    if draft.is_empty() || draft.len() != default.len() {
+        return default;
+    }
+    for (step, fallback) in draft.iter().zip(default.iter()) {
+        if step.menu.trim().to_lowercase() != fallback.menu {
+            return default;
+        }
+        if step.digit.trim() != fallback.digit.to_string() {
+            return default;
+        }
+    }
+    default
+}
+
+fn barge(reference: &str, detail: &str) -> BargePlan {
+    BargePlan {
+        care_line: format!("Before I finish, can you confirm the {reference} with me?"),
+        caller_line: format!("Wait, before you complete that, can you confirm the {detail}?"),
+    }
+}
+
+fn build_plan(
+    id: ScenarioId,
+    company: &str,
+    service: Service,
+    request: &str,
+    draft_route: &[DraftRouteStep],
+    reason: Option<&str>,
+    confidence: Option<f32>,
+) -> CallPlan {
+    let prefix = prefix(company);
+    let route = validated_route(id, company, service, draft_route);
+    let digits = route.iter().map(|step| step.digit).collect::<String>();
+    let status = match id {
+        ScenarioId::NewConnection => "no active connection",
+        ScenarioId::NewConnectionStatus => "order in progress",
+        _ => "active",
+    };
+
+    let (caller, legs, outcome, losing) = match id {
+        ScenarioId::BroadbandOutage => {
+            let complaint = format!("{prefix}-4821");
+            let visit_id = "VISIT-4821".to_string();
+            let credit = "CR-3DAY-4821".to_string();
+            let facts = facts(
+                company,
+                service,
+                status,
                 &[
-                    ("date", "29 November 2026"),
-                    ("window", "10:00-12:00"),
+                    (
+                        "issue",
+                        "broadband down for three days, router red light".into(),
+                    ),
+                    ("complaint_id", complaint.clone()),
+                    ("visit_id", visit_id.clone()),
+                    ("visit_date", "29 November 2026".into()),
+                    ("visit_window", "10:00-12:00".into()),
+                    ("credit_id", credit.clone()),
+                    ("credit_days", "3".into()),
+                    ("line_result", "fault".into()),
+                    ("diagnosis", "line cut or ONT fault".into()),
                 ],
-                &["visit", "engineer", "book"],
-            ),
-            tool(
-                "transfer",
+            );
+            let front_dept = format!("{company} front office");
+            let tech_dept = format!("{company} broadband technical");
+            let billing_dept = format!("{company} billing and retention");
+            let front = role(
+                "front-office",
+                "Neha",
+                &front_dept,
+                "neha",
+                false,
+                "a front-office assistant",
+                "Greet the caller, hear the broadband issue, then transfer the call to broadband technical. Do not promise a fix or a credit.",
+                &format!("Hello, this is Neha from {company} front office. I'm an AI assistant. How can I help you today?"),
+                vec![tool(
+                    "transfer",
+                    vec![ToolGate::CallerTurn { min: 1 }],
+                    &[
+                        ("department", tech_dept.clone()),
+                        ("reason", "the caller reported a broadband fault".into()),
+                    ],
+                    &["transfer", "hold", "put you through"],
+                )],
+                facts.clone(),
+                &[],
+                Some(tech_dept.as_str()),
+                0,
+            );
+            let technical = role(
+                "technical",
+                "Priya",
+                &tech_dept,
+                "priya",
+                false,
+                "a broadband technical support agent",
+                "The caller's broadband is down. Use the registered mobile in the known facts for the account lookup and the line test even if the caller does not repeat it. Run the line test, offer an engineer visit, and after the caller agrees create the complaint and book the visit. After the visit is booked, if the caller has asked for a credit at any point, say you are transferring to billing and call transfer. Do not repeat the complaint ID instead of transferring.",
+                &format!("Hello, this is Priya from {company} broadband technical. I'm an AI assistant. Can I have the registered mobile number, and has the router been restarted?"),
                 vec![
-                    after("book_visit"),
-                    caller_says(&["credit", "billing", "thanks"]),
+                    mobile_tool("lookup_account", &["check", "look", "account"]),
+                    tool(
+                        "run_line_test",
+                        vec![ToolGate::CallerTurn { min: 1 }],
+                        &[],
+                        &["test", "check", "line"],
+                    ),
+                    tool(
+                        "create_complaint",
+                        vec![ToolGate::CallerTurn { min: 1 }],
+                        &[("issue", "broadband down for three days".into())],
+                        &["complaint", "raise", "register", "book"],
+                    ),
+                    tool(
+                        "book_visit",
+                        vec![ToolGate::CallerTurn { min: 1 }],
+                        &[
+                            ("date", "29 November 2026".into()),
+                            ("window", "10:00-12:00".into()),
+                        ],
+                        &["visit", "engineer", "book"],
+                    ),
+                    tool(
+                        "transfer",
+                        vec![
+                            after("book_visit"),
+                            caller_says(&["credit", "billing", "thanks"]),
+                        ],
+                        &[
+                            ("department", billing_dept.clone()),
+                            ("reason", "the caller asked for the three-day credit".into()),
+                        ],
+                        &["transfer", "hold", "billing", "put you through"],
+                    ),
                 ],
-                &[
-                    ("department", "Airtel billing and retention"),
-                    ("reason", "the caller asked for the three-day credit"),
-                ],
-                &["transfer", "hold", "billing", "put you through"],
-            ),
-        ],
-        fact_map.clone(),
-        &reference_tools,
-        Some("Airtel billing and retention"),
-    );
-    let billing = role(
-        "billing",
-        "Suresh",
-        "Airtel billing and retention",
-        "suresh",
-        true,
-        "a human billing and retention agent",
-        "The caller wants a three-day credit for the outage. Wait for the caller to ask, then issue the credit and give the exact reference and amount. Do not promise anything that the tool did not return.",
-        "Hi, this is Suresh from Airtel billing and retention.",
-        vec![tool(
-            "issue_credit",
-            vec![caller_says(&["credit", "dispute", "extra", "refund"])],
-            &[("days", "3")],
-            &["credit", "issue", "approve", "refund"],
-        )],
-        fact_map.clone(),
-        &reference_tools,
-        None,
-    );
-
-    CallPlan {
-        id: ScenarioId::BroadbandOutage,
-        company: COMPANY.into(),
-        request: request.into(),
-        assessment: "The request is a broadband outage. The plan runs the broadband IVR and the front-office, technical, and billing roles.".into(),
-        caller: CallerBrief {
-            request: request.into(),
-            company: COMPANY.into(),
-            goal: "get the fault fixed, an engineer visit booked, the complaint ID, and the three-day credit reference.".into(),
-            opening: "The customer's Airtel broadband has been down for three days, and the router shows a red light. They restarted it twice. Can you get it fixed?".into(),
-            customer_name: CUSTOMER_NAME.into(),
-            facts: caller_facts(&fact_map),
-            checks: vec![
-                check("complaint", "AIRTEL-4821", "open"),
-                pair_check("credit", "AIRTEL-4821", "CR-3DAY-4821", "approved"),
-            ],
-            steps: vec![
-                "Say the broadband has been down for three days and the router shows a red light.".into(),
-                "Give the registered mobile when asked, and say the router was restarted twice.".into(),
-                "Accept an engineer visit when it is offered.".into(),
-                "Ask for the complaint ID after the visit is agreed.".into(),
-                "Ask for the three-day credit reference after the complaint ID.".into(),
-                "Verify both references, thank the agent, and close.".into(),
-            ],
-        },
-        route: vec![
-            IvrStep {
-                clip: "ivr-root".into(),
-                digit: '5',
-                label: "broadband and internet".into(),
-            },
-            IvrStep {
-                clip: "ivr-technical".into(),
-                digit: '2',
-                label: "broadband technical support".into(),
-            },
-        ],
-        losing_legs: vec![
-            LosingLeg {
-                leg: "retention".into(),
-                department: "Retention".into(),
-                channel: "airtel:retention".into(),
-                wait_s: 180,
-            },
-            LosingLeg {
-                leg: "care".into(),
-                department: "General care".into(),
-                channel: "airtel:care".into(),
-                wait_s: 900,
-            },
-        ],
-        legs: vec![
-            front,
-            RoleBrief {
-                wait_s: 30,
-                ..technical
-            },
-            RoleBrief {
-                wait_s: 90,
-                ..billing
-            },
-        ],
-        outcome: OutcomePlan {
-            label: "COMPLAINT".into(),
-            reference_tool: "create_complaint".into(),
-            reference_key: "complaint_id".into(),
-            detail_tool: Some("book_visit".into()),
-            detail_keys: vec!["date".into(), "window".into()],
-            fallback_ref: "HUMAN HANDOFF".into(),
-            follow_up: "30 Nov, 11 am".into(),
-        },
-        barge_demo: true,
-    }
-}
-
-fn cancel_broadband(request: &str) -> CallPlan {
-    let fact_map = facts(&[
-        (
-            "issue",
-            "cancel the broadband because the customer is moving out",
-        ),
-        ("cancellation_id", "CANCEL-7788"),
-        ("final_bill_date", "15 December 2026"),
-        ("cancellation_fee", "nil"),
-    ]);
-    let retention = role(
-        "retention",
-        "Suresh",
-        "Airtel retention",
-        "suresh",
-        true,
-        "a human retention specialist",
-        "The caller wants to cancel the broadband because they are moving out. Verify the account, confirm the cancellation, cancel the service, and give the cancellation reference and final bill date.",
-        "Hi, this is Suresh from Airtel retention.",
-        vec![
-            mobile_tool("lookup_account", &["check", "look", "account"]),
-            tool(
-                "cancel_service",
-                vec![ToolGate::Agreement],
-                &[("reason", "customer is moving out")],
-                &["cancel", "disconnect", "close", "proceed"],
-            ),
-        ],
-        fact_map.clone(),
-        &[("cancellation_id", "cancel_service")],
-        None,
-    );
-
-    CallPlan {
-        id: ScenarioId::CancelBroadband,
-        company: COMPANY.into(),
-        request: request.into(),
-        assessment: "The request is a cancellation. The plan runs the existing-services IVR into retention, not the broadband technical queue.".into(),
-        caller: CallerBrief {
-            request: request.into(),
-            company: COMPANY.into(),
-            goal: "cancel the Airtel Xstream Fiber broadband and get the cancellation reference and the final bill date.".into(),
-            opening: "The customer wants to cancel their Airtel wifi because they're moving out. They'd also like the cancellation reference and the final bill date.".into(),
-            customer_name: CUSTOMER_NAME.into(),
-            facts: caller_facts(&fact_map),
-            checks: vec![check("cancellation", "CANCEL-7788", "confirmed")],
-            steps: vec![
-                "Say the customer is moving out and wants to cancel the broadband.".into(),
-                "Give the registered mobile when asked.".into(),
-                "Confirm the cancellation when the agent reads it back.".into(),
-                "Ask for the cancellation reference and the final bill date.".into(),
-                "Verify the reference, thank the agent, and close.".into(),
-            ],
-        },
-        route: vec![
-            IvrStep {
-                clip: "ivr-root".into(),
-                digit: '2',
-                label: "existing services".into(),
-            },
-            IvrStep {
-                clip: "ivr-retention".into(),
-                digit: '1',
-                label: "cancellations".into(),
-            },
-        ],
-        losing_legs: vec![
-            LosingLeg {
-                leg: "self-serve".into(),
-                department: "Self-serve".into(),
-                channel: "airtel:app".into(),
-                wait_s: 120,
-            },
-            LosingLeg {
-                leg: "care".into(),
-                department: "General care".into(),
-                channel: "airtel:care".into(),
-                wait_s: 600,
-            },
-        ],
-        legs: vec![retention],
-        outcome: OutcomePlan {
-            label: "CANCELLATION".into(),
-            reference_tool: "cancel_service".into(),
-            reference_key: "cancellation_id".into(),
-            detail_tool: Some("cancel_service".into()),
-            detail_keys: vec!["final_bill_date".into()],
-            fallback_ref: "HUMAN HANDOFF".into(),
-            follow_up: "Final bill emailed".into(),
-        },
-        barge_demo: false,
-    }
-}
-
-fn new_connection(request: &str) -> CallPlan {
-    let fact_map = facts(&[
-        ("issue", "new broadband connection at a new flat"),
-        ("order_id", "ORDER-5521"),
-        ("install_date", "2 December 2026"),
-        ("install_window", "10:00-12:00"),
-        ("offered_plan", "Airtel Xstream Fiber 300 Mbps"),
-    ]);
-    let sales = role(
-        "sales",
-        "Neha",
-        "Airtel new connections",
-        "neha",
-        false,
-        "a new-connections sales assistant",
-        "The caller wants a new broadband connection. Verify the address, offer the 300 Mbps plan, confirm the installation window, create the order, and give the order ID and installation date.",
-        "Hello, this is Neha from Airtel new connections. I'm an AI assistant. Can I have the registered mobile number?",
-        vec![
-            mobile_tool("lookup_account", &["check", "look", "account"]),
-            tool(
-                "create_order",
-                vec![ToolGate::Agreement],
-                &[("plan", "Airtel Xstream Fiber 300 Mbps")],
-                &["order", "book", "install", "connect", "proceed"],
-            ),
-        ],
-        fact_map.clone(),
-        &[("order_id", "create_order")],
-        None,
-    );
-
-    CallPlan {
-        id: ScenarioId::NewConnection,
-        company: COMPANY.into(),
-        request: request.into(),
-        assessment: "The request is a new connection. The plan runs the new-connections IVR into sales, not the existing-service queues.".into(),
-        caller: CallerBrief {
-            request: request.into(),
-            company: COMPANY.into(),
-            goal: "order a new Airtel Xstream Fiber connection and get the order ID and installation date.".into(),
-            opening: "The customer wants a new Airtel broadband connection at their new flat in Indiranagar. What plans are available, and when can it be installed?".into(),
-            customer_name: CUSTOMER_NAME.into(),
-            facts: caller_facts(&fact_map),
-            checks: vec![check("order", "ORDER-5521", "confirmed")],
-            steps: vec![
-                "Say the customer wants a new broadband connection at a new flat.".into(),
-                "Give the registered mobile and address when asked.".into(),
-                "Ask about the plan and the installation window.".into(),
-                "Accept the installation window when it is offered.".into(),
-                "Ask for the order ID and installation date.".into(),
-                "Verify the reference, thank the agent, and close.".into(),
-            ],
-        },
-        route: vec![
-            IvrStep {
-                clip: "ivr-root".into(),
-                digit: '1',
-                label: "new connections".into(),
-            },
-            IvrStep {
-                clip: "ivr-sales".into(),
-                digit: '1',
-                label: "new broadband connection".into(),
-            },
-        ],
-        losing_legs: vec![
-            LosingLeg {
-                leg: "self-serve".into(),
-                department: "Web".into(),
-                channel: "airtel:web".into(),
-                wait_s: 90,
-            },
-            LosingLeg {
-                leg: "store".into(),
-                department: "Store".into(),
-                channel: "airtel:store".into(),
-                wait_s: 300,
-            },
-        ],
-        legs: vec![sales],
-        outcome: OutcomePlan {
-            label: "ORDER".into(),
-            reference_tool: "create_order".into(),
-            reference_key: "order_id".into(),
-            detail_tool: Some("create_order".into()),
-            detail_keys: vec!["install_date".into(), "install_window".into()],
-            fallback_ref: "HUMAN HANDOFF".into(),
-            follow_up: "Installation confirmed by SMS".into(),
-        },
-        barge_demo: false,
-    }
-}
-
-fn billing_dispute(request: &str) -> CallPlan {
-    let fact_map = facts(&[
-        ("issue", "a disputed extra charge on the bill"),
-        ("credit_id", "CREDIT-9911"),
-        ("credit_amount", "450 rupees"),
-        ("bill_month", "November 2026"),
-    ]);
-    let billing = role(
-        "billing-dispute",
-        "Suresh",
-        "Airtel billing",
-        "suresh",
-        true,
-        "a human billing specialist",
-        "The caller disputes an extra charge on the bill. Verify the account, confirm the amount, issue the credit, and give the credit reference and amount.",
-        "Hi, this is Suresh from Airtel billing.",
-        vec![
-            mobile_tool("lookup_account", &["check", "look", "account"]),
-            tool(
-                "issue_credit",
-                vec![caller_says(&[
-                    "dispute",
-                    "extra",
-                    "charge",
-                    "credit",
-                    "refund",
-                ])],
-                &[("amount", "450"), ("month", "November 2026")],
-                &["credit", "dispute", "approve", "refund"],
-            ),
-        ],
-        fact_map.clone(),
-        &[("credit_id", "issue_credit")],
-        None,
-    );
-
-    CallPlan {
-        id: ScenarioId::BillingDispute,
-        company: COMPANY.into(),
-        request: request.into(),
-        assessment: "The request is a billing dispute. The plan runs the billing IVR into a human billing specialist.".into(),
-        caller: CallerBrief {
-            request: request.into(),
-            company: COMPANY.into(),
-            goal: "dispute the extra charge and get the credit reference and the amount.".into(),
-            opening: "There's an extra 450 rupees on the customer's Airtel bill this month. They want it disputed and credited.".into(),
-            customer_name: CUSTOMER_NAME.into(),
-            facts: caller_facts(&fact_map),
-            checks: vec![check("credit", "CREDIT-9911", "approved")],
-            steps: vec![
-                "Say there is an extra 450 rupees on this month's bill.".into(),
-                "Give the registered mobile when asked.".into(),
-                "Ask for the charge to be disputed and credited.".into(),
-                "Ask for the credit reference and the amount.".into(),
-                "Verify the reference, thank the agent, and close.".into(),
-            ],
-        },
-        route: vec![
-            IvrStep {
-                clip: "ivr-root".into(),
-                digit: '3',
-                label: "billing and payments".into(),
-            },
-            IvrStep {
-                clip: "ivr-billing".into(),
-                digit: '1',
-                label: "billing dispute".into(),
-            },
-        ],
-        losing_legs: vec![
-            LosingLeg {
-                leg: "self-serve".into(),
-                department: "Self-serve".into(),
-                channel: "airtel:app".into(),
-                wait_s: 120,
-            },
-            LosingLeg {
-                leg: "care".into(),
-                department: "General care".into(),
-                channel: "airtel:care".into(),
-                wait_s: 600,
-            },
-        ],
-        legs: vec![billing],
-        outcome: OutcomePlan {
-            label: "CREDIT".into(),
-            reference_tool: "issue_credit".into(),
-            reference_key: "credit_id".into(),
-            detail_tool: Some("issue_credit".into()),
-            detail_keys: vec!["credit_amount".into()],
-            fallback_ref: "HUMAN HANDOFF".into(),
-            follow_up: "Credit on the next bill".into(),
-        },
-        barge_demo: false,
-    }
-}
-
-fn complaint_status(request: &str) -> CallPlan {
-    let fact_map = facts(&[
-        ("issue", "status of an existing broadband complaint"),
-        ("complaint_id", "CMP-3391"),
-        ("complaint_status", "resolved"),
-        ("resolved_on", "27 November 2026"),
-    ]);
-    let desk = role(
-        "complaint-desk",
-        "Priya",
-        "Airtel complaint desk",
-        "priya",
-        false,
-        "a complaint-desk assistant",
-        "The caller wants the status of an existing complaint. Look up the account, check the complaint, and give the status and reference. Do not promise a new fix.",
-        "Hello, this is Priya from the Airtel complaint desk. I'm an AI assistant. Can I have the registered mobile number?",
-        vec![
-            mobile_tool("lookup_account", &["check", "look", "account"]),
-            tool(
-                "check_complaint",
-                vec![ToolGate::CallerTurn { min: 1 }],
-                &[],
-                &["check", "status", "complaint"],
-            ),
-        ],
-        fact_map.clone(),
-        &[("complaint_id", "check_complaint")],
-        None,
-    );
-
-    CallPlan {
-        id: ScenarioId::ComplaintStatus,
-        company: COMPANY.into(),
-        request: request.into(),
-        assessment: "The request is a complaint-status check. The plan runs the complaint-status IVR into the complaint desk.".into(),
-        caller: CallerBrief {
-            request: request.into(),
-            company: COMPANY.into(),
-            goal: "get the status and reference of the existing complaint.".into(),
-            opening: "The customer raised a complaint last week about their broadband. They'd like to know the status and the reference.".into(),
-            customer_name: CUSTOMER_NAME.into(),
-            facts: caller_facts(&fact_map),
-            checks: vec![check("complaint", "CMP-3391", "resolved")],
-            steps: vec![
-                "Say the customer raised a complaint last week and wants the status.".into(),
-                "Give the registered mobile when asked.".into(),
-                "Ask for the complaint reference and the status.".into(),
-                "Verify the reference, thank the agent, and close.".into(),
-            ],
-        },
-        route: vec![
-            IvrStep {
-                clip: "ivr-root".into(),
-                digit: '7',
-                label: "complaint status".into(),
-            },
-            IvrStep {
-                clip: "ivr-complaint".into(),
-                digit: '1',
-                label: "check complaint status".into(),
-            },
-        ],
-        losing_legs: vec![
-            LosingLeg {
-                leg: "self-serve".into(),
-                department: "App".into(),
-                channel: "airtel:app".into(),
-                wait_s: 60,
-            },
-            LosingLeg {
-                leg: "care".into(),
-                department: "General care".into(),
-                channel: "airtel:care".into(),
-                wait_s: 300,
-            },
-        ],
-        legs: vec![desk],
-        outcome: OutcomePlan {
-            label: "STATUS".into(),
-            reference_tool: "check_complaint".into(),
-            reference_key: "complaint_id".into(),
-            detail_tool: Some("check_complaint".into()),
-            detail_keys: vec!["status".into(), "resolved_on".into()],
-            fallback_ref: "HUMAN HANDOFF".into(),
-            follow_up: "No further action".into(),
-        },
-        barge_demo: false,
-    }
-}
-
-fn engineer_visit(request: &str) -> CallPlan {
-    let fact_map = facts(&[
-        ("issue", "slow broadband, engineer visit requested"),
-        ("visit_id", "VISIT-2210"),
-        ("visit_date", "30 November 2026"),
-        ("visit_window", "14:00-16:00"),
-        ("line_result", "degraded"),
-        ("diagnosis", "intermittent signal, engineer check needed"),
-    ]);
-    let technical = role(
-        "technical-visit",
-        "Priya",
-        "Airtel broadband technical",
-        "priya",
-        false,
-        "a broadband technical support agent",
-        "The caller wants an engineer visit for a slow line. Ask for the registered mobile, run a line test, offer the visit window, book the visit after the caller agrees, and give the visit reference and window.",
-        "Hello, this is Priya from Airtel broadband technical. I'm an AI assistant. Can I have the registered mobile number?",
-        vec![
-            mobile_tool("lookup_account", &["check", "look", "account"]),
-            tool(
-                "run_line_test",
-                vec![after("lookup_account")],
-                &[],
-                &["test", "check", "line", "speed"],
-            ),
-            tool(
+                facts.clone(),
+                &[("complaint_id", "create_complaint"), ("visit_id", "book_visit")],
+                Some(billing_dept.as_str()),
+                30,
+            );
+            let billing = role(
+                "billing",
+                "Suresh",
+                &billing_dept,
+                "suresh",
+                true,
+                "a human billing and retention agent",
+                "The caller wants a three-day credit for the outage. Wait for the caller to ask, then issue the credit and give the exact reference and amount. Do not promise anything that the tool did not return.",
+                &format!("Hi, this is Suresh from {company} billing and retention."),
+                vec![tool(
+                    "issue_credit",
+                    vec![ToolGate::CallerTurn { min: 1 }],
+                    &[("days", "3".into())],
+                    &["credit", "issue", "approve", "refund"],
+                )],
+                facts.clone(),
+                &[("credit_id", "issue_credit")],
+                None,
+                90,
+            );
+            let mut outcome = outcome(
+                "COMPLAINT",
+                "create_complaint",
+                "complaint_id",
                 "book_visit",
-                vec![ToolGate::Agreement],
-                &[("date", "30 November 2026"), ("window", "14:00-16:00")],
-                &["visit", "engineer", "book"],
-            ),
-        ],
-        fact_map.clone(),
-        &[("visit_id", "book_visit")],
-        None,
-    );
+                &["date", "window"],
+                "30 Nov, 11 am",
+            );
+            outcome.additional_references = vec![OutcomeReference {
+                label: "credit".into(),
+                tool: "issue_credit".into(),
+                key: "credit_id".into(),
+            }];
+            outcome.required_tools = vec![
+                "create_complaint".into(),
+                "book_visit".into(),
+                "issue_credit".into(),
+            ];
+            let caller = caller_brief(
+                request,
+                company,
+                "get the fault fixed, an engineer visit booked, the complaint ID, and the three-day credit reference.".into(),
+                format!("The customer's {company} broadband has been down for three days, and the router shows a red light. They restarted it twice. Can you get it fixed?"),
+                &facts,
+                vec![
+                    check("complaint", &complaint),
+                    pair_check("credit", &complaint, &credit),
+                ],
+            );
+            (
+                caller,
+                vec![front, technical, billing],
+                outcome,
+                losing_legs(
+                    company,
+                    &[
+                        ("retention", "Retention", 180),
+                        ("care", "General care", 900),
+                    ],
+                ),
+            )
+        }
+        ScenarioId::DthNoSignal => {
+            let complaint = format!("{prefix}-6221");
+            let visit_id = "VISIT-6221".to_string();
+            let facts = facts(
+                company,
+                Service::Dth,
+                status,
+                &[
+                    (
+                        "issue",
+                        "DTH set-top box shows no signal, TV is blank".into(),
+                    ),
+                    ("complaint_id", complaint.clone()),
+                    ("visit_id", visit_id.clone()),
+                    ("visit_date", "30 November 2026".into()),
+                    ("visit_window", "16:00-18:00".into()),
+                    ("line_result", "no signal".into()),
+                    ("diagnosis", "dish alignment or LNB fault".into()),
+                ],
+            );
+            let dept = format!("{company} DTH support");
+            let dth = role(
+                "dth-support",
+                "Priya",
+                &dept,
+                "priya",
+                false,
+                "a DTH technical support agent",
+                "The caller's DTH set-top box has no signal. Ask for the registered mobile, confirm the address, create the complaint after the caller agrees, book the engineer visit, and give the exact complaint ID, visit reference, date, and window.",
+                &format!("Hello, this is Priya from {company} DTH support. I'm an AI assistant. Can I have the registered mobile number?"),
+                vec![
+                    mobile_tool("lookup_account", &["check", "look", "account"]),
+                    tool(
+                        "create_complaint",
+                        vec![ToolGate::CallerTurn { min: 1 }],
+                        &[("issue", "DTH set-top box shows no signal".into())],
+                        &["complaint", "raise", "register", "book"],
+                    ),
+                    tool(
+                        "book_visit",
+                        vec![ToolGate::CallerTurn { min: 1 }],
+                        &[
+                            ("date", "30 November 2026".into()),
+                            ("window", "16:00-18:00".into()),
+                        ],
+                        &["visit", "engineer", "book"],
+                    ),
+                ],
+                facts.clone(),
+                &[("complaint_id", "create_complaint"), ("visit_id", "book_visit")],
+                None,
+                0,
+            );
+            let mut outcome = outcome(
+                "COMPLAINT",
+                "create_complaint",
+                "complaint_id",
+                "book_visit",
+                &["date", "window"],
+                "Engineer will call before arriving",
+            );
+            outcome.required_tools = vec!["create_complaint".into(), "book_visit".into()];
+            let caller = caller_brief(
+                request,
+                company,
+                "get the DTH signal restored, an engineer visit booked, and the complaint ID.".into(),
+                format!("The customer's {company} DTH set-top box shows no signal and the TV is blank. Can you get it fixed?"),
+                &facts,
+                vec![check("complaint", &complaint)],
+            );
+            (
+                caller,
+                vec![dth],
+                outcome,
+                losing_legs(
+                    company,
+                    &[("care", "General care", 600), ("store", "Store", 300)],
+                ),
+            )
+        }
+        ScenarioId::CancelBroadband => {
+            let cancellation = "CANCEL-7788".to_string();
+            let facts = facts(
+                company,
+                service,
+                status,
+                &[
+                    (
+                        "issue",
+                        format!(
+                            "cancel the {} service because the customer is moving out",
+                            service.as_str()
+                        ),
+                    ),
+                    ("cancellation_id", cancellation.clone()),
+                    ("final_bill_date", "15 December 2026".into()),
+                    ("cancellation_fee", "nil".into()),
+                ],
+            );
+            let dept = format!("{company} retention");
+            let retention = role(
+                "retention",
+                "Suresh",
+                &dept,
+                "suresh",
+                true,
+                "a human retention specialist",
+                "The caller wants to cancel the service because they are moving out. Verify the account, confirm the cancellation, cancel the service, and give the cancellation reference and final bill date.",
+                &format!("Hi, this is Suresh from {company} retention."),
+                vec![
+                    mobile_tool("lookup_account", &["check", "look", "account"]),
+                    tool(
+                        "cancel_service",
+                        vec![ToolGate::Agreement],
+                        &[("reason", "customer is moving out".into())],
+                        &["cancel", "disconnect", "close", "proceed"],
+                    ),
+                ],
+                facts.clone(),
+                &[("cancellation_id", "cancel_service")],
+                None,
+                0,
+            );
+            let outcome = outcome(
+                "CANCELLATION",
+                "cancel_service",
+                "cancellation_id",
+                "cancel_service",
+                &["final_bill_date"],
+                "Final bill emailed",
+            );
+            let caller = caller_brief(
+                request,
+                company,
+                format!("cancel the {} service and get the cancellation reference and the final bill date.", service.as_str()),
+                format!("The customer wants to cancel their {company} {} because they're moving out. They'd also like the cancellation reference and the final bill date.", service.as_str()),
+                &facts,
+                vec![check("cancellation", &cancellation)],
+            );
+            (
+                caller,
+                vec![retention],
+                outcome,
+                losing_legs(
+                    company,
+                    &[
+                        ("self-serve", "Self-serve", 120),
+                        ("care", "General care", 600),
+                    ],
+                ),
+            )
+        }
+        ScenarioId::NewConnection => {
+            let order = "ORDER-5521".to_string();
+            let service = if service == Service::Dth {
+                Service::Dth
+            } else {
+                Service::Broadband
+            };
+            let offered = match service {
+                Service::Dth => format!("{company} DTH HD"),
+                _ => format!("{company} broadband 300 Mbps"),
+            };
+            let facts = facts(
+                company,
+                service,
+                status,
+                &[
+                    (
+                        "issue",
+                        format!("new {} connection at a new flat", service.as_str()),
+                    ),
+                    ("order_id", order.clone()),
+                    ("install_date", "2 December 2026".into()),
+                    ("install_window", "10:00-12:00".into()),
+                    ("offered_plan", offered.clone()),
+                ],
+            );
+            let dept = format!("{company} new connections");
+            let sales = role(
+                "sales",
+                "Neha",
+                &dept,
+                "neha",
+                false,
+                "a new-connections sales assistant",
+                &format!("The caller wants a new {}. Verify the address, offer the {offered} plan, confirm the installation window, create the order, and give the order ID and installation date.", service.as_str()),
+                &format!("Hello, this is Neha from {company} new connections. I'm an AI assistant. Can I have the registered mobile number?"),
+                vec![
+                    mobile_tool("lookup_account", &["check", "look", "account"]),
+                    tool(
+                        "create_order",
+                        vec![ToolGate::Agreement],
+                        &[("plan", offered.clone())],
+                        &["order", "book", "install", "connect", "proceed"],
+                    ),
+                ],
+                facts.clone(),
+                &[("order_id", "create_order")],
+                None,
+                0,
+            );
+            let outcome = outcome(
+                "ORDER",
+                "create_order",
+                "order_id",
+                "create_order",
+                &["install_date", "install_window"],
+                "Installation confirmed by SMS",
+            );
+            let caller = caller_brief(
+                request,
+                company,
+                format!("order a new {company} {} connection and get the order ID and installation date.", service.as_str()),
+                format!("The customer wants a new {company} {} connection at their new flat in Indiranagar. What plans are available, and when can it be installed?", service.as_str()),
+                &facts,
+                vec![check("order", &order)],
+            );
+            (
+                caller,
+                vec![sales],
+                outcome,
+                losing_legs(
+                    company,
+                    &[("self-serve", "Web", 90), ("store", "Store", 300)],
+                ),
+            )
+        }
+        ScenarioId::NewConnectionStatus => {
+            let order = "ORDER-5521".to_string();
+            let facts = facts(
+                company,
+                service,
+                status,
+                &[
+                    ("issue", "status of an existing new-connection order".into()),
+                    ("order_id", order.clone()),
+                    ("order_status", "installation scheduled".into()),
+                    ("install_date", "2 December 2026".into()),
+                ],
+            );
+            let dept = format!("{company} new connections");
+            let desk = role(
+                "order-desk",
+                "Neha",
+                &dept,
+                "neha",
+                false,
+                "a new-connections order-desk assistant",
+                "The caller wants the status of an existing new-connection order. Look up the account, check the order status, and give the exact order ID, status, and installation date. Do not create a new order.",
+                &format!("Hello, this is Neha from {company} new connections. I'm an AI assistant. Can I have the registered mobile number?"),
+                vec![
+                    mobile_tool("lookup_account", &["check", "look", "account"]),
+                    tool(
+                        "check_order_status",
+                        vec![after("lookup_account"), caller_says(&["status", "order", "installation"])],
+                        &[],
+                        &["check", "status", "order"],
+                    ),
+                ],
+                facts.clone(),
+                &[("order_id", "check_order_status")],
+                None,
+                0,
+            );
+            let outcome = outcome(
+                "ORDER STATUS",
+                "check_order_status",
+                "order_id",
+                "check_order_status",
+                &["status", "install_date"],
+                "Installation is scheduled",
+            );
+            let caller = caller_brief(
+                request,
+                company,
+                "get the status of the new connection order and the installation date.".into(),
+                format!("The customer wants the status of their new {company} connection order and the installation date."),
+                &facts,
+                vec![check("order", &order)],
+            );
+            (
+                caller,
+                vec![desk],
+                outcome,
+                losing_legs(
+                    company,
+                    &[("self-serve", "Web", 90), ("care", "General care", 300)],
+                ),
+            )
+        }
+        ScenarioId::BillingDispute => {
+            let credit = "CREDIT-9911".to_string();
+            let facts = facts(
+                company,
+                service,
+                status,
+                &[
+                    ("issue", "a disputed extra charge on the bill".into()),
+                    ("credit_id", credit.clone()),
+                    ("credit_amount", "450 rupees".into()),
+                    ("bill_month", "November 2026".into()),
+                ],
+            );
+            let dept = format!("{company} billing");
+            let billing = role(
+                "billing-dispute",
+                "Suresh",
+                &dept,
+                "suresh",
+                true,
+                "a human billing specialist",
+                "The caller disputes an extra charge on the bill. Verify the account, confirm the amount, issue the credit, and give the credit reference and amount.",
+                &format!("Hi, this is Suresh from {company} billing."),
+                vec![
+                    mobile_tool("lookup_account", &["check", "look", "account"]),
+                    tool(
+                        "issue_credit",
+                        vec![caller_says(&["dispute", "extra", "charge", "credit", "refund"])],
+                        &[("amount", "450".into()), ("month", "November 2026".into())],
+                        &["credit", "dispute", "approve", "refund"],
+                    ),
+                ],
+                facts.clone(),
+                &[("credit_id", "issue_credit")],
+                None,
+                0,
+            );
+            let outcome = outcome(
+                "CREDIT",
+                "issue_credit",
+                "credit_id",
+                "issue_credit",
+                &["credit_amount"],
+                "Credit on the next bill",
+            );
+            let caller = caller_brief(
+                request,
+                company,
+                "dispute the extra charge and get the credit reference and the amount.".into(),
+                format!("There's an extra 450 rupees on the customer's {company} bill this month. They want it disputed and credited."),
+                &facts,
+                vec![check("credit", &credit)],
+            );
+            (
+                caller,
+                vec![billing],
+                outcome,
+                losing_legs(
+                    company,
+                    &[
+                        ("self-serve", "Self-serve", 120),
+                        ("care", "General care", 600),
+                    ],
+                ),
+            )
+        }
+        ScenarioId::DuplicateBill => {
+            let bill = "BILL-8820".to_string();
+            let facts = facts(
+                company,
+                service,
+                status,
+                &[
+                    ("issue", "a duplicate copy of the October bill".into()),
+                    ("bill_id", bill.clone()),
+                    ("bill_month", "October 2026".into()),
+                    ("sent_to", REGISTERED_MOBILE.into()),
+                ],
+            );
+            let dept = format!("{company} billing");
+            let billing = role(
+                "billing-copy",
+                "Suresh",
+                &dept,
+                "suresh",
+                true,
+                "a human billing specialist",
+                "The caller wants a duplicate copy of the October bill. Verify the account, send the duplicate bill to the registered mobile, and give the bill reference and the destination.",
+                &format!("Hi, this is Suresh from {company} billing."),
+                vec![
+                    mobile_tool("lookup_account", &["check", "look", "account"]),
+                    tool(
+                        "send_duplicate_bill",
+                        vec![after("lookup_account"), caller_says(&["duplicate", "copy", "bill"])],
+                        &[("month", "October 2026".into())],
+                        &["duplicate", "copy", "send", "bill"],
+                    ),
+                ],
+                facts.clone(),
+                &[("bill_id", "send_duplicate_bill")],
+                None,
+                0,
+            );
+            let outcome = outcome(
+                "BILL COPY",
+                "send_duplicate_bill",
+                "bill_id",
+                "send_duplicate_bill",
+                &["bill_month", "sent_to"],
+                "Bill sent to the registered mobile",
+            );
+            let caller = caller_brief(
+                request,
+                company,
+                "get a duplicate copy of the October bill and the bill reference.".into(),
+                format!("The customer needs a duplicate copy of the October {company} bill. Can you send it?"),
+                &facts,
+                vec![check("bill", &bill)],
+            );
+            (
+                caller,
+                vec![billing],
+                outcome,
+                losing_legs(
+                    company,
+                    &[("self-serve", "App", 90), ("care", "General care", 600)],
+                ),
+            )
+        }
+        ScenarioId::ComplaintStatus => {
+            let complaint = "CMP-3391".to_string();
+            let facts = facts(
+                company,
+                service,
+                status,
+                &[
+                    ("issue", "status of an existing broadband complaint".into()),
+                    ("complaint_id", complaint.clone()),
+                    ("complaint_status", "resolved".into()),
+                    ("resolved_on", "27 November 2026".into()),
+                ],
+            );
+            let dept = format!("{company} complaint desk");
+            let desk = role(
+                "complaint-desk",
+                "Priya",
+                &dept,
+                "priya",
+                false,
+                "a complaint-desk assistant",
+                "The caller wants the status of an existing complaint. Look up the account, check the complaint, and give the status and reference. Do not promise a new fix.",
+                &format!("Hello, this is Priya from the {company} complaint desk. I'm an AI assistant. Can I have the registered mobile number?"),
+                vec![
+                    mobile_tool("lookup_account", &["check", "look", "account"]),
+                    tool(
+                        "check_complaint",
+                        vec![ToolGate::CallerTurn { min: 1 }],
+                        &[],
+                        &["check", "status", "complaint"],
+                    ),
+                ],
+                facts.clone(),
+                &[("complaint_id", "check_complaint")],
+                None,
+                0,
+            );
+            let outcome = outcome(
+                "STATUS",
+                "check_complaint",
+                "complaint_id",
+                "check_complaint",
+                &["status", "resolved_on"],
+                "No further action",
+            );
+            let caller = caller_brief(
+                request,
+                company,
+                "get the status and reference of the existing complaint.".into(),
+                format!("The customer raised a complaint last week about their {company} broadband. They'd like to know the status and the reference."),
+                &facts,
+                vec![check("complaint", &complaint)],
+            );
+            (
+                caller,
+                vec![desk],
+                outcome,
+                losing_legs(
+                    company,
+                    &[("self-serve", "App", 60), ("care", "General care", 300)],
+                ),
+            )
+        }
+        ScenarioId::EngineerVisit => {
+            let visit_id = "VISIT-2210".to_string();
+            let facts = facts(
+                company,
+                service,
+                status,
+                &[
+                    ("issue", "slow broadband, engineer visit requested".into()),
+                    ("visit_id", visit_id.clone()),
+                    ("visit_date", "30 November 2026".into()),
+                    ("visit_window", "14:00-16:00".into()),
+                    ("line_result", "degraded".into()),
+                    (
+                        "diagnosis",
+                        "intermittent signal, engineer check needed".into(),
+                    ),
+                ],
+            );
+            let dept = format!("{company} broadband technical");
+            let technical = role(
+                "technical-visit",
+                "Priya",
+                &dept,
+                "priya",
+                false,
+                "a broadband technical support agent",
+                "The caller wants an engineer visit for a slow line. Ask for the registered mobile, run a line test, offer the visit window, book the visit after the caller agrees, and give the visit reference and window.",
+                &format!("Hello, this is Priya from {company} broadband technical. I'm an AI assistant. Can I have the registered mobile number?"),
+                vec![
+                    mobile_tool("lookup_account", &["check", "look", "account"]),
+                    tool(
+                        "run_line_test",
+                        vec![after("lookup_account")],
+                        &[],
+                        &["test", "check", "line", "speed"],
+                    ),
+                    tool(
+                        "book_visit",
+                        vec![ToolGate::Agreement],
+                        &[
+                            ("date", "30 November 2026".into()),
+                            ("window", "14:00-16:00".into()),
+                        ],
+                        &["visit", "engineer", "book"],
+                    ),
+                ],
+                facts.clone(),
+                &[("visit_id", "book_visit")],
+                None,
+                0,
+            );
+            let outcome = outcome(
+                "VISIT",
+                "book_visit",
+                "visit_id",
+                "book_visit",
+                &["date", "window"],
+                "Engineer will call before arriving",
+            );
+            let caller = caller_brief(
+                request,
+                company,
+                "book an engineer visit and get the visit reference and the visit window.".into(),
+                format!("The customer's {company} broadband is working but slow. They'd like an engineer to check it."),
+                &facts,
+                vec![check("visit", &visit_id)],
+            );
+            (
+                caller,
+                vec![technical],
+                outcome,
+                losing_legs(
+                    company,
+                    &[("care", "General care", 600), ("store", "Store", 300)],
+                ),
+            )
+        }
+        ScenarioId::AddressChange => {
+            let address_id = "ADDR-3310".to_string();
+            let facts = facts(
+                company,
+                service,
+                status,
+                &[
+                    ("issue", "change the address on the account".into()),
+                    ("new_address", "Whitefield, Bengaluru".into()),
+                    ("address_id", address_id.clone()),
+                    ("effective_date", "2 December 2026".into()),
+                ],
+            );
+            let dept = format!("{company} account changes");
+            let desk = role(
+                "account-changes",
+                "Neha",
+                &dept,
+                "neha",
+                false,
+                "an account-changes assistant",
+                "The caller wants to change the address on the account. Look up the account, confirm the new address, update it after the caller agrees, and give the address reference and effective date.",
+                &format!("Hello, this is Neha from {company} account changes. I'm an AI assistant. Can I have the registered mobile number?"),
+                vec![
+                    mobile_tool("lookup_account", &["check", "look", "account"]),
+                    tool(
+                        "update_address",
+                        vec![after("lookup_account"), ToolGate::Agreement],
+                        &[("address", "Whitefield, Bengaluru".into())],
+                        &["address", "update", "change", "confirm"],
+                    ),
+                ],
+                facts.clone(),
+                &[("address_id", "update_address")],
+                None,
+                0,
+            );
+            let outcome = outcome(
+                "ADDRESS",
+                "update_address",
+                "address_id",
+                "update_address",
+                &["effective_date"],
+                "Address update confirmed by SMS",
+            );
+            let caller = caller_brief(
+                request,
+                company,
+                "get the address updated to Whitefield and the effective date.".into(),
+                format!("The customer needs to change the address on their {company} account to Whitefield, Bengaluru. Can you update it?"),
+                &facts,
+                vec![check("address", &address_id)],
+            );
+            (
+                caller,
+                vec![desk],
+                outcome,
+                losing_legs(
+                    company,
+                    &[("self-serve", "App", 120), ("care", "General care", 600)],
+                ),
+            )
+        }
+        ScenarioId::MobilePort => {
+            let port_id = "PORT-4471".to_string();
+            let facts = facts(
+                company,
+                Service::Mobile,
+                status,
+                &[
+                    ("issue", "port the mobile number to another network".into()),
+                    ("port_id", port_id.clone()),
+                    ("port_date", "5 December 2026".into()),
+                ],
+            );
+            let dept = format!("{company} retention");
+            let retention = role(
+                "retention",
+                "Suresh",
+                &dept,
+                "suresh",
+                true,
+                "a human retention specialist",
+                "The caller wants to port the mobile number to another network. Verify the account, confirm the port request, and give the porting reference and porting date. Do not cancel the line.",
+                &format!("Hi, this is Suresh from {company} retention."),
+                vec![
+                    mobile_tool("lookup_account", &["check", "look", "account"]),
+                    tool(
+                        "request_port",
+                        vec![after("lookup_account"), ToolGate::Agreement],
+                        &[],
+                        &["port", "request", "transfer", "proceed"],
+                    ),
+                ],
+                facts.clone(),
+                &[("port_id", "request_port")],
+                None,
+                0,
+            );
+            let outcome = outcome(
+                "PORT",
+                "request_port",
+                "port_id",
+                "request_port",
+                &["port_date"],
+                "Porting SMS within 24 hours",
+            );
+            let caller = caller_brief(
+                request,
+                company,
+                "port the mobile number to another network and get the porting reference and date.".into(),
+                format!("The customer wants to port their {company} mobile number to another network. They'd like the porting reference and date."),
+                &facts,
+                vec![check("port", &port_id)],
+            );
+            (
+                caller,
+                vec![retention],
+                outcome,
+                losing_legs(
+                    company,
+                    &[("self-serve", "App", 120), ("care", "General care", 600)],
+                ),
+            )
+        }
+        ScenarioId::AppLogin => {
+            let ticket = "APP-7712".to_string();
+            let facts = facts(
+                company,
+                Service::Mobile,
+                status,
+                &[
+                    ("issue", "the app is not logging in".into()),
+                    ("ticket_id", ticket.clone()),
+                    ("app_status", "access reset".into()),
+                ],
+            );
+            let dept = format!("{company} digital support");
+            let desk = role(
+                "digital-support",
+                "Priya",
+                &dept,
+                "priya",
+                false,
+                "a digital support assistant",
+                "The caller cannot log in to the app. Look up the account, reset app access, and give the support reference and the reset status.",
+                &format!("Hello, this is Priya from {company} digital support. I'm an AI assistant. Can I have the registered mobile number?"),
+                vec![
+                    mobile_tool("lookup_account", &["check", "look", "account"]),
+                    tool(
+                        "reset_app_access",
+                        vec![after("lookup_account"), caller_says(&["app", "login", "log in", "access"])],
+                        &[],
+                        &["reset", "access", "app", "login"],
+                    ),
+                ],
+                facts.clone(),
+                &[("ticket_id", "reset_app_access")],
+                None,
+                0,
+            );
+            let outcome = outcome(
+                "APP ACCESS",
+                "reset_app_access",
+                "ticket_id",
+                "reset_app_access",
+                &["status"],
+                "Reset link sent to the registered mobile",
+            );
+            let caller = caller_brief(
+                request,
+                company,
+                "get the app login fixed and the support reference.".into(),
+                format!(
+                    "The {company} app is not logging in for the customer. Can you reset access?"
+                ),
+                &facts,
+                vec![check("app", &ticket)],
+            );
+            (
+                caller,
+                vec![desk],
+                outcome,
+                losing_legs(
+                    company,
+                    &[("self-serve", "Web", 60), ("care", "General care", 300)],
+                ),
+            )
+        }
+        ScenarioId::GenericSupport => {
+            let complaint = format!("{prefix}-9000");
+            let facts = facts(
+                company,
+                service,
+                status,
+                &[
+                    (
+                        "issue",
+                        "the request did not name a supported service or outcome".into(),
+                    ),
+                    ("complaint_id", complaint.clone()),
+                ],
+            );
+            let dept = format!("{company} customer care");
+            let care = role(
+                "customer-care",
+                "Neha",
+                &dept,
+                "neha",
+                false,
+                "a customer-care assistant",
+                "The request did not map to a supported service. Ask the caller which service and what outcome they need. When the caller explains, create a complaint and give the complaint ID and the next step.",
+                &format!("Hello, this is Neha from {company} customer care. I'm an AI assistant. Which service is this about, and what would you like us to do?"),
+                vec![
+                    mobile_tool("lookup_account", &["check", "look", "account"]),
+                    tool(
+                        "create_complaint",
+                        vec![after("lookup_account"), ToolGate::CallerTurn { min: 1 }],
+                        &[("issue", "request needs triage".into())],
+                        &["complaint", "raise", "register", "book"],
+                    ),
+                ],
+                facts.clone(),
+                &[("complaint_id", "create_complaint")],
+                None,
+                0,
+            );
+            let outcome = outcome(
+                "COMPLAINT",
+                "create_complaint",
+                "complaint_id",
+                "create_complaint",
+                &["issue"],
+                "A specialist will call back",
+            );
+            let caller = caller_brief(
+                request,
+                company,
+                "explain the request, get the right service, and get a complaint reference and next step.".into(),
+                format!("The customer has a {company} request that did not map to a named service. Can you route it and give a reference?"),
+                &facts,
+                vec![check("complaint", &complaint)],
+            );
+            (
+                caller,
+                vec![care],
+                outcome,
+                losing_legs(
+                    company,
+                    &[
+                        ("self-serve", "Self-serve", 120),
+                        ("care", "General care", 600),
+                    ],
+                ),
+            )
+        }
+    };
+
+    let assessment = if id == ScenarioId::GenericSupport {
+        let extra = reason
+            .map(|reason| format!(" The reader said: {reason}."))
+            .unwrap_or_default();
+        format!(
+            "The request did not name a supported service or outcome, so the safe generic care plan asks the caller for the missing detail instead of applying the broadband outage plan.{extra}"
+        )
+    } else {
+        let confidence = confidence
+            .map(|value| format!(" Confidence {:.2}.", value.clamp(0.0, 1.0)))
+            .unwrap_or_default();
+        let extra = reason
+            .map(|reason| format!(" The reader said: {reason}."))
+            .unwrap_or_default();
+        format!(
+            "System 1 read the request as {} for {company} {}; route {digits} goes to {}.{confidence}{extra}",
+            id.label(),
+            service.as_str(),
+            legs.last()
+                .map(|leg| leg.department.as_str())
+                .unwrap_or("customer care"),
+        )
+    };
 
     CallPlan {
-        id: ScenarioId::EngineerVisit,
-        company: COMPANY.into(),
+        id,
+        company: company.into(),
         request: request.into(),
-        assessment: "The request is an engineer visit. The plan runs the broadband technical IVR into a technical role that books a visit without a billing handoff.".into(),
-        caller: CallerBrief {
-            request: request.into(),
-            company: COMPANY.into(),
-            goal: "book an engineer visit and get the visit reference and the visit window.".into(),
-            opening: "The customer's Airtel broadband is working but slow. They'd like an engineer to check it.".into(),
-            customer_name: CUSTOMER_NAME.into(),
-            facts: caller_facts(&fact_map),
-            checks: vec![check("visit", "VISIT-2210", "booked")],
-            steps: vec![
-                "Say the broadband is working but slow and an engineer is needed.".into(),
-                "Give the registered mobile when asked.".into(),
-                "Accept the engineer visit window when it is offered.".into(),
-                "Ask for the visit reference and window.".into(),
-                "Verify the reference, thank the agent, and close.".into(),
-            ],
-        },
-        route: vec![
-            IvrStep {
-                clip: "ivr-root".into(),
-                digit: '5',
-                label: "broadband and internet".into(),
-            },
-            IvrStep {
-                clip: "ivr-technical".into(),
-                digit: '2',
-                label: "broadband technical support".into(),
-            },
-        ],
-        losing_legs: vec![
-            LosingLeg {
-                leg: "care".into(),
-                department: "General care".into(),
-                channel: "airtel:care".into(),
-                wait_s: 600,
-            },
-            LosingLeg {
-                leg: "store".into(),
-                department: "Store".into(),
-                channel: "airtel:store".into(),
-                wait_s: 300,
-            },
-        ],
-        legs: vec![technical],
-        outcome: OutcomePlan {
-            label: "VISIT".into(),
-            reference_tool: "book_visit".into(),
-            reference_key: "visit_id".into(),
-            detail_tool: Some("book_visit".into()),
-            detail_keys: vec!["date".into(), "window".into()],
-            fallback_ref: "HUMAN HANDOFF".into(),
-            follow_up: "Engineer will call before arriving".into(),
-        },
-        barge_demo: false,
+        assessment,
+        caller,
+        route,
+        losing_legs: losing,
+        legs,
+        outcome,
+        barge: Some(barge(
+            &outcome_reference_label(&id),
+            &outcome_detail_label(&id),
+        )),
+    }
+}
+
+fn outcome_reference_label(id: &ScenarioId) -> String {
+    match id {
+        ScenarioId::ComplaintStatus => "complaint reference".into(),
+        ScenarioId::NewConnection | ScenarioId::NewConnectionStatus => "order ID".into(),
+        ScenarioId::BillingDispute => "credit reference".into(),
+        ScenarioId::DuplicateBill => "bill reference".into(),
+        ScenarioId::CancelBroadband => "cancellation reference".into(),
+        ScenarioId::EngineerVisit => "visit reference".into(),
+        ScenarioId::AddressChange => "address reference".into(),
+        ScenarioId::MobilePort => "porting reference".into(),
+        ScenarioId::AppLogin => "support reference".into(),
+        _ => "complaint ID".into(),
+    }
+}
+
+fn outcome_detail_label(id: &ScenarioId) -> String {
+    match id {
+        ScenarioId::BillingDispute => "credit amount".into(),
+        ScenarioId::DuplicateBill => "bill month".into(),
+        ScenarioId::AddressChange => "effective date".into(),
+        ScenarioId::MobilePort => "porting date".into(),
+        ScenarioId::ComplaintStatus => "resolution date".into(),
+        ScenarioId::NewConnectionStatus => "installation date".into(),
+        ScenarioId::AppLogin => "reset status".into(),
+        ScenarioId::CancelBroadband => "final bill date".into(),
+        ScenarioId::GenericSupport => "complaint status".into(),
+        _ => "visit window".into(),
     }
 }
 
@@ -1075,45 +2057,175 @@ mod tests {
     }
 
     #[test]
-    fn an_unseen_request_falls_back_to_a_complete_plan() {
+    fn an_unseen_request_gets_the_generic_plan_not_broadband() {
         let plan = route("something unusual happened");
-        assert_eq!(plan.id, ScenarioId::BroadbandOutage);
+        assert_eq!(plan.id, ScenarioId::GenericSupport);
+        assert!(
+            plan.assessment.contains("did not name a supported service"),
+            "{}",
+            plan.assessment
+        );
         assert!(!plan.route.is_empty());
         assert!(!plan.legs.is_empty());
     }
 
     #[test]
-    fn three_requests_take_three_different_routes_and_departments() {
-        let cancel = route("cancel my wifi");
-        let new = route("new broadband connection");
-        let billing = route("billing dispute about an extra charge");
+    fn dth_address_port_duplicate_app_and_status_requests_get_their_own_plans() {
         assert_eq!(
-            (cancel.route[0].digit, cancel.route[1].clip.as_str()),
-            ('2', "ivr-retention")
+            ids("My DTH set-top box shows no signal and the TV is blank."),
+            ScenarioId::DthNoSignal
         );
         assert_eq!(
-            (new.route[0].digit, new.route[1].clip.as_str()),
-            ('1', "ivr-sales")
+            ids("I need to change my address on the account."),
+            ScenarioId::AddressChange
         );
         assert_eq!(
-            (billing.route[0].digit, billing.route[1].clip.as_str()),
-            ('3', "ivr-billing")
+            ids("I want to port my mobile number to another network."),
+            ScenarioId::MobilePort
         );
-        assert_ne!(cancel.department(), new.department());
-        assert_ne!(new.department(), billing.department());
+        assert_eq!(
+            ids("Please send me the duplicate bill for October."),
+            ScenarioId::DuplicateBill
+        );
+        assert_eq!(
+            ids("The Airtel app is not logging in."),
+            ScenarioId::AppLogin
+        );
+        assert_eq!(
+            ids("What is the status of my new connection order?"),
+            ScenarioId::NewConnectionStatus
+        );
     }
 
     #[test]
-    fn the_caller_brief_carries_no_care_plan() {
-        for request in [
-            "cancel my wifi",
-            "new broadband connection",
-            "billing dispute",
-            "complaint status",
-            "book an engineer",
-            "broadband down",
+    fn a_named_company_is_the_plan_company() {
+        for (request, company) in [
+            ("My Jio broadband is down.", "Jio"),
+            ("My Vi wifi is not working.", "Vi"),
+            ("My ACT fiber is dead.", "ACT"),
+            ("My Tata Play DTH has no signal.", "Tata Play"),
         ] {
             let plan = route(request);
+            assert_eq!(plan.company, company, "{request}");
+            assert!(
+                plan.legs
+                    .iter()
+                    .all(|leg| leg.department.starts_with(company)),
+                "{request}: {:?}",
+                plan.legs
+                    .iter()
+                    .map(|leg| &leg.department)
+                    .collect::<Vec<_>>()
+            );
+            assert!(!plan.assessment.contains("Airtel"), "{request}");
+        }
+    }
+
+    #[test]
+    fn a_jio_request_is_not_answered_as_airtel() {
+        let plan = route("My Jio broadband is down and I need a credit.");
+        assert_eq!(plan.id, ScenarioId::BroadbandOutage);
+        assert_eq!(plan.company, "Jio");
+        assert_eq!(
+            plan.caller.company, "Jio",
+            "the caller brief named the wrong company"
+        );
+        assert_eq!(plan.legs[1].department, "Jio broadband technical");
+        assert_eq!(plan.outcome.label, "COMPLAINT");
+        assert!(plan.caller.facts["plan"].starts_with("JioFiber"));
+    }
+
+    #[test]
+    fn a_draft_uses_the_model_intent_and_company() {
+        let draft = PlanDraft {
+            company: "Jio".into(),
+            service: "broadband".into(),
+            intent: "broadband_outage".into(),
+            confidence: 0.9,
+            reason: "the line is down".into(),
+            unclear: false,
+            route: vec![
+                DraftRouteStep {
+                    menu: "root".into(),
+                    digit: "5".into(),
+                },
+                DraftRouteStep {
+                    menu: "technical".into(),
+                    digit: "2".into(),
+                },
+            ],
+        };
+        let plan = plan_from_draft("My Jio broadband is down.", &draft);
+        assert_eq!(plan.id, ScenarioId::BroadbandOutage);
+        assert_eq!(plan.company, "Jio");
+        assert_eq!(plan.route[0].digit, '5');
+        assert_eq!(plan.route[1].digit, '2');
+    }
+
+    #[test]
+    fn an_unclear_draft_names_the_gap_instead_of_guessing() {
+        let draft = PlanDraft {
+            unclear: true,
+            intent: "broadband_outage".into(),
+            company: "Airtel".into(),
+            reason: "the request names no service".into(),
+            ..PlanDraft::default()
+        };
+        let plan = plan_from_draft("Please fix it.", &draft);
+        assert_eq!(plan.id, ScenarioId::GenericSupport);
+        assert!(plan.assessment.contains("did not name a supported service"));
+        assert!(plan.assessment.contains("no service"));
+    }
+
+    #[test]
+    fn a_wrong_route_draft_falls_back_to_the_validated_route() {
+        let draft = PlanDraft {
+            intent: "dth_no_signal".into(),
+            route: vec![DraftRouteStep {
+                menu: "technical".into(),
+                digit: "2".into(),
+            }],
+            ..PlanDraft::default()
+        };
+        let plan = plan_from_draft("My DTH has no signal.", &draft);
+        assert_eq!(plan.id, ScenarioId::DthNoSignal);
+        assert_eq!(plan.route[0].menu, "root");
+        assert_eq!(plan.route[0].digit, '6');
+    }
+
+    #[test]
+    fn a_wrong_submenu_for_the_intent_falls_back() {
+        let draft = PlanDraft {
+            intent: "new_connection".into(),
+            route: vec![
+                DraftRouteStep {
+                    menu: "root".into(),
+                    digit: "1".into(),
+                },
+                DraftRouteStep {
+                    menu: "sales".into(),
+                    digit: "2".into(),
+                },
+            ],
+            ..PlanDraft::default()
+        };
+        let plan = plan_from_draft("I want a new broadband connection.", &draft);
+        assert_eq!(plan.id, ScenarioId::NewConnection);
+        assert_eq!(plan.route[1].digit, '1');
+    }
+
+    #[test]
+    fn the_caller_brief_carries_no_care_plan_or_expected_status() {
+        for id in ScenarioId::ALL {
+            let plan = build_plan(
+                id,
+                "Airtel",
+                service_for(id, "broadband"),
+                "test",
+                &[],
+                None,
+                None,
+            );
             let brief = serde_json::to_string(&plan.caller).expect("serializable");
             for forbidden in [
                 "Neha",
@@ -1125,15 +2237,22 @@ mod tests {
                 "retention",
                 "ivr-",
                 "transfer",
+                "\"status\":\"open\"",
+                "\"status\":\"approved\"",
                 "CANCEL-7788",
                 "ORDER-5521",
                 "CREDIT-9911",
                 "VISIT-2210",
                 "CMP-3391",
+                "ADDR-3310",
+                "PORT-4471",
+                "BILL-8820",
+                "APP-7712",
             ] {
                 assert!(
                     !brief.contains(forbidden),
-                    "the caller brief for {request} contains {forbidden}: {brief}"
+                    "the caller brief for {} contains {forbidden}: {brief}",
+                    id.as_str()
                 );
             }
         }
@@ -1141,37 +2260,37 @@ mod tests {
 
     #[test]
     fn every_reference_check_matches_its_plaintext_fact() {
-        for request in [
-            "broadband down",
-            "cancel my wifi",
-            "new broadband connection",
-            "billing dispute",
-            "complaint status",
-            "book an engineer",
-        ] {
-            let plan = route(request);
+        for id in ScenarioId::ALL {
+            let plan = build_plan(
+                id,
+                "Airtel",
+                service_for(id, "broadband"),
+                "test",
+                &[],
+                None,
+                None,
+            );
             for check in &plan.caller.checks {
-                let tools = plan
+                let values = plan
                     .legs
                     .iter()
-                    .flat_map(|leg| leg.tools.iter())
-                    .map(|tool| tool.name.as_str())
+                    .flat_map(|leg| leg.facts.values())
                     .collect::<Vec<_>>();
-                assert!(tools.iter().any(|name| *name != "transfer"), "no tools");
                 if let Some(pair) = check.pair_hash {
                     let matches = plan.legs.iter().any(|leg| {
                         leg.facts
                             .get("credit_id")
                             .is_some_and(|credit| pair_hash("AIRTEL-4821", credit) == pair)
                     });
-                    assert!(matches, "the pair check has no matching facts");
+                    assert!(matches, "{} pair check has no matching facts", id.as_str());
                 } else {
-                    let matches = plan.legs.iter().any(|leg| {
-                        leg.facts
-                            .values()
-                            .any(|value| reference_hash(value) == check.hash)
-                    });
-                    assert!(matches, "the reference check has no matching fact");
+                    assert!(
+                        values
+                            .iter()
+                            .any(|value| reference_hash(value) == check.hash),
+                        "{} reference check has no matching fact",
+                        id.as_str()
+                    );
                 }
             }
         }
@@ -1179,15 +2298,16 @@ mod tests {
 
     #[test]
     fn every_role_tool_is_gated_and_has_an_owner() {
-        for id in [
-            ScenarioId::BroadbandOutage,
-            ScenarioId::CancelBroadband,
-            ScenarioId::NewConnection,
-            ScenarioId::BillingDispute,
-            ScenarioId::ComplaintStatus,
-            ScenarioId::EngineerVisit,
-        ] {
-            let plan = build(id, "test");
+        for id in ScenarioId::ALL {
+            let plan = build_plan(
+                id,
+                "Airtel",
+                service_for(id, "broadband"),
+                "test",
+                &[],
+                None,
+                None,
+            );
             for leg in &plan.legs {
                 assert!(!leg.tools.is_empty(), "{} has no tools", leg.key);
                 assert_eq!(
@@ -1210,16 +2330,67 @@ mod tests {
     }
 
     #[test]
+    fn every_required_outcome_tool_is_owned_by_a_role() {
+        for id in ScenarioId::ALL {
+            let plan = build_plan(
+                id,
+                "Airtel",
+                service_for(id, "broadband"),
+                "test",
+                &[],
+                None,
+                None,
+            );
+            for name in &plan.outcome.required_tools {
+                assert!(
+                    plan.legs
+                        .iter()
+                        .any(|leg| leg.tools.iter().any(|tool| tool.name == *name)),
+                    "{} requires {} but no role owns it",
+                    id.as_str(),
+                    name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn every_plan_has_a_route_a_cast_and_a_barge() {
+        for id in ScenarioId::ALL {
+            let plan = build_plan(
+                id,
+                "Airtel",
+                service_for(id, "broadband"),
+                "test",
+                &[],
+                None,
+                None,
+            );
+            assert!(!plan.route.is_empty(), "{} has no route", id.as_str());
+            assert!(
+                plan.route
+                    .iter()
+                    .all(|step| menu_label(&step.menu, step.digit).is_some()),
+                "{} has an invalid route",
+                id.as_str()
+            );
+            assert!(!plan.legs.is_empty(), "{} has no cast", id.as_str());
+            assert!(plan.barge.is_some(), "{} has no barge beat", id.as_str());
+        }
+    }
+
+    #[test]
     fn every_transfer_names_a_department_and_a_reason() {
-        for id in [
-            ScenarioId::BroadbandOutage,
-            ScenarioId::CancelBroadband,
-            ScenarioId::NewConnection,
-            ScenarioId::BillingDispute,
-            ScenarioId::ComplaintStatus,
-            ScenarioId::EngineerVisit,
-        ] {
-            let plan = build(id, "test");
+        for id in ScenarioId::ALL {
+            let plan = build_plan(
+                id,
+                "Airtel",
+                service_for(id, "broadband"),
+                "test",
+                &[],
+                None,
+                None,
+            );
             for leg in &plan.legs {
                 for tool in leg.tools.iter().filter(|tool| tool.name == "transfer") {
                     assert!(
@@ -1256,23 +2427,73 @@ mod tests {
     }
 
     #[test]
-    fn the_retention_role_carries_the_cancellation_reference() {
-        let plan = route("cancel my wifi");
-        let leg = plan.legs.first().expect("a retention leg");
-        assert_eq!(leg.key, "retention");
-        assert_eq!(
-            leg.reference_tools
-                .get("cancellation_id")
-                .map(String::as_str),
-            Some("cancel_service")
-        );
-        assert!(leg.tools.iter().any(|tool| tool.name == "cancel_service"));
+    fn the_dth_plan_routes_to_dth_and_has_no_credit_leg() {
+        let plan = route("My DTH set-top box shows no signal.");
+        assert_eq!(plan.id, ScenarioId::DthNoSignal);
+        assert_eq!(plan.route[0].digit, '6');
+        assert!(plan.department().contains("DTH"));
+        assert_eq!(plan.outcome.label, "COMPLAINT");
+        assert!(plan.outcome.additional_references.is_empty());
+        assert!(!plan
+            .legs
+            .iter()
+            .flat_map(|leg| leg.tools.iter())
+            .any(|tool| tool.name == "issue_credit"));
     }
 
     #[test]
-    fn the_assessment_names_the_request_shape_not_a_script() {
-        let cancel = route("cancel my wifi");
-        assert!(cancel.assessment.to_lowercase().contains("cancellation"));
-        assert!(!cancel.assessment.contains("Suresh"));
+    fn the_address_plan_routes_to_address_change() {
+        let plan = route("I need to change my address on the account.");
+        assert_eq!(plan.id, ScenarioId::AddressChange);
+        assert_eq!(plan.route[0].digit, '8');
+        assert_eq!(plan.department(), "Airtel account changes");
+        assert_eq!(plan.outcome.label, "ADDRESS");
+        assert!(plan.caller.facts.contains_key("new_address"));
+    }
+
+    #[test]
+    fn the_port_plan_does_not_cancel_or_create_an_order() {
+        let plan = route("I want to port my mobile number to another network.");
+        assert_eq!(plan.id, ScenarioId::MobilePort);
+        assert_eq!(plan.outcome.reference_tool, "request_port");
+        let tools = plan
+            .legs
+            .iter()
+            .flat_map(|leg| leg.tools.iter())
+            .map(|tool| tool.name.as_str())
+            .collect::<Vec<_>>();
+        assert!(tools.contains(&"request_port"));
+        assert!(!tools.contains(&"cancel_service"));
+        assert!(!tools.contains(&"create_order"));
+    }
+
+    #[test]
+    fn a_new_connection_status_does_not_create_an_order() {
+        let plan = route("What is the status of my new connection order?");
+        assert_eq!(plan.id, ScenarioId::NewConnectionStatus);
+        let tools = plan
+            .legs
+            .iter()
+            .flat_map(|leg| leg.tools.iter())
+            .map(|tool| tool.name.as_str())
+            .collect::<Vec<_>>();
+        assert!(tools.contains(&"check_order_status"));
+        assert!(!tools.contains(&"create_order"));
+        assert_eq!(plan.outcome.reference_tool, "check_order_status");
+    }
+
+    #[test]
+    fn the_broadband_plan_requires_the_complaint_visit_and_credit() {
+        let plan = route("My Airtel broadband has been down for three days.");
+        assert_eq!(
+            plan.outcome.required_tools,
+            vec![
+                "create_complaint".to_string(),
+                "book_visit".to_string(),
+                "issue_credit".to_string()
+            ]
+        );
+        assert_eq!(plan.outcome.additional_references.len(), 1);
+        assert_eq!(plan.outcome.additional_references[0].key, "credit_id");
     }
 }

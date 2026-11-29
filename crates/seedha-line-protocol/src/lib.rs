@@ -96,8 +96,10 @@ pub struct TurnContext {
     pub reason: TurnReason,
 }
 
-/// What the caller is allowed to know. The care plan (names, departments,
-/// tools, and the references the far end will produce) is deliberately absent.
+/// What the caller is allowed to know: the customer's request, the customer's
+/// own facts, the desired outcome, and hashes of the references to verify. The
+/// care plan (names, departments, tools, flow order, and expected statuses) is
+/// deliberately absent.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CallerBrief {
     pub request: String,
@@ -107,7 +109,6 @@ pub struct CallerBrief {
     pub customer_name: String,
     pub facts: BTreeMap<String, String>,
     pub checks: Vec<ReferenceCheck>,
-    pub steps: Vec<String>,
 }
 
 /// A reference the caller may verify after hearing it. Only the FNV-1a hash
@@ -117,7 +118,6 @@ pub struct ReferenceCheck {
     pub kind: String,
     pub hash: u64,
     pub pair_hash: Option<u64>,
-    pub status: String,
 }
 
 /// The role the line casts for one leg. The line owns the route and the role
@@ -299,7 +299,6 @@ mod tests {
                     customer_name: "Ravi Kumar".into(),
                     facts: BTreeMap::new(),
                     checks: Vec::new(),
-                    steps: Vec::new(),
                 },
             },
             LineEvent::State {

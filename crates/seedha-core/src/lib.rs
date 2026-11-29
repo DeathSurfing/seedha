@@ -33,7 +33,10 @@ pub use leg::{EndReason, LegAction, LegEvent, LegState, LegStateMachine};
 pub use menu::{parse as parse_menu, Menu, MenuItem};
 pub use outcome::{extract_outcome, Outcome};
 pub use routing::{plan_for, EntryPoint, EscalationLevel, IssueKind, RoutePlan};
-pub use scenario::{pair_hash, reference_hash, route, IvrStep, LosingLeg, OutcomePlan, ScenarioId};
+pub use scenario::{
+    pair_hash, plan_from_draft, reference_hash, route, BargePlan, DraftRouteStep, IvrStep,
+    LosingLeg, OutcomePlan, OutcomeReference, PlanDraft, ScenarioId, Service,
+};
 pub use tools::{care_tools, prober_tools, DemoTools, FunctionDefinition, ToolDefinition};
 pub use turn::classify as classify_turn;
 pub use turn::{HandAuthoredLevels, TurnClassifier};

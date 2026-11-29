@@ -5,6 +5,8 @@ mod detector;
 mod events;
 mod evidence;
 mod flow;
+mod planner;
+mod tts;
 
 use std::{convert::Infallible, path::PathBuf};
 

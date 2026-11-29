@@ -128,7 +128,6 @@ impl CallerTools {
                     Ok(json!({
                         "valid": true,
                         "kind": check.kind,
-                        "status": check.status,
                     }))
                 } else if check.pair_hash.is_some() {
                     Err("the two references do not match".into())
@@ -217,13 +216,11 @@ mod tests {
                     kind: "complaint".into(),
                     hash: reference_hash(DEMO_COMPLAINT),
                     pair_hash: None,
-                    status: "open".into(),
                 },
                 ReferenceCheck {
                     kind: "credit".into(),
                     hash: reference_hash(DEMO_COMPLAINT),
                     pair_hash: Some(pair_hash(DEMO_COMPLAINT, DEMO_CREDIT)),
-                    status: "approved".into(),
                 },
             ],
         }

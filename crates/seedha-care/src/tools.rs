@@ -51,7 +51,7 @@ pub fn tool_registry() -> Vec<ToolDefinition> {
             "lookup_account",
             "Look up the customer's account by registered mobile number. Returns the plan, address, and account status.",
             json!({
-                "phone": {"type": "string", "description": "Registered mobile number given by the caller"}
+                "phone": {"type": "string", "description": "The registered mobile from the known facts"}
             }),
             &["phone"],
         ),
@@ -59,7 +59,7 @@ pub fn tool_registry() -> Vec<ToolDefinition> {
             "run_line_test",
             "Run a diagnostic on the customer's service. Returns the result and a short diagnosis.",
             json!({
-                "phone": {"type": "string", "description": "Registered mobile number given by the caller"}
+                "phone": {"type": "string", "description": "The registered mobile from the known facts"}
             }),
             &["phone"],
         ),
@@ -67,7 +67,7 @@ pub fn tool_registry() -> Vec<ToolDefinition> {
             "create_complaint",
             "Create a complaint after the caller agrees to a resolution. Returns the exact complaint ID.",
             json!({
-                "phone": {"type": "string", "description": "Registered mobile number given by the caller"},
+                "phone": {"type": "string", "description": "The registered mobile from the known facts"},
                 "issue": {"type": "string", "description": "Short description of the reported issue"}
             }),
             &["phone", "issue"],
@@ -85,7 +85,7 @@ pub fn tool_registry() -> Vec<ToolDefinition> {
             "issue_credit",
             "Issue a credit after the caller asks for one. Returns the exact credit reference and amount.",
             json!({
-                "phone": {"type": "string", "description": "Registered mobile number given by the caller"},
+                "phone": {"type": "string", "description": "The registered mobile from the known facts"},
                 "days": {"type": "integer", "description": "Credit days, when the credit is measured in days"},
                 "amount": {"type": "string", "description": "Credit amount, when the credit is a fixed amount"}
             }),
@@ -95,7 +95,7 @@ pub fn tool_registry() -> Vec<ToolDefinition> {
             "cancel_service",
             "Cancel the customer's service after the caller confirms. Returns the exact cancellation reference and the final bill date.",
             json!({
-                "phone": {"type": "string", "description": "Registered mobile number given by the caller"},
+                "phone": {"type": "string", "description": "The registered mobile from the known facts"},
                 "reason": {"type": "string", "description": "Why the service is being cancelled"}
             }),
             &["phone", "reason"],
@@ -104,7 +104,7 @@ pub fn tool_registry() -> Vec<ToolDefinition> {
             "create_order",
             "Create a new-service order after the caller agrees. Returns the exact order ID, installation date, and window.",
             json!({
-                "phone": {"type": "string", "description": "Registered mobile number given by the caller"},
+                "phone": {"type": "string", "description": "The registered mobile from the known facts"},
                 "plan": {"type": "string", "description": "The plan the caller accepted"}
             }),
             &["phone", "plan"],
@@ -113,7 +113,50 @@ pub fn tool_registry() -> Vec<ToolDefinition> {
             "check_complaint",
             "Check an existing complaint. Returns the exact complaint ID, its status, and the resolution date.",
             json!({
-                "phone": {"type": "string", "description": "Registered mobile number given by the caller"}
+                "phone": {"type": "string", "description": "The registered mobile from the known facts"}
+            }),
+            &["phone"],
+        ),
+        tool(
+            "check_order_status",
+            "Check an existing new-connection order. Returns the exact order ID, its status, and the installation date. It never creates a new order.",
+            json!({
+                "phone": {"type": "string", "description": "The registered mobile from the known facts"}
+            }),
+            &["phone"],
+        ),
+        tool(
+            "update_address",
+            "Update the address on the account after the caller confirms. Returns the exact address reference and the effective date.",
+            json!({
+                "phone": {"type": "string", "description": "The registered mobile from the known facts"},
+                "address": {"type": "string", "description": "The new address the caller gave"}
+            }),
+            &["phone", "address"],
+        ),
+        tool(
+            "request_port",
+            "Request a mobile number port to another network. Returns the exact porting reference and porting date. It does not cancel the line.",
+            json!({
+                "phone": {"type": "string", "description": "The registered mobile from the known facts"},
+                "reason": {"type": "string", "description": "Why the caller is porting the number"}
+            }),
+            &["phone"],
+        ),
+        tool(
+            "send_duplicate_bill",
+            "Send a duplicate copy of a bill to the registered mobile. Returns the exact bill reference, the bill month, and the destination.",
+            json!({
+                "phone": {"type": "string", "description": "The registered mobile from the known facts"},
+                "month": {"type": "string", "description": "The bill month the caller wants"}
+            }),
+            &["phone", "month"],
+        ),
+        tool(
+            "reset_app_access",
+            "Reset app access for the customer. Returns the exact support reference and the reset status.",
+            json!({
+                "phone": {"type": "string", "description": "The registered mobile from the known facts"}
             }),
             &["phone"],
         ),
@@ -229,6 +272,48 @@ impl DemoTools {
                     "resolved_on": self.fact_or("resolved_on", "pending"),
                 }))
             }
+            "check_order_status" => {
+                self.require_phone(&args)?;
+                Ok(json!({
+                    "order_id": self.required_fact("order_id")?,
+                    "status": self.fact_or("order_status", "in progress"),
+                    "install_date": self.fact("install_date"),
+                }))
+            }
+            "update_address" => {
+                self.require_phone(&args)?;
+                required_str(&args, "address")?;
+                Ok(json!({
+                    "address_id": self.required_fact("address_id")?,
+                    "effective_date": self.fact("effective_date"),
+                    "status": "updated",
+                }))
+            }
+            "request_port" => {
+                self.require_phone(&args)?;
+                Ok(json!({
+                    "port_id": self.required_fact("port_id")?,
+                    "port_date": self.fact("port_date"),
+                    "status": "requested",
+                }))
+            }
+            "send_duplicate_bill" => {
+                self.require_phone(&args)?;
+                required_str(&args, "month")?;
+                Ok(json!({
+                    "bill_id": self.required_fact("bill_id")?,
+                    "bill_month": self.fact("bill_month"),
+                    "sent_to": self.fact("sent_to"),
+                    "status": "sent",
+                }))
+            }
+            "reset_app_access" => {
+                self.require_phone(&args)?;
+                Ok(json!({
+                    "ticket_id": self.required_fact("ticket_id")?,
+                    "status": self.fact_or("app_status", "access reset"),
+                }))
+            }
             "transfer" => {
                 let department = required_str(&args, "department")?;
                 let reason = required_str(&args, "reason")?;
@@ -330,6 +415,11 @@ mod tests {
             "cancel_service",
             "create_order",
             "check_complaint",
+            "check_order_status",
+            "update_address",
+            "request_port",
+            "send_duplicate_bill",
+            "reset_app_access",
             "transfer",
         ] {
             assert!(
@@ -396,6 +486,45 @@ mod tests {
             .call("issue_credit", json!({"phone": "98123 45678", "days": 3}))
             .expect("credit");
         assert_eq!(result["credit_amount"], "3-day credit");
+    }
+
+    #[test]
+    fn the_new_request_tools_return_their_plan_reference() {
+        let tools = tools(&[
+            ("registered_mobile", "98123 45678"),
+            ("address_id", "ADDR-3310"),
+            ("port_id", "PORT-4471"),
+            ("bill_id", "BILL-8820"),
+            ("ticket_id", "APP-7712"),
+            ("order_id", "ORDER-5521"),
+        ]);
+        let address = tools
+            .call(
+                "update_address",
+                json!({"phone": "98123 45678", "address": "Whitefield"}),
+            )
+            .expect("address");
+        assert_eq!(address["address_id"], "ADDR-3310");
+        let port = tools
+            .call("request_port", json!({"phone": "98123 45678"}))
+            .expect("port");
+        assert_eq!(port["port_id"], "PORT-4471");
+        let bill = tools
+            .call(
+                "send_duplicate_bill",
+                json!({"phone": "98123 45678", "month": "October 2026"}),
+            )
+            .expect("bill");
+        assert_eq!(bill["bill_id"], "BILL-8820");
+        let app = tools
+            .call("reset_app_access", json!({"phone": "98123 45678"}))
+            .expect("app");
+        assert_eq!(app["ticket_id"], "APP-7712");
+        let order = tools
+            .call("check_order_status", json!({"phone": "98123 45678"}))
+            .expect("order");
+        assert_eq!(order["order_id"], "ORDER-5521");
+        assert_eq!(order["status"], "in progress");
     }
 
     #[test]

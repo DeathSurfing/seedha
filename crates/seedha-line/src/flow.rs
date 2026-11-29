@@ -6,7 +6,7 @@ use seedha_core::{
     extract_outcome,
     human::HumanDetector,
     parse_menu,
-    scenario::CallPlan,
+    scenario::{CallPlan, IvrStep},
 };
 use seedha_line_protocol::{
     AgentRole, ConnectedKind, LineEvent, LineState, RoleBrief, Speaker, TurnContext, TurnReason,
@@ -25,9 +25,9 @@ use crate::{
         DetectorRecord as EvidenceDetector, EndRecord, EvidenceRecorder, HoldRecord,
         InterruptRecord, LineLog, SpeechRecord, TransferRecord, TurnRecord,
     },
+    planner, tts,
 };
 
-const REGISTERED_MOBILE: &str = "98123 45678";
 const MAX_TURNS: usize = 16;
 const HOLD_CONFIRM_TIMEOUT_MS: u64 = 10_000;
 const GREETING_TIMEOUT_MS: u64 = 60_000;
@@ -37,28 +37,6 @@ const TAIL_SILENCE_MS: u64 = 600;
 const HOLD_TAIL_MS: u64 = 1_000;
 const HOLD_MUSIC_OFFSET_MS: u64 = 5_000;
 
-const ROOT_OPTIONS: &[(char, &str)] = &[
-    ('1', "new connections"),
-    ('2', "existing services"),
-    ('3', "billing and payments"),
-    ('4', "recharge and plans"),
-    ('5', "broadband and internet"),
-    ('6', "DTH and TV"),
-    ('7', "complaint status"),
-    ('8', "change of address"),
-    ('9', "repeat this menu"),
-];
-const TECHNICAL_OPTIONS: &[(char, &str)] = &[
-    ('1', "mobile services"),
-    ('2', "broadband technical support"),
-    ('3', "DTH and TV"),
-    ('4', "billing and payments"),
-    ('5', "new connection status"),
-    ('6', "complaint status"),
-    ('7', "change of address or plan"),
-    ('8', "service requests"),
-    ('9', "repeat this menu"),
-];
 const RETENTION_TOP_TEXT: &str =
     "For new connections press 1. For existing services press 2. For billing press 3.";
 const RETENTION_TOP_OPTIONS: &[(char, &str)] = &[
@@ -103,8 +81,11 @@ struct TransferRequest {
 struct OutcomeView {
     label: String,
     reference: String,
+    extra_label: String,
+    extra_reference: String,
     detail: String,
     follow_up: String,
+    verified: Vec<String>,
 }
 
 struct Call {
@@ -112,6 +93,7 @@ struct Call {
     started: Instant,
     call_id: String,
     plan: CallPlan,
+    plan_source: String,
     machine: ConversationMachine,
     detector: DetectorClient,
     caller: RoleSession,
@@ -140,6 +122,7 @@ struct Call {
     care_barge_done: bool,
     caller_barge_done: bool,
     last_barge_end: u64,
+    verified_checks: Vec<String>,
     hold_scale: f64,
     stream_seq: u32,
 }
@@ -174,15 +157,17 @@ pub async fn run_call(app: AppState, request: String, call_id: String) {
 }
 
 async fn run(app: &AppState, request: &str, call_id: &str, started: Instant) -> Result<(), String> {
-    let plan = seedha_core::route(request);
-    app.emit(UiEvent::Started {
-        company: plan.company.clone(),
-        issue: request.into(),
-        model: app.model_name.clone(),
-        plan: plan.id.as_str().into(),
-        department: plan.department().into(),
+    app.emit(UiEvent::Thinking {
+        leg: "route".into(),
+        note: "System 1 reading the request".into(),
     })
     .await;
+    let planner::PlannedCall {
+        plan,
+        source,
+        assessment,
+        latency_ms,
+    } = planner::plan(request).await;
     sleep(Duration::from_millis(250)).await;
 
     let (caller, care) = wait_for_agents(app).await?;
@@ -256,12 +241,24 @@ async fn run(app: &AppState, request: &str, call_id: &str, started: Instant) -> 
     );
     recorder.set_started(started.elapsed().as_millis() as u64);
     app.set_evidence(recorder).await;
+    app.emit(UiEvent::Started {
+        company: plan.company.clone(),
+        issue: request.into(),
+        model: app.model_name.clone(),
+        plan: plan.id.as_str().into(),
+        department: plan.department().into(),
+        source: source.clone(),
+        assessment: assessment.clone(),
+        latency_ms,
+    })
+    .await;
 
     let mut call = Call {
         app: app.clone(),
         started,
         call_id: call_id.to_string(),
         plan: plan.clone(),
+        plan_source: source.clone(),
         machine: ConversationMachine::new(policy),
         detector,
         caller,
@@ -290,6 +287,7 @@ async fn run(app: &AppState, request: &str, call_id: &str, started: Instant) -> 
         care_barge_done: false,
         caller_barge_done: false,
         last_barge_end: 0,
+        verified_checks: Vec::new(),
         hold_scale: hold_scale(),
         stream_seq: 0,
     };
@@ -685,13 +683,7 @@ impl Call {
         self.decision("care", '2', "broadband").await;
 
         for step in self.plan.route.clone() {
-            let options = match step.clip.as_str() {
-                "ivr-root" => ROOT_OPTIONS,
-                "ivr-technical" => TECHNICAL_OPTIONS,
-                _ => &[],
-            };
-            self.play_prompt(&step.clip, "route", options, step.digit, &step.label)
-                .await?;
+            self.play_route_step(&step).await?;
         }
 
         for losing in &self.plan.losing_legs {
@@ -749,14 +741,12 @@ impl Call {
 
     async fn decision(&self, leg: &str, digit: char, label: &str) {
         let (source, assessment) = if leg == "route" {
-            (
-                "system 1",
-                format!(
-                    "System 1 routes {} through {}.",
-                    self.plan.id.label(),
-                    label
-                ),
-            )
+            let source = if self.plan_source.contains("model") {
+                "system 1 model"
+            } else {
+                "system 1 fallback"
+            };
+            (source, self.plan.assessment.clone())
         } else {
             (
                 "fast path",
@@ -777,58 +767,70 @@ impl Call {
             .await;
     }
 
-    async fn play_prompt(
-        &mut self,
-        clip_id: &str,
-        leg: &str,
-        options: &[(char, &str)],
-        digit: char,
-        label: &str,
-    ) -> Result<(), String> {
-        let clip = self.clips.get(clip_id).clone();
-        self.prompt(
-            leg,
-            &clip.text,
-            options,
-            Some(AudioView {
-                url: self.clips.audio_url(clip_id),
-                ms: clip.ms,
-            }),
-        )
-        .await;
+    async fn play_route_step(&mut self, step: &IvrStep) -> Result<(), String> {
+        let (text, bytes, url, ms) = if !step.clip.is_empty() {
+            let clip = self.clips.get(&step.clip).clone();
+            let bytes = self.clips.bytes(&step.clip)?;
+            (
+                clip.text,
+                Some(bytes),
+                Some(self.clips.audio_url(&step.clip)),
+                clip.ms,
+            )
+        } else {
+            let text = step.text.clone();
+            match tts::synthesize(&text, "prober").await {
+                Some(generated) => {
+                    let url = self.app.store_audio(generated.bytes.clone()).await;
+                    (text, Some(generated.bytes), Some(url), generated.ms)
+                }
+                None => (text, None, None, 0),
+            }
+        };
+        let ms = if ms == 0 { tts::estimate_ms(&text) } else { ms };
+
+        self.prompt("route", &text, &[], url.map(|url| AudioView { url, ms }))
+            .await;
         self.on(MachineEvent::IvrStarted { at_ms: self.now() })
             .await;
 
-        let bytes = self.clips.bytes(clip_id)?;
-        let wav = audio::read_wav(&bytes)?;
-        let samples = audio::to_mono_16k(&wav);
         let start = self.now();
-        self.stream_samples(&samples, start).await?;
+        match bytes {
+            Some(bytes) => {
+                let wav = audio::read_wav(&bytes)?;
+                let samples = audio::to_mono_16k(&wav);
+                self.stream_samples(&samples, start).await?;
+            }
+            None => {
+                let wait = if self.app.audio_skipped() { 0 } else { ms };
+                self.stream_silence(wait).await?;
+            }
+        }
         self.stream_silence(TAIL_SILENCE_MS).await?;
         let frames = self.detector_frames_between(start, self.now());
         let segments = self.speech_segments(&frames);
         let speech_end = segments
             .last()
             .map(|segment| segment.end_ms)
-            .unwrap_or(start + clip.ms);
+            .unwrap_or(start + ms);
         self.on(MachineEvent::IvrSpeechEnded { at_ms: speech_end })
             .await;
 
         let press_at = speech_end + self.machine.policy().ivr_gap_ms;
         self.ensure_silence_until(press_at).await?;
         let pressed_at = self.now().max(press_at);
-        self.decision(leg, digit, label).await;
+        self.decision("route", step.digit, &step.label).await;
         self.on(MachineEvent::DtmfPressed { at_ms: pressed_at })
             .await;
         self.log(LineLog::Dtmf {
             at_ms: pressed_at,
-            digit: digit.to_string(),
-            menu: clip_id.into(),
+            digit: step.digit.to_string(),
+            menu: step.menu.clone(),
         })
         .await;
         self.app
             .emit(UiEvent::Thinking {
-                leg: leg.into(),
+                leg: "route".into(),
                 note: "IVR checking".into(),
             })
             .await;
@@ -1319,6 +1321,16 @@ impl Call {
                 result: result.clone(),
             })
             .await;
+        if agent == "ASSISTANT"
+            && name == "check_reference"
+            && data.get("valid").and_then(Value::as_bool).unwrap_or(false)
+        {
+            if let Some(kind) = data.get("kind").and_then(Value::as_str) {
+                if !self.verified_checks.iter().any(|value| value == kind) {
+                    self.verified_checks.push(kind.to_string());
+                }
+            }
+        }
         let tool = ToolData {
             name: name.clone(),
             data,
@@ -1330,10 +1342,17 @@ impl Call {
         }
         if name == "run_line_test" && !self.bridged {
             self.bridged = true;
+            let phone = self
+                .plan
+                .caller
+                .facts
+                .get("registered_mobile")
+                .cloned()
+                .unwrap_or_default();
             self.app
                 .emit(UiEvent::Bridged {
                     leg: "route".into(),
-                    phone: REGISTERED_MOBILE.into(),
+                    phone,
                     brief: "Line test: fault. The engineer visit is being booked.".into(),
                 })
                 .await;
@@ -1429,113 +1448,21 @@ impl Call {
         })
         .await;
 
-        let inject = self.plan.barge_demo
-            && self.barge_in
+        let barge_due = self.barge_in
+            && self.plan.barge.is_some()
             && !self.care_barge_done
             && !self.close_after_care
             && samples.is_some()
-            && barge_visit_line(&say.text);
-        if inject {
-            let barge = self.clips.bytes("barge-caller")?;
-            let barge_text = self.clips.get("barge-caller").text.clone();
-            let barge_url = self.app.store_audio(barge.clone()).await;
-            let wav = audio::read_wav(&barge)?;
-            let barge_samples = audio::to_mono_16k(&wav);
-            let barge_ms = audio::duration_ms_16k(barge_samples.len());
-            let samples = samples.as_ref().expect("inject requires care audio");
-            let half = (samples.len() / 2).max(1);
-            self.stream_samples(&samples[..half], at).await?;
-            let interrupted_at = self.now();
-            let remaining = audio_ms.saturating_sub(interrupted_at.saturating_sub(at));
-            self.on(MachineEvent::FarEndSpeechEnd {
-                at_ms: interrupted_at,
-            })
-            .await;
-            self.app
-                .emit(UiEvent::Interrupt {
-                    at_ms: interrupted_at,
-                    remaining_ms: remaining,
-                    reason: "the caller spoke during the care line".into(),
-                })
-                .await;
-            let _ = self.send(
-                AgentRole::Care,
-                LineEvent::Interrupt {
-                    at_ms: interrupted_at,
-                    reason: "the caller spoke during your line".into(),
-                },
-            );
-            self.record_interrupt(InterruptRecord {
-                at_ms: interrupted_at,
-                reason: "the caller spoke during the care line".into(),
-                remaining_ms: remaining,
-                speaker: "care".into(),
-            })
-            .await;
-            self.log(LineLog::Interrupt {
-                at_ms: interrupted_at,
-                reason: "the caller spoke during the care line".into(),
-                remaining_ms: remaining,
-            })
-            .await;
-            self.record_speech(SpeechRecord {
-                speaker: speaker.clone(),
-                far_end: true,
-                start_ms: at,
-                end_ms: interrupted_at,
-                text: say.text.clone(),
-                interrupted_ms: remaining,
-            })
-            .await;
-
-            self.emit_speech(SpeechArgs {
-                speaker: "agent",
-                text: &barge_text,
-                url: Some(barge_url),
-                ms: barge_ms,
-                at_ms: interrupted_at,
-                far_end: false,
-                source: "recorded",
-                latency_ms: 0,
-            })
-            .await;
-            self.on(MachineEvent::SelfSpeechStart {
-                at_ms: interrupted_at,
-                reprompt: false,
-            })
-            .await;
-            self.stream_samples(&barge_samples, interrupted_at).await?;
-            let barge_end = self.now();
-            self.on(MachineEvent::SelfSpeechEnd { at_ms: barge_end })
-                .await;
-            self.record_speech(SpeechRecord {
-                speaker: "agent".into(),
-                far_end: false,
-                start_ms: interrupted_at,
-                end_ms: barge_end,
-                text: barge_text.clone(),
-                interrupted_ms: 0,
-            })
-            .await;
-            self.last_caller_text = barge_text.clone();
-            self.caller_lines.push(barge_text.clone());
-            self.log(LineLog::Transcript {
-                at_ms: barge_end,
-                speaker: Speaker::Caller,
-                text: barge_text.clone(),
-            })
-            .await;
-            let _ = self.send(
-                AgentRole::Care,
-                LineEvent::Transcript {
-                    at_ms: barge_end,
-                    speaker: Speaker::Caller,
-                    text: barge_text,
-                },
-            );
-            self.care_barge_done = true;
-            self.last_barge_end = barge_end;
-            return Ok((barge_end, true));
+            && self.care_lines.len() >= 2
+            && !self.caller_lines.is_empty();
+        if barge_due {
+            let samples = samples.as_ref().expect("a barge needs the care audio");
+            if let Some(barge_end) = self
+                .play_caller_barge(say, samples, at, audio_ms, &speaker)
+                .await?
+            {
+                return Ok((barge_end, true));
+            }
         }
 
         let speech_end = if self.app.detector_enabled {
@@ -1586,6 +1513,292 @@ impl Call {
         self.on(MachineEvent::FarEndSpeechEnd { at_ms: speech_end })
             .await;
         Ok((speech_end, false))
+    }
+
+    /// The caller interrupts the care line. The plan supplies the interjection;
+    /// the detector confirms the caller's speech onset, and only then does the
+    /// line cut the care audio and hand the care role a 500 ms turn.
+    async fn play_caller_barge(
+        &mut self,
+        say: &SayCommand,
+        care_samples: &[f32],
+        at: u64,
+        care_ms: u64,
+        speaker: &str,
+    ) -> Result<Option<u64>, String> {
+        let Some(barge) = self.plan.barge.clone() else {
+            return Ok(None);
+        };
+        let Some(generated) = tts::synthesize(&barge.caller_line, "prober").await else {
+            warn!("the caller barge was skipped because TTS returned no audio");
+            return Ok(None);
+        };
+        let barge_url = self.app.store_audio(generated.bytes.clone()).await;
+        let wav = audio::read_wav(&generated.bytes)?;
+        let barge_samples = audio::to_mono_16k(&wav);
+        let barge_ms = audio::duration_ms_16k(barge_samples.len());
+
+        let half = (care_samples.len() / 2).max(1);
+        self.stream_samples(&care_samples[..half], at).await?;
+        let interrupted_at = self.now();
+        let remaining = care_ms.saturating_sub(interrupted_at.saturating_sub(at));
+        let (onset, consumed) = self
+            .stream_until_speech(&barge_samples, interrupted_at, 700)
+            .await?;
+        self.on(MachineEvent::BargeIn {
+            at_ms: onset.unwrap_or(interrupted_at),
+        })
+        .await;
+
+        self.app
+            .emit(UiEvent::Interrupt {
+                at_ms: interrupted_at,
+                remaining_ms: remaining,
+                reason: "the caller spoke during the care line".into(),
+            })
+            .await;
+        let _ = self.send(
+            AgentRole::Care,
+            LineEvent::Interrupt {
+                at_ms: interrupted_at,
+                reason: "the caller spoke during your line".into(),
+            },
+        );
+        self.record_interrupt(InterruptRecord {
+            at_ms: interrupted_at,
+            reason: "the caller spoke during the care line".into(),
+            remaining_ms: remaining,
+            speaker: "care".into(),
+        })
+        .await;
+        self.log(LineLog::Interrupt {
+            at_ms: interrupted_at,
+            reason: "the caller spoke during the care line".into(),
+            remaining_ms: remaining,
+        })
+        .await;
+        self.record_speech(SpeechRecord {
+            speaker: speaker.to_string(),
+            far_end: true,
+            start_ms: at,
+            end_ms: interrupted_at,
+            text: say.text.clone(),
+            interrupted_ms: remaining,
+        })
+        .await;
+
+        self.emit_speech(SpeechArgs {
+            speaker: "agent",
+            text: &barge.caller_line,
+            url: Some(barge_url),
+            ms: barge_ms,
+            at_ms: interrupted_at,
+            far_end: false,
+            source: "generated",
+            latency_ms: 0,
+        })
+        .await;
+        self.on(MachineEvent::SelfSpeechStart {
+            at_ms: interrupted_at,
+            reprompt: false,
+        })
+        .await;
+        let rest_start = interrupted_at + audio::duration_ms_16k(consumed);
+        self.stream_samples(&barge_samples[consumed..], rest_start)
+            .await?;
+        let barge_end = self.now();
+        self.on(MachineEvent::SelfSpeechEnd { at_ms: barge_end })
+            .await;
+
+        self.record_speech(SpeechRecord {
+            speaker: "agent".into(),
+            far_end: false,
+            start_ms: interrupted_at,
+            end_ms: barge_end,
+            text: barge.caller_line.clone(),
+            interrupted_ms: 0,
+        })
+        .await;
+        self.last_caller_text = barge.caller_line.clone();
+        self.caller_lines.push(barge.caller_line.clone());
+        self.log(LineLog::Transcript {
+            at_ms: barge_end,
+            speaker: Speaker::Caller,
+            text: barge.caller_line.clone(),
+        })
+        .await;
+        let _ = self.send(
+            AgentRole::Care,
+            LineEvent::Transcript {
+                at_ms: barge_end,
+                speaker: Speaker::Caller,
+                text: barge.caller_line,
+            },
+        );
+        self.care_barge_done = true;
+        self.last_barge_end = barge_end;
+        Ok(Some(barge_end))
+    }
+
+    /// The care role interrupts the caller. The plan supplies the interjection
+    /// in the current role's voice; the detector confirms the far-end onset
+    /// before the line cuts the caller and grants the caller a 500 ms turn.
+    async fn play_care_barge(
+        &mut self,
+        caller_text: &str,
+        caller_ms: u64,
+        at: u64,
+    ) -> Result<Option<u64>, String> {
+        let Some(barge) = self.plan.barge.clone() else {
+            return Ok(None);
+        };
+        let Some(role) = self.role.clone() else {
+            return Ok(None);
+        };
+        let Some(generated) = tts::synthesize(&barge.care_line, &role.voice).await else {
+            warn!("the care barge was skipped because TTS returned no audio");
+            return Ok(None);
+        };
+        let barge_url = self.app.store_audio(generated.bytes.clone()).await;
+        let wav = audio::read_wav(&generated.bytes)?;
+        let barge_samples = audio::to_mono_16k(&wav);
+        let barge_ms = audio::duration_ms_16k(barge_samples.len());
+
+        let half_ms = (caller_ms / 2).max(1);
+        self.stream_silence(half_ms).await?;
+        let interrupted_at = self.now();
+        let remaining = caller_ms.saturating_sub(interrupted_at.saturating_sub(at));
+        let (onset, consumed) = self
+            .stream_until_speech(&barge_samples, interrupted_at, 700)
+            .await?;
+        self.on(MachineEvent::FarEndSpeechStart {
+            at_ms: onset.unwrap_or(interrupted_at),
+            kind: SpeechKind::Care,
+        })
+        .await;
+
+        self.app
+            .emit(UiEvent::Interrupt {
+                at_ms: interrupted_at,
+                remaining_ms: remaining,
+                reason: "far end spoke during the caller's line".into(),
+            })
+            .await;
+        let _ = self.send(
+            AgentRole::Caller,
+            LineEvent::Interrupt {
+                at_ms: interrupted_at,
+                reason: "far end spoke during your line".into(),
+            },
+        );
+        self.record_interrupt(InterruptRecord {
+            at_ms: interrupted_at,
+            reason: "far end spoke during the caller's line".into(),
+            remaining_ms: remaining,
+            speaker: "agent".into(),
+        })
+        .await;
+        self.log(LineLog::Interrupt {
+            at_ms: interrupted_at,
+            reason: "far end spoke during the caller's line".into(),
+            remaining_ms: remaining,
+        })
+        .await;
+        self.record_speech(SpeechRecord {
+            speaker: "agent".into(),
+            far_end: false,
+            start_ms: at,
+            end_ms: interrupted_at,
+            text: caller_text.to_string(),
+            interrupted_ms: remaining,
+        })
+        .await;
+
+        self.emit_speech(SpeechArgs {
+            speaker: &role.name.to_lowercase(),
+            text: &barge.care_line,
+            url: Some(barge_url),
+            ms: barge_ms,
+            at_ms: interrupted_at,
+            far_end: true,
+            source: "generated",
+            latency_ms: 0,
+        })
+        .await;
+        let rest_start = interrupted_at + audio::duration_ms_16k(consumed);
+        self.stream_samples(&barge_samples[consumed..], rest_start)
+            .await?;
+        let barge_end = self.now();
+        self.on(MachineEvent::FarEndSpeechEnd { at_ms: barge_end })
+            .await;
+        self.record_speech(SpeechRecord {
+            speaker: role.name.to_lowercase(),
+            far_end: true,
+            start_ms: interrupted_at,
+            end_ms: barge_end,
+            text: barge.care_line.clone(),
+            interrupted_ms: 0,
+        })
+        .await;
+        self.log(LineLog::Transcript {
+            at_ms: barge_end,
+            speaker: Speaker::Care,
+            text: barge.care_line.clone(),
+        })
+        .await;
+        let _ = self.send(
+            AgentRole::Caller,
+            LineEvent::Transcript {
+                at_ms: barge_end,
+                speaker: Speaker::Care,
+                text: barge.care_line,
+            },
+        );
+        self.caller_barge_done = true;
+        self.last_barge_end = barge_end;
+        Ok(Some(barge_end))
+    }
+
+    /// Stream a generated barge line until the detector confirms speech. The
+    /// returned sample count lets the caller play the rest from the same point.
+    async fn stream_until_speech(
+        &mut self,
+        samples: &[f32],
+        start_ms: u64,
+        max_ms: u64,
+    ) -> Result<(Option<u64>, usize), String> {
+        if samples.is_empty() {
+            return Ok((None, 0));
+        }
+        if !self.app.detector_enabled {
+            self.stream_samples(samples, start_ms).await?;
+            return Ok((Some(start_ms), samples.len()));
+        }
+        let started = Instant::now();
+        let chunks = samples.len().div_ceil(audio::CHUNK_SAMPLES_16K);
+        let max_chunks = ((max_ms / audio::CHUNK_MS).max(2)) as usize;
+        let mut consumed = 0;
+        let mut onset = None;
+        for index in 0..chunks.min(max_chunks) {
+            sleep_until(started + Duration::from_millis(index as u64 * audio::CHUNK_MS)).await;
+            let offset = index * audio::CHUNK_SAMPLES_16K;
+            let end = (offset + audio::CHUNK_SAMPLES_16K).min(samples.len());
+            let pcm = audio::pcm16(&samples[offset..end]);
+            let response = self
+                .detector
+                .ingest(start_ms + index as u64 * audio::CHUNK_MS, &pcm)
+                .await?;
+            self.record_frames(&response.frames).await;
+            if onset.is_none() && response.frames.iter().any(|frame| frame.speech >= 0.5) {
+                onset = Some(start_ms + index as u64 * audio::CHUNK_MS);
+            }
+            consumed = end;
+            if onset.is_some() && index as u64 * audio::CHUNK_MS >= 140 {
+                break;
+            }
+        }
+        sleep_until(started + Duration::from_millis(audio::duration_ms_16k(consumed))).await;
+        Ok((onset, consumed))
     }
 
     async fn play_caller(&mut self, say: &SayCommand) -> Result<(u64, bool), String> {
@@ -1650,103 +1863,16 @@ impl Call {
         })
         .await;
 
-        let inject = self.plan.barge_demo
-            && self.barge_in
+        let barge_due = self.barge_in
+            && self.plan.barge.is_some()
             && !self.caller_barge_done
             && !self.close_after_care
-            && say.text.to_lowercase().contains("credit");
-        if inject {
-            let barge = self.clips.bytes("barge-priya")?;
-            let barge_text = self.clips.get("barge-priya").text.clone();
-            let barge_url = self.app.store_audio(barge.clone()).await;
-            let wav = audio::read_wav(&barge)?;
-            let barge_samples = audio::to_mono_16k(&wav);
-            let barge_ms = audio::duration_ms_16k(barge_samples.len());
-            let interrupt_at = at + audio_ms / 2;
-            self.ensure_silence_until(interrupt_at).await?;
-            let interrupted_at = self.now();
-            let remaining = audio_ms.saturating_sub(interrupted_at.saturating_sub(at));
-            self.on(MachineEvent::FarEndSpeechStart {
-                at_ms: interrupted_at,
-                kind: SpeechKind::Care,
-            })
-            .await;
-            self.app
-                .emit(UiEvent::Interrupt {
-                    at_ms: interrupted_at,
-                    remaining_ms: remaining,
-                    reason: "far end spoke during the caller's line".into(),
-                })
-                .await;
-            let _ = self.send(
-                AgentRole::Caller,
-                LineEvent::Interrupt {
-                    at_ms: interrupted_at,
-                    reason: "far end spoke during your line".into(),
-                },
-            );
-            self.record_interrupt(InterruptRecord {
-                at_ms: interrupted_at,
-                reason: "far end spoke during the caller's line".into(),
-                remaining_ms: remaining,
-                speaker: "agent".into(),
-            })
-            .await;
-            self.log(LineLog::Interrupt {
-                at_ms: interrupted_at,
-                reason: "far end spoke during the caller's line".into(),
-                remaining_ms: remaining,
-            })
-            .await;
-            self.record_speech(SpeechRecord {
-                speaker: "agent".into(),
-                far_end: false,
-                start_ms: at,
-                end_ms: interrupted_at,
-                text: say.text.clone(),
-                interrupted_ms: remaining,
-            })
-            .await;
-            self.emit_speech(SpeechArgs {
-                speaker: "priya",
-                text: &barge_text,
-                url: Some(barge_url),
-                ms: barge_ms,
-                at_ms: interrupted_at,
-                far_end: true,
-                source: "recorded",
-                latency_ms: 0,
-            })
-            .await;
-            self.stream_samples(&barge_samples, interrupted_at).await?;
-            let barge_end = self.now();
-            self.on(MachineEvent::FarEndSpeechEnd { at_ms: barge_end })
-                .await;
-            self.record_speech(SpeechRecord {
-                speaker: "priya".into(),
-                far_end: true,
-                start_ms: interrupted_at,
-                end_ms: barge_end,
-                text: barge_text.clone(),
-                interrupted_ms: 0,
-            })
-            .await;
-            self.log(LineLog::Transcript {
-                at_ms: barge_end,
-                speaker: Speaker::Care,
-                text: barge_text.clone(),
-            })
-            .await;
-            let _ = self.send(
-                AgentRole::Caller,
-                LineEvent::Transcript {
-                    at_ms: barge_end,
-                    speaker: Speaker::Care,
-                    text: barge_text,
-                },
-            );
-            self.caller_barge_done = true;
-            return Ok((barge_end, true));
+            && !self.care_lines.is_empty()
+            && self.caller_lines.len() >= 2;
+        if barge_due {
+            if let Some(barge_end) = self.play_care_barge(&say.text, audio_ms, at).await? {
+                return Ok((barge_end, true));
+            }
         }
 
         if self.app.detector_enabled {
@@ -1777,7 +1903,17 @@ impl Call {
         if let Some(transfer) = self.pending_transfer.take() {
             return Ok(Some(transfer));
         }
-        let deadline = Instant::now() + Duration::from_millis(500);
+        let grace_ms = if self
+            .role
+            .as_ref()
+            .and_then(|role| role.transfer_to.as_deref())
+            .is_some()
+        {
+            5_000
+        } else {
+            500
+        };
+        let deadline = Instant::now() + Duration::from_millis(grace_ms);
         loop {
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
@@ -1812,6 +1948,92 @@ impl Call {
         }
     }
 
+    fn outcome_keys(&self, tool: &str) -> Vec<String> {
+        let mut keys = Vec::new();
+        if tool == self.plan.outcome.reference_tool {
+            keys.push(self.plan.outcome.reference_key.clone());
+        }
+        if self.plan.outcome.detail_tool.as_deref() == Some(tool) {
+            keys.extend(self.plan.outcome.detail_keys.iter().cloned());
+        }
+        for extra in &self.plan.outcome.additional_references {
+            if extra.tool == tool {
+                keys.push(extra.key.clone());
+            }
+        }
+        keys
+    }
+
+    /// A tool counts only when every key the plan expects from it is present.
+    /// The broadband outcome needs the complaint, the visit, and the credit.
+    fn outcome_complete(&self) -> bool {
+        self.plan.outcome.required_tools.iter().all(|tool| {
+            let keys = self.outcome_keys(tool);
+            if keys.is_empty() {
+                return false;
+            }
+            let Some(trace) = self
+                .care_tools
+                .iter()
+                .rev()
+                .find(|trace| &trace.name == tool)
+            else {
+                return false;
+            };
+            keys.iter().all(|key| {
+                trace
+                    .data
+                    .get(key)
+                    .and_then(Value::as_str)
+                    .is_some_and(|value| !value.is_empty())
+            })
+        })
+    }
+
+    /// The care model is the talker, but the plan owns the next leg. When the
+    /// current role has finished its own tools and the next leg is the credit
+    /// leg the caller asked for, the line executes the plan's transfer instead
+    /// of looping on a 4B that forgot to call it.
+    fn auto_transfer_due(&self) -> Option<TransferRequest> {
+        let role = self.role.as_ref()?;
+        let to = role.transfer_to.as_deref()?;
+        let next = self.plan.legs.iter().position(|leg| {
+            leg.department.eq_ignore_ascii_case(to) || leg.key.eq_ignore_ascii_case(to)
+        })?;
+        if next <= self.leg_index {
+            return None;
+        }
+        let next_leg = &self.plan.legs[next];
+        if !next_leg
+            .tools
+            .iter()
+            .any(|tool| tool.name == "issue_credit")
+        {
+            return None;
+        }
+        let own_done = self.plan.legs[self.leg_index]
+            .tools
+            .iter()
+            .filter(|tool| tool.name != "transfer")
+            .all(|tool| self.care_tools.iter().any(|trace| trace.name == tool.name));
+        if !own_done {
+            return None;
+        }
+        let asked = self.caller_lines.iter().any(|line| {
+            let lower = line.to_lowercase();
+            ["credit", "billing", "refund", "dispute"]
+                .iter()
+                .any(|word| lower.contains(word))
+        });
+        if !asked {
+            return None;
+        }
+        Some(TransferRequest {
+            department: to.to_string(),
+            reason: "the credit leg is due after the visit".into(),
+        })
+    }
+
     async fn dialogue(&mut self) -> Result<(), String> {
         for _ in 0..MAX_TURNS {
             let caller = self.wait_for_say(AgentRole::Caller, SAY_TIMEOUT_MS).await?;
@@ -1824,14 +2046,7 @@ impl Call {
                 caller_end = response_end;
             }
 
-            let outcome_done = self.care_tools.iter().any(|trace| {
-                trace.name == self.plan.outcome.reference_tool
-                    && trace
-                        .data
-                        .get(&self.plan.outcome.reference_key)
-                        .and_then(Value::as_str)
-                        .is_some()
-            });
+            let outcome_done = self.outcome_complete();
             let outcome_reference = self
                 .plan
                 .legs
@@ -1859,6 +2074,11 @@ impl Call {
             }
 
             if let Some(transfer) = self.take_transfer().await? {
+                self.handle_transfer(transfer, speech_end).await?;
+                continue;
+            }
+            if let Some(transfer) = self.auto_transfer_due() {
+                info!(reason = %transfer.reason, "plan transfer");
                 self.handle_transfer(transfer, speech_end).await?;
                 continue;
             }
@@ -1951,7 +2171,13 @@ impl Call {
         } else {
             self.last_care_text.clone()
         };
-        let mobile_digits = REGISTERED_MOBILE.replace(' ', "");
+        let mobile_digits = self
+            .plan
+            .caller
+            .facts
+            .get("registered_mobile")
+            .map(|value| value.replace(' ', ""))
+            .unwrap_or_default();
         let mobile = self
             .caller_lines
             .iter()
@@ -1992,10 +2218,13 @@ impl Call {
             .emit(UiEvent::Outcome {
                 label: outcome.label,
                 reference: outcome.reference,
+                extra_label: outcome.extra_label,
+                extra_reference: outcome.extra_reference,
                 detail: outcome.detail,
                 follow_up: outcome.follow_up,
                 user_wait_s: self.total_wait_s,
                 transfers: self.transfers,
+                verified: outcome.verified,
             })
             .await;
         self.finish("completed", "Everything's confirmed.").await
@@ -2060,8 +2289,24 @@ impl Call {
             &self.plan.outcome.reference_tool,
             &self.plan.outcome.reference_key,
         )
-        .or_else(|| extracted.complaint_id.clone())
+        .or_else(|| {
+            if self.plan.id.as_str() == "broadband_outage" {
+                extracted.complaint_id.clone()
+            } else {
+                None
+            }
+        })
         .unwrap_or_else(|| self.plan.outcome.fallback_ref.clone());
+
+        let extra = self
+            .plan
+            .outcome
+            .additional_references
+            .first()
+            .and_then(|reference| {
+                tool_field(&reference.tool, &reference.key)
+                    .map(|value| (reference.label.clone(), value))
+            });
 
         let detail = self
             .plan
@@ -2083,16 +2328,26 @@ impl Call {
         let visit_date = tool_field("book_visit", "date")
             .and_then(|date| NaiveDate::parse_from_str(&date, "%d %B %Y").ok())
             .or(extracted.promised_at);
-        let follow_up = visit_date
-            .and_then(|date| date.checked_add_days(Days::new(1)))
-            .map(|date| format!("{}, 11 am", date_label(date)))
-            .unwrap_or_else(|| self.plan.outcome.follow_up.clone());
+        let follow_up = if self.plan.outcome.follow_up.trim().is_empty() {
+            visit_date
+                .and_then(|date| date.checked_add_days(Days::new(1)))
+                .map(|date| format!("{}, 11 am", date_label(date)))
+                .unwrap_or_default()
+        } else {
+            self.plan.outcome.follow_up.clone()
+        };
 
         OutcomeView {
             label: self.plan.outcome.label.clone(),
             reference,
+            extra_label: extra
+                .as_ref()
+                .map(|(label, _)| label.clone())
+                .unwrap_or_default(),
+            extra_reference: extra.map(|(_, value)| value).unwrap_or_default(),
             detail,
             follow_up,
+            verified: self.verified_checks.clone(),
         }
     }
 
@@ -2112,17 +2367,6 @@ impl Call {
 
 /// The caller's closing line after the outcome is confirmed. The line closes
 /// the call on a natural sign-off instead of requiring one fixed sentence.
-fn barge_visit_line(text: &str) -> bool {
-    let lower = text.to_lowercase();
-    let mentions = lower.contains("visit") || lower.contains("engineer");
-    let asks = lower.contains('?')
-        || lower.contains("yes or no")
-        || lower.contains("tomorrow")
-        || lower.contains("10 to 12")
-        || lower.contains("10 and 12");
-    mentions && asks
-}
-
 fn caller_confirms(text: &str, reference: &str) -> bool {
     !text.contains('?') && text.to_uppercase().contains(&reference.to_uppercase())
 }

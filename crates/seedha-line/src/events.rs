@@ -12,6 +12,9 @@ pub enum UiEvent {
         model: String,
         plan: String,
         department: String,
+        source: String,
+        assessment: String,
+        latency_ms: u32,
     },
     LegOpened {
         leg: String,
@@ -95,10 +98,13 @@ pub enum UiEvent {
     Outcome {
         label: String,
         reference: String,
+        extra_label: String,
+        extra_reference: String,
         detail: String,
         follow_up: String,
         user_wait_s: u32,
         transfers: u32,
+        verified: Vec<String>,
     },
     Line {
         state: LineState,

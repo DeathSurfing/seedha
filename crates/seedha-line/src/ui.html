@@ -569,6 +569,8 @@
     <div><dt id="result-detail-label">Result</dt><dd id="result-engineer">—</dd></div>
     <div><dt>Wait</dt><dd id="result-wait">0 min</dd></div>
     <div><dt>Transfers</dt><dd id="result-transfers">0</dd></div>
+    <div><dt id="result-extra-label">Also</dt><dd id="result-extra">—</dd></div>
+    <div><dt>Follow-up</dt><dd id="result-follow-up">—</dd></div>
   </dl>
 </section>
 
@@ -1339,7 +1341,7 @@ void main() {
     setStatus("READY", "idle");
     setActive("none");
     setCareLive(false);
-    setCareAgent("PRIYA", "Airtel broadband technical");
+    setCareAgent("CARE", "customer care");
     hideKeypad();
     clearTimeout(pressedTimer);
     clearTimeout(orbLineTimer);
@@ -1365,6 +1367,9 @@ void main() {
     $("result-engineer").textContent = event.detail || "—";
     $("result-wait").textContent = Number(event.user_wait_s) === 0 ? "0 min" : Math.round(Number(event.user_wait_s) / 60) + " min";
     $("result-transfers").textContent = String(event.transfers);
+    $("result-extra-label").textContent = event.extra_label ? event.extra_label.charAt(0).toUpperCase() + event.extra_label.slice(1) : "Also";
+    $("result-extra").textContent = event.extra_reference || "—";
+    $("result-follow-up").textContent = event.follow_up || "—";
     const captionTop = document.querySelector(".caption").getBoundingClientRect().top;
     const bottom = Math.max(88, Math.round(window.innerHeight - captionTop + 12));
     $("result").style.setProperty("--result-bottom", bottom + "px");

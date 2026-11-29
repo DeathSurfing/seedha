@@ -5,6 +5,16 @@ fn spoken_guard(text: &str, brief: &CallerBrief) -> Result<(), String> {
     if lower.contains("<tool_call>") || lower.contains("<function=") {
         return Err("raw tool-call syntax in a spoken line".into());
     }
+    for marker in [
+        "check_reference",
+        "lookup_customer",
+        "tool_call",
+        "function name",
+    ] {
+        if lower.contains(marker) {
+            return Err("a tool name leaked into a spoken line".into());
+        }
+    }
     if lower.contains("otp") || lower.contains("one time password") {
         return Err("otp must not be spoken".into());
     }
@@ -148,9 +158,7 @@ mod tests {
                 kind: "cancellation".into(),
                 hash: 0,
                 pair_hash: None,
-                status: "confirmed".into(),
             }],
-            steps: Vec::new(),
         }
     }
 

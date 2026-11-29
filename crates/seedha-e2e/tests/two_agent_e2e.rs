@@ -5,7 +5,8 @@
 //! reaches into either agent; it drives the line's privileged observer API.
 //!
 //! Pick the scenario with `E2E_SCENARIO` (broadband, cancel, new, billing,
-//! status, visit). The default is the broadband outage.
+//! status, visit, dth, address, jio). The default is the broadband outage.
+//! Set `E2E_BARGE=1` when the stack runs with `LINE_BARGE_IN=1`.
 //!
 //! Run it with the fast model on 11435, the TTS sidecar on 11500, and the
 //! System 1 sidecar on 11502:
@@ -27,6 +28,7 @@ const OBSERVER: &str = "e2e-observer";
 const LINE_PORT: &str = "18080";
 const CALLER_PORT: &str = "18091";
 const CARE_PORT: &str = "18092";
+const DEFAULT_TIMEOUT_S: u64 = 900;
 
 struct Target {
     line: String,
@@ -102,14 +104,21 @@ async fn state(client: &reqwest::Client, target: &Target) -> Value {
 struct Scenario {
     key: &'static str,
     request: &'static str,
+    company: &'static str,
     label: &'static str,
     reference: &'static str,
+    extra_label: &'static str,
+    extra_reference: &'static str,
+    detail: &'static str,
+    follow_up: &'static str,
     transfers: u64,
     wait: u64,
     holds: &'static [u64],
     speakers: &'static [&'static str],
     digits: &'static [&'static str],
     roles: &'static [&'static str],
+    checks: &'static [&'static str],
+    department: &'static str,
 }
 
 fn scenario() -> Scenario {
@@ -121,74 +130,173 @@ fn scenario() -> Scenario {
         "cancel" => Scenario {
             key: "cancel_broadband",
             request: "Please cancel my Airtel wifi. I'm moving out, and I want the cancellation reference and the final bill date.",
+            company: "Airtel",
             label: "CANCELLATION",
             reference: "CANCEL-7788",
+            extra_label: "",
+            extra_reference: "",
+            detail: "15 December 2026",
+            follow_up: "Final bill emailed",
             transfers: 0,
             wait: 0,
             holds: &[],
             speakers: &["agent", "suresh"],
             digits: &["2", "1"],
             roles: &["retention"],
+            checks: &["cancellation"],
+            department: "Airtel retention",
         },
         "new" => Scenario {
             key: "new_connection",
             request: "I want a new Airtel broadband connection at my new flat in Indiranagar. What plans are available and when can it be installed?",
+            company: "Airtel",
             label: "ORDER",
             reference: "ORDER-5521",
+            extra_label: "",
+            extra_reference: "",
+            detail: "2 December 2026, 10:00-12:00",
+            follow_up: "Installation confirmed by SMS",
             transfers: 0,
             wait: 0,
             holds: &[],
             speakers: &["agent", "neha"],
             digits: &["1", "1"],
             roles: &["sales"],
+            checks: &["order"],
+            department: "Airtel new connections",
         },
         "billing" => Scenario {
             key: "billing_dispute",
             request: "There is an extra 450 rupees on my Airtel bill this month. I want a billing dispute and a credit.",
+            company: "Airtel",
             label: "CREDIT",
             reference: "CREDIT-9911",
+            extra_label: "",
+            extra_reference: "",
+            detail: "450 rupees",
+            follow_up: "Credit on the next bill",
             transfers: 0,
             wait: 0,
             holds: &[],
             speakers: &["agent", "suresh"],
             digits: &["3", "1"],
             roles: &["billing-dispute"],
+            checks: &["credit"],
+            department: "Airtel billing",
         },
         "status" => Scenario {
             key: "complaint_status",
-            request: "What is the status of my complaint from last week about my broadband?",
+            request: "What is the status of my complaint from last week about my Airtel broadband?",
+            company: "Airtel",
             label: "STATUS",
             reference: "CMP-3391",
+            extra_label: "",
+            extra_reference: "",
+            detail: "resolved, 27 November 2026",
+            follow_up: "No further action",
             transfers: 0,
             wait: 0,
             holds: &[],
             speakers: &["agent", "priya"],
             digits: &["7", "1"],
             roles: &["complaint-desk"],
+            checks: &["complaint"],
+            department: "Airtel complaint desk",
         },
         "visit" => Scenario {
             key: "engineer_visit",
             request: "My Airtel broadband is working but slow. Please book an engineer.",
+            company: "Airtel",
             label: "VISIT",
             reference: "VISIT-2210",
+            extra_label: "",
+            extra_reference: "",
+            detail: "30 November 2026, 14:00-16:00",
+            follow_up: "Engineer will call before arriving",
             transfers: 0,
             wait: 0,
             holds: &[],
             speakers: &["agent", "priya"],
             digits: &["5", "2"],
             roles: &["technical-visit"],
+            checks: &["visit"],
+            department: "Airtel broadband technical",
         },
-        _ => Scenario {
-            key: "broadband_outage",
-            request: "My Airtel broadband has been down for three days, and the router shows a red light. I have restarted it twice. Please get me a line test and a credit note for the three days.",
+        "dth" => Scenario {
+            key: "dth_no_signal",
+            request: "My Airtel DTH set-top box shows no signal and the TV is blank. Please fix it.",
+            company: "Airtel",
             label: "COMPLAINT",
-            reference: "AIRTEL-4821",
+            reference: "AIRTEL-6221",
+            extra_label: "",
+            extra_reference: "",
+            detail: "30 November 2026, 16:00-18:00",
+            follow_up: "Engineer will call before arriving",
+            transfers: 0,
+            wait: 0,
+            holds: &[],
+            speakers: &["agent", "priya"],
+            digits: &["6"],
+            roles: &["dth-support"],
+            checks: &["complaint"],
+            department: "Airtel DTH support",
+        },
+        "address" => Scenario {
+            key: "address_change",
+            request: "I need to change my address on my Airtel account to Whitefield, Bengaluru.",
+            company: "Airtel",
+            label: "ADDRESS",
+            reference: "ADDR-3310",
+            extra_label: "",
+            extra_reference: "",
+            detail: "2 December 2026",
+            follow_up: "Address update confirmed by SMS",
+            transfers: 0,
+            wait: 0,
+            holds: &[],
+            speakers: &["agent", "neha"],
+            digits: &["8"],
+            roles: &["account-changes"],
+            checks: &["address"],
+            department: "Airtel account changes",
+        },
+        "jio" => Scenario {
+            key: "broadband_outage",
+            request: "My Jio broadband has been down for three days, and the router shows a red light. I have restarted it twice. Please get me a line test and a credit note for the three days.",
+            company: "Jio",
+            label: "COMPLAINT",
+            reference: "JIO-4821",
+            extra_label: "credit",
+            extra_reference: "CR-3DAY-4821",
+            detail: "29 November 2026, 10:00-12:00",
+            follow_up: "30 Nov, 11 am",
             transfers: 2,
             wait: 120,
             holds: &[30, 90],
             speakers: &["agent", "neha", "priya", "suresh"],
             digits: &["5", "2"],
             roles: &["front-office", "technical", "billing"],
+            checks: &["complaint", "credit"],
+            department: "Jio billing and retention",
+        },
+        _ => Scenario {
+            key: "broadband_outage",
+            request: "My Airtel broadband has been down for three days, and the router shows a red light. I have restarted it twice. Please get me a line test and a credit note for the three days.",
+            company: "Airtel",
+            label: "COMPLAINT",
+            reference: "AIRTEL-4821",
+            extra_label: "credit",
+            extra_reference: "CR-3DAY-4821",
+            detail: "29 November 2026, 10:00-12:00",
+            follow_up: "30 Nov, 11 am",
+            transfers: 2,
+            wait: 120,
+            holds: &[30, 90],
+            speakers: &["agent", "neha", "priya", "suresh"],
+            digits: &["5", "2"],
+            roles: &["front-office", "technical", "billing"],
+            checks: &["complaint", "credit"],
+            department: "Airtel billing and retention",
         },
     }
 }
@@ -199,6 +307,11 @@ async fn the_two_agents_reach_resolution_through_the_line() {
     let scenario = scenario();
     let external = std::env::var("E2E_EXTERNAL").is_ok_and(|value| value == "1");
     let no_audio = std::env::var("E2E_NO_AUDIO").is_ok_and(|value| value == "1");
+    let barge = std::env::var("E2E_BARGE").is_ok_and(|value| value == "1");
+    let timeout_s = std::env::var("E2E_TIMEOUT_S")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(DEFAULT_TIMEOUT_S);
     let target = target();
     println!(
         "E2E scenario {}: {} -> {} / {} ({})",
@@ -232,6 +345,9 @@ async fn the_two_agents_reach_resolution_through_the_line() {
             .env("SYSTEM1_URL", "http://127.0.0.1:11502")
             .env("LINE_EVIDENCE_DIR", &evidence_dir)
             .env("LINE_MODEL", "qwen3.5-4b")
+            .env("LLAMA_BASE_URL", "http://127.0.0.1:11435")
+            .env("LLAMA_MODEL", "qwen3.5-4b")
+            .env("TTS_URL", "http://127.0.0.1:11500")
             .env("DEMO_HOLD_SCALE", "0.05")
             .env("RUST_LOG", "info")
             .stdout(Stdio::inherit())
@@ -293,7 +409,7 @@ async fn the_two_agents_reach_resolution_through_the_line() {
     assert_eq!(response.status(), reqwest::StatusCode::ACCEPTED);
 
     let mut finished = false;
-    while started.elapsed() < Duration::from_secs(420) {
+    while started.elapsed() < Duration::from_secs(timeout_s) {
         let current = state(&client, &target).await;
         if !current["running"].as_bool().unwrap_or(true) {
             finished = true;
@@ -301,7 +417,7 @@ async fn the_two_agents_reach_resolution_through_the_line() {
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
-    assert!(finished, "the call did not finish within 420 s");
+    assert!(finished, "the call did not finish within {timeout_s} s");
 
     let current = state(&client, &target).await;
     let events = current["events"].as_array().expect("events");
@@ -310,14 +426,44 @@ async fn the_two_agents_reach_resolution_through_the_line() {
         .find(|event| event["kind"] == "started")
         .expect("a started event");
     assert_eq!(started_event["plan"], scenario.key);
+    assert_eq!(started_event["company"], scenario.company);
+    assert_eq!(started_event["department"], scenario.department);
+    let source = started_event["source"].as_str().unwrap_or_default();
+    assert!(
+        source.starts_with("system1:model:"),
+        "the plan did not come from the System 1 model: {source}"
+    );
+    assert!(
+        !started_event["assessment"]
+            .as_str()
+            .unwrap_or_default()
+            .is_empty(),
+        "the started event has no assessment"
+    );
     let outcome = events
         .iter()
         .find(|event| event["kind"] == "outcome")
         .expect("an outcome event");
     assert_eq!(outcome["label"], scenario.label);
     assert_eq!(outcome["reference"], scenario.reference);
+    assert_eq!(outcome["detail"], scenario.detail);
+    assert_eq!(outcome["follow_up"], scenario.follow_up);
+    assert_eq!(outcome["extra_label"], scenario.extra_label);
+    assert_eq!(outcome["extra_reference"], scenario.extra_reference);
     assert_eq!(outcome["transfers"], scenario.transfers);
     assert_eq!(outcome["user_wait_s"], scenario.wait);
+    let verified = outcome["verified"]
+        .as_array()
+        .expect("verified checks")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>();
+    for check in scenario.checks {
+        assert!(
+            verified.contains(check),
+            "the caller did not verify the {check} reference: {verified:?}"
+        );
+    }
 
     let transfers: Vec<&Value> = events
         .iter()
@@ -434,14 +580,47 @@ async fn the_two_agents_reach_resolution_through_the_line() {
         }
     }
 
+    if barge {
+        let interrupts = evidence["interrupts"].as_array().expect("interrupts");
+        assert!(
+            interrupts.len() >= 2,
+            "the barge produced only {} interrupts",
+            interrupts.len()
+        );
+        let interrupted_speakers = interrupts
+            .iter()
+            .filter_map(|record| record["speaker"].as_str())
+            .collect::<Vec<_>>();
+        assert!(
+            interrupted_speakers.contains(&"care"),
+            "the care line was not interrupted: {interrupted_speakers:?}"
+        );
+        assert!(
+            interrupted_speakers.contains(&"agent"),
+            "the caller line was not interrupted: {interrupted_speakers:?}"
+        );
+        let barged_turns = evidence["turns"]
+            .as_array()
+            .expect("turns")
+            .iter()
+            .filter(|turn| turn["reason"] == "Barge")
+            .filter(|turn| turn["context"]["gap_ms"] == 500)
+            .count();
+        assert!(
+            barged_turns >= 2,
+            "the 500 ms barge turns were not recorded: {barged_turns}"
+        );
+    }
+
     println!(
-        "PASS {}: {} speech events, {} line-log records, {} transfers, {} wait, {} {}",
+        "PASS {}: {} speech events, {} line-log records, {} transfers, {} wait, {} {}, verified {:?}",
         scenario.key,
         speech.len(),
         line_log.len(),
         scenario.transfers,
         scenario.wait,
         scenario.label,
-        scenario.reference
+        scenario.reference,
+        verified
     );
 }
