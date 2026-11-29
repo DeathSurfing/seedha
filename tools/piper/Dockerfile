@@ -28,6 +28,7 @@ RUN mkdir -p /voices \
 COPY piper_tts_server.py /app/
 
 ENV LD_LIBRARY_PATH=/opt/piper
+ENV ESPEAK_DATA_PATH=/opt/piper
 ENV PIPER_EXE=/opt/piper/piper
 WORKDIR /opt/piper
 EXPOSE 11500

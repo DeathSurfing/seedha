@@ -23,8 +23,8 @@ VOICES = {
     "neha": "lessac.onnx",
     "priya": "kathleen.onnx",
     "suresh": "alan.onnx",
-    "prober": "ryan.onnx",
-    "dan": "ryan.onnx",
+    "prober": "alan.onnx",
+    "dan": "alan.onnx",
     "tara": "kathleen.onnx",
 }
 

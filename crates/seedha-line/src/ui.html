@@ -617,6 +617,7 @@
   let timedRaf = null;
   let muted = false;
   let audioArmed = false;
+  let audioBlocked = false;
   let activeSpeaker = "none";
   let lastClip = null;
   let currentRequest = "";
@@ -1290,7 +1291,11 @@ void main() {
 
   function playLine(url, ms, text) {
     lastClip = { url, ms, text, speaker: activeSpeaker };
-    if (!audioArmed) return;
+    if (!audioArmed) {
+      audioBlocked = true;
+      setStatus("TAP FOR AUDIO", "live");
+      return;
+    }
     if (!url) {
       speakText(text, ms);
       return;
@@ -1305,6 +1310,26 @@ void main() {
       timedPulse(ms);
     });
   }
+
+  function armAudio() {
+    if (!audioArmed) {
+      audioArmed = true;
+      ensureAudio();
+    }
+    if (!audioBlocked || !lastClip) return;
+    audioBlocked = false;
+    if (lastClip.url) {
+      voice.src = lastClip.url;
+      voice.currentTime = 0;
+      voice.muted = muted;
+      voice.play().catch(() => {});
+    } else {
+      speakText(lastClip.text, lastClip.ms);
+    }
+  }
+
+  document.addEventListener("pointerdown", armAudio, { passive: true });
+  document.addEventListener("keydown", armAudio);
 
   function startHoldAudio(offsetMs, silent) {
     if (!audioArmed || !holdAudio) return;
@@ -1349,6 +1374,7 @@ void main() {
   function resetUi() {
     stopAnalyser();
     stopHoldAudio();
+    audioBlocked = false;
     if (window.speechSynthesis) speechSynthesis.cancel();
     voice.pause();
     voice.removeAttribute("src");
@@ -1579,6 +1605,7 @@ void main() {
 
       case "ended":
         stopHoldAudio();
+        audioBlocked = false;
         setStatus("CALL ENDED", "done");
         break;
 
@@ -1599,6 +1626,7 @@ void main() {
       case "finished":
         hideKeypad();
         stopHoldAudio();
+        audioBlocked = false;
         clearTimeout(orbLineTimer);
         setStatus("CALL ENDED", "done");
         setActive("none");
