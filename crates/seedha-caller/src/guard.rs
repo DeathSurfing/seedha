@@ -73,9 +73,13 @@ fn claims_human(lower: &str) -> bool {
     .any(|phrase| lower.contains(phrase))
 }
 
-pub fn prober_guard(text: &str, care_said: &str) -> Result<(), String> {
+pub fn prober_guard(text: &str, care_said: &str, complaint_id_seen: bool) -> Result<(), String> {
     spoken_guard(text)?;
     let lower = text.to_lowercase();
+
+    if !complaint_id_seen && lower.contains("credit") {
+        return Err("the caller asked for the credit before the complaint id".into());
+    }
 
     if claims_human(&lower) {
         return Err("the assistant claimed a human".into());
@@ -162,24 +166,44 @@ mod tests {
 
     #[test]
     fn the_caller_guard_rejects_carrier_actions_and_invented_ids() {
-        assert!(prober_guard("I will raise the complaint for you.", "What is the issue?").is_err());
-        assert!(prober_guard("The reference is 9988776655.", "").is_err());
-        assert!(prober_guard("I am a human.", "").is_err());
-        assert!(prober_guard("I am from Airtel support.", "").is_err());
-        assert!(prober_guard("The complaint id is AIRTEL-9999.", "Have you restarted?").is_err());
+        assert!(prober_guard(
+            "I will raise the complaint for you.",
+            "What is the issue?",
+            false
+        )
+        .is_err());
+        assert!(prober_guard("The reference is 9988776655.", "", false).is_err());
+        assert!(prober_guard("I am a human.", "", false).is_err());
+        assert!(prober_guard("I am from Airtel support.", "", false).is_err());
+        assert!(prober_guard(
+            "The complaint id is AIRTEL-9999.",
+            "Have you restarted?",
+            true
+        )
+        .is_err());
         assert!(prober_guard(
             "The complaint id is AIRTEL-4821, thank you.",
-            "The complaint id is AIRTEL-4821."
+            "The complaint id is AIRTEL-4821.",
+            true
         )
         .is_ok());
         assert!(prober_guard(
             "The credit reference is CR-3DAY-4821, thank you.",
-            "The complaint id is AIRTEL-4821. The credit reference is CR-3DAY-4821."
+            "The complaint id is AIRTEL-4821. The credit reference is CR-3DAY-4821.",
+            true
         )
         .is_ok());
         assert!(prober_guard(
             "The registered mobile number is 98123 45678.",
-            "Can I have the registered mobile number?"
+            "Can I have the registered mobile number?",
+            false
+        )
+        .is_ok());
+        assert!(prober_guard("Please give me the three-day credit.", "", false).is_err());
+        assert!(prober_guard(
+            "Please give me the three-day credit.",
+            "The complaint id is AIRTEL-4821.",
+            true
         )
         .is_ok());
     }

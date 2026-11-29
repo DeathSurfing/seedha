@@ -476,8 +476,8 @@ def write_override(alias: str, server_args: list[str]) -> Path | None:
 def run_call(args: argparse.Namespace) -> dict:
     candidate = Path(args.candidate)
     if not candidate.is_absolute():
-        if not candidate.suffix:
-            candidate = candidate.with_suffix(".gguf")
+        if not candidate.name.lower().endswith(".gguf"):
+            candidate = candidate.with_name(candidate.name + ".gguf")
         candidate = CANDIDATES / candidate
     alias = args.alias or candidate.stem.replace("_", "-")
     env = {
@@ -677,8 +677,8 @@ def main() -> int:
     run.add_argument("--alias")
     run.add_argument("--run-id")
     run.add_argument("--hold-scale", type=float, default=DEFAULT_HOLD_SCALE)
-    run.add_argument("--temperature", type=float, default=0.3)
-    run.add_argument("--max-tokens", type=int, default=320)
+    run.add_argument("--temperature", type=float, default=0.2)
+    run.add_argument("--max-tokens", type=int, default=128)
     run.add_argument("--top-p", type=float)
     run.add_argument("--top-k", type=int)
     run.add_argument("--min-p", type=float)

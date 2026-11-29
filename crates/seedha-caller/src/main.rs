@@ -264,6 +264,18 @@ impl LineClient {
         self.post("telemetry", &command).await
     }
 
+    async fn thinking(&self, agent: &str, note: &str) -> Result<(), String> {
+        let command = AgentCommand::Telemetry {
+            agent: agent.to_string(),
+            kind: "thinking".into(),
+            name: "checking".into(),
+            args: String::new(),
+            result: note.to_string(),
+            data: Value::Null,
+        };
+        self.post("telemetry", &command).await
+    }
+
     async fn post(&self, path: &str, command: &AgentCommand) -> Result<(), String> {
         let response = self
             .http
@@ -378,6 +390,10 @@ impl Runtime {
     }
 
     async fn generate(&mut self) -> (String, String, u32) {
+        self.line
+            .thinking("ASSISTANT", "Caller checking")
+            .await
+            .ok();
         let Some(model) = self.model.clone() else {
             return (
                 scripted_prober_reply(&self.care_lines),
@@ -418,7 +434,7 @@ impl Runtime {
                         0,
                     );
                 }
-                if prober_guard(&text, &self.care_said).is_err() {
+                if prober_guard(&text, &self.care_said, self.complaint_id_seen).is_err() {
                     return (scripted_prober_reply(&self.care_lines), "guard".into(), 0);
                 }
                 return (text, reply.source, reply.latency_ms);

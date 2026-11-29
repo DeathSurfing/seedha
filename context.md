@@ -226,10 +226,14 @@ The first run builds the images and downloads the 4B GGUF once to
 host services are required; every setting has a code default, and the line
 injects the observer token. Use `--build` after changing the code. The stack
 runs the line, caller, care, System 1, Piper TTS, and llama.cpp. The agents wait
-for the model health before they connect and then use the real model; the
-deterministic lines remain for local development runs without a model. The
-detector, holds, transfers, independence, and UI are unscripted. The local run
-below is the full Chatterbox plus 4B path.
+for the model health before they connect and then use the real model. The care
+tools run from the care state, so the line test, complaint, visit, and billing
+transfer follow one protocol for every model. The default sampling profile is
+temperature 0.2, 128 max tokens, top-p 0.9, top-k 40, min-p 0.05, repeat 1.05.
+While a model generates, the status pill shows `CALLER CHECKING` or
+`PRIYA CHECKING`. The deterministic lines remain for local development runs
+without a model. The detector, holds, transfers, independence, and UI are
+unscripted. The local run below is the full Chatterbox plus 4B path.
 
 Start the services once:
 

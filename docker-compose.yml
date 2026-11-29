@@ -8,8 +8,8 @@ x-rust: &rust
   restart: "no"
 
 x-llm-env: &llm-env
-  LLM_TEMPERATURE: "${LLM_TEMPERATURE:-0.3}"
-  LLM_MAX_TOKENS: "${LLM_MAX_TOKENS:-320}"
+  LLM_TEMPERATURE: "${LLM_TEMPERATURE:-}"
+  LLM_MAX_TOKENS: "${LLM_MAX_TOKENS:-}"
   LLM_TOP_P: "${LLM_TOP_P:-}"
   LLM_TOP_K: "${LLM_TOP_K:-}"
   LLM_MIN_P: "${LLM_MIN_P:-}"

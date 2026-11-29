@@ -67,12 +67,12 @@ struct Sampling {
 impl Sampling {
     fn from_env() -> Self {
         Self {
-            temperature: env_number("LLM_TEMPERATURE").unwrap_or(0.3),
-            max_tokens: env_number("LLM_MAX_TOKENS").unwrap_or(320),
-            top_p: env_number("LLM_TOP_P"),
-            top_k: env_number("LLM_TOP_K"),
-            min_p: env_number("LLM_MIN_P"),
-            repeat_penalty: env_number("LLM_REPEAT_PENALTY"),
+            temperature: env_number("LLM_TEMPERATURE").unwrap_or(0.2),
+            max_tokens: env_number("LLM_MAX_TOKENS").unwrap_or(128),
+            top_p: Some(env_number("LLM_TOP_P").unwrap_or(0.9)),
+            top_k: Some(env_number("LLM_TOP_K").unwrap_or(40)),
+            min_p: Some(env_number("LLM_MIN_P").unwrap_or(0.05)),
+            repeat_penalty: Some(env_number("LLM_REPEAT_PENALTY").unwrap_or(1.05)),
         }
     }
 }

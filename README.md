@@ -274,10 +274,15 @@ The root `docker-compose.yml` starts:
   on 11435.
 
 The agents wait for the model to be healthy before they connect, so the first
-call uses the real model. To use a different GGUF, set `MODEL_URL` (and
-optionally `LLAMA_MODEL`) or put your file at `models/model.gguf`; the download
-is skipped when that file exists. The deterministic lines remain available for
-local development runs that start without a model.
+call uses the real model. The care tools run from the care state, not from model
+tool calls: the line test, complaint, visit, and billing transfer happen in the
+same order for every model. The default sampling profile is temperature 0.2,
+128 max tokens, top-p 0.9, top-k 40, min-p 0.05, and repeat penalty 1.05. While
+a model is generating, the status pill shows `CALLER CHECKING` or
+`PRIYA CHECKING` instead of dead air. To use a different GGUF, set `MODEL_URL`
+(and optionally `LLAMA_MODEL`) or put your file at `models/model.gguf`; the
+download is skipped when that file exists. The deterministic lines remain
+available for local development runs that start without a model.
 
 The local Chatterbox plus 4B run below is the full-quality development path; it
 is not required for the Docker check.

@@ -1550,6 +1550,10 @@ void main() {
         setArcFlowing(true);
         break;
 
+      case "thinking":
+        setStatus((event.note || "CHECKING").toUpperCase(), "live");
+        break;
+
       case "speech":
         showLine(event.speaker, event.text, event.source, event.latency_ms, event.url || "", event.ms);
         break;

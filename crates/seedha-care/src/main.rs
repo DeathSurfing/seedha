@@ -29,9 +29,9 @@ use tracing::{info, warn};
 
 use crate::{
     guard::{care_guard, requires_ai_disclosure, Role},
-    model::{AgentMessage, ModelClient, ToolCall},
+    model::{AgentMessage, FunctionCall, ModelClient, ToolCall},
     prompts::{scripted_greeting, CLOSING_SYSTEM_PROMPT},
-    tools::{care_tools, transfer_tools, DemoTools, ToolDefinition},
+    tools::{care_tools, transfer_tools, DemoTools, ToolDefinition, VISIT_DATE, VISIT_WINDOW},
     tts::{estimate_ms, strip_expression_tags},
 };
 
@@ -278,6 +278,18 @@ impl LineClient {
         self.post("transfer", &command).await
     }
 
+    async fn thinking(&self, agent: &str, note: &str) -> Result<(), String> {
+        let command = AgentCommand::Telemetry {
+            agent: agent.to_string(),
+            kind: "thinking".into(),
+            name: "checking".into(),
+            args: String::new(),
+            result: note.to_string(),
+            data: Value::Null,
+        };
+        self.post("telemetry", &command).await
+    }
+
     async fn post(&self, path: &str, command: &AgentCommand) -> Result<(), String> {
         let response = self
             .http
@@ -353,6 +365,60 @@ impl Role {
     }
 }
 
+fn transfer_is_open(role: Role, state: &CareState) -> bool {
+    role.active_tools(state)
+        .iter()
+        .any(|tool| tool.function.name.starts_with("transfer_to_"))
+}
+
+/// The demo tools are deterministic business actions. Execute them from the
+/// care state so every model produces the same protocol and only supplies the
+/// spoken language. The state gates still decide when each action is legal.
+fn forced_tools(role: Role, state: &CareState) -> Vec<(&'static str, Value)> {
+    match role {
+        Role::FrontOffice if state.issue_stated => vec![(
+            "transfer_to_technical",
+            json!({"reason": "Broadband down for three days, router red light"}),
+        )],
+        Role::FrontOffice => Vec::new(),
+        Role::Technical if !state.mobile_given => Vec::new(),
+        Role::Technical if !state.line_tested => vec![
+            ("lookup_account", json!({"phone": REGISTERED_MOBILE})),
+            ("run_line_test", json!({"phone": REGISTERED_MOBILE})),
+        ],
+        Role::Technical
+            if state.visit_agreed && (!state.complaint_created || !state.visit_booked) =>
+        {
+            let mut tools = Vec::new();
+            if !state.complaint_created {
+                tools.push((
+                    "create_complaint",
+                    json!({
+                        "phone": REGISTERED_MOBILE,
+                        "issue": "Broadband down for three days, router red light"
+                    }),
+                ));
+            }
+            if !state.visit_booked {
+                tools.push((
+                    "book_visit",
+                    json!({"date": VISIT_DATE, "window": VISIT_WINDOW}),
+                ));
+            }
+            tools
+        }
+        Role::Technical
+            if state.credit_requested && state.complaint_created && state.visit_booked =>
+        {
+            vec![(
+                "transfer_to_billing",
+                json!({"reason": "Three-day credit for the outage"}),
+            )]
+        }
+        _ => Vec::new(),
+    }
+}
+
 struct Runtime {
     model: Option<ModelClient>,
     line: LineClient,
@@ -419,6 +485,10 @@ impl Runtime {
 
     async fn greeting(&mut self) -> Result<(), String> {
         let role = self.role.ok_or("no role")?;
+        self.line
+            .thinking(role.name(), &format!("{} checking", role.name()))
+            .await
+            .ok();
         let Some(agent) = self.agent.as_ref() else {
             return Err("no agent".into());
         };
@@ -604,6 +674,7 @@ impl Runtime {
     }
 
     async fn billing_generate(&mut self) -> String {
+        self.line.thinking("SURESH", "Suresh checking").await.ok();
         let Some(model) = self.model.clone() else {
             return "You're welcome. Take care.".into();
         };
@@ -621,7 +692,63 @@ impl Runtime {
         }
     }
 
+    async fn force_tools(
+        &mut self,
+        role: Role,
+        forced: Vec<(&'static str, Value)>,
+    ) -> Option<String> {
+        let calls: Vec<ToolCall> = forced
+            .into_iter()
+            .map(|(name, args)| ToolCall {
+                id: format!("forced-{name}"),
+                kind: "function".into(),
+                function: FunctionCall {
+                    name: name.to_string(),
+                    arguments: args.to_string(),
+                },
+            })
+            .collect();
+        {
+            let agent = self.agent.as_mut()?;
+            agent.messages.push(AgentMessage::AssistantToolCalls {
+                content: String::new(),
+                calls: calls.clone(),
+            });
+        }
+        let mut transfer = None;
+        for call in &calls {
+            let (args, result) = execute_tool(call);
+            self.update_state(&call.function.name, &result);
+            if let Some(department) = transfer_department(&call.function.name) {
+                transfer = Some(department.to_string());
+            }
+            self.line
+                .telemetry(
+                    &role.name().to_uppercase(),
+                    &call.function.name,
+                    &summarize_args(&call.function.name, &args),
+                    &summarize_result(&call.function.name, &result),
+                    result.clone(),
+                )
+                .await
+                .ok();
+            self.debug.lock().await.tool_calls += 1;
+            if let Some(agent) = self.agent.as_mut() {
+                agent.messages.push(AgentMessage::Tool {
+                    tool_call_id: call.id.clone(),
+                    name: call.function.name.clone(),
+                    content: serde_json::to_string(&result).unwrap_or_else(|_| "null".into()),
+                });
+            }
+        }
+        transfer
+    }
+
     async fn generate(&mut self, role: Role) -> (String, String, u32, Option<String>) {
+        self.line
+            .thinking(role.name(), &format!("{} checking", role.name()))
+            .await
+            .ok();
         let Some(model) = self.model.clone() else {
             let text = scripted_turn(
                 role,
@@ -634,8 +761,17 @@ impl Runtime {
         };
 
         let mut transfer = None;
+        let forced = forced_tools(role, &self.state);
+        let forced_this_turn = !forced.is_empty();
+        if forced_this_turn {
+            transfer = self.force_tools(role, forced).await;
+        }
         for round in 0..=MAX_TOOL_ROUNDS {
-            let tools = role.active_tools(&self.state);
+            let tools = if forced_this_turn {
+                Vec::new()
+            } else {
+                role.active_tools(&self.state)
+            };
             let Some(agent) = self.agent.as_ref() else {
                 break;
             };
@@ -649,6 +785,10 @@ impl Runtime {
                     break;
                 }
             };
+
+            if forced_this_turn && !reply.tool_calls.is_empty() {
+                break;
+            }
 
             if reply.tool_calls.is_empty() {
                 let text = reply.content.trim().to_string();
@@ -664,7 +804,7 @@ impl Runtime {
                 {
                     break;
                 }
-                if transfer.is_none() {
+                if transfer.is_none() && transfer_is_open(role, &self.state) {
                     transfer = infer_transfer(role, &text);
                 }
                 return (text, reply.source, reply.latency_ms, transfer);
@@ -983,6 +1123,27 @@ mod tests {
         assert_eq!(visit["complaint_id"], "AIRTEL-4821");
         assert_eq!(visit["date"], "29 November 2026");
         assert_eq!(visit["window"], "10:00-12:00");
+    }
+
+    #[test]
+    fn the_billing_transfer_waits_for_the_complaint_and_visit() {
+        let mut state = CareState {
+            mobile_given: true,
+            line_tested: true,
+            visit_agreed: true,
+            credit_requested: true,
+            ..CareState::default()
+        };
+        assert!(!Role::Technical
+            .active_tools(&state)
+            .iter()
+            .any(|tool| tool.function.name == "transfer_to_billing"));
+        state.complaint_created = true;
+        state.visit_booked = true;
+        assert!(Role::Technical
+            .active_tools(&state)
+            .iter()
+            .any(|tool| tool.function.name == "transfer_to_billing"));
     }
 
     #[test]

@@ -806,7 +806,7 @@ impl Call {
         self.app
             .emit(UiEvent::Thinking {
                 leg: leg.into(),
-                note: "The prompt ended, the gap passed, and the key was pressed.".into(),
+                note: "IVR checking".into(),
             })
             .await;
         Ok(())
@@ -1204,12 +1204,21 @@ impl Call {
     async fn handle_telemetry(
         &mut self,
         agent: String,
-        _kind: String,
+        kind: String,
         name: String,
         args: String,
         result: String,
         data: Value,
     ) {
+        if kind == "thinking" {
+            self.app
+                .emit(UiEvent::Thinking {
+                    leg: "technical".into(),
+                    note: result,
+                })
+                .await;
+            return;
+        }
         self.app
             .emit(UiEvent::Tool {
                 leg: "technical".into(),
