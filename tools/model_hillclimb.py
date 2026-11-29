@@ -174,6 +174,31 @@ def detect_beats(events: list[dict]) -> list[str]:
 def score_state(state: dict) -> dict:
     events = state.get("events") or []
     speech = [e for e in events if e.get("kind") == "speech"]
+    merged = []
+    for event in speech:
+        if merged:
+            previous = merged[-1]
+            previous_end = int(previous.get("at_ms") or 0) + int(previous.get("ms") or 0)
+            gap = int(event.get("at_ms") or 0) - previous_end
+            if (
+                event.get("speaker") == previous.get("speaker")
+                and event.get("source") == previous.get("source")
+                and 0 <= gap < 1_500
+            ):
+                previous["text"] = (
+                    f'{previous.get("text", "")} {event.get("text", "")}'.strip()
+                )
+                previous["ms"] = (
+                    int(event.get("at_ms") or 0)
+                    + int(event.get("ms") or 0)
+                    - int(previous.get("at_ms") or 0)
+                )
+                previous["latency_ms"] = int(previous.get("latency_ms") or 0) + int(
+                    event.get("latency_ms") or 0
+                )
+                continue
+        merged.append(dict(event))
+    speech = merged
     model_speech = [
         e for e in speech if str(e.get("source", "")).startswith("llama.cpp")
     ]
@@ -194,6 +219,23 @@ def score_state(state: dict) -> dict:
         latencies[max(0, math.ceil(0.95 * len(latencies)) - 1)] if latencies else 0
     )
     gen_max = latencies[-1] if latencies else 0
+
+    ttfa = []
+    for index, event in enumerate(speech):
+        if not str(event.get("source", "")).startswith("llama.cpp") or index == 0:
+            continue
+        previous = speech[index - 1]
+        if previous.get("speaker") not in ("agent", "neha", "priya", "suresh"):
+            continue
+        gap = int(event.get("at_ms") or 0) - (
+            int(previous.get("at_ms") or 0) + int(previous.get("ms") or 0)
+        )
+        if 0 < gap < 10_000:
+            ttfa.append(gap)
+    ttfa_median = statistics.median(ttfa) if ttfa else 0
+    ttfa_p90 = (
+        sorted(ttfa)[max(0, math.ceil(0.9 * len(ttfa)) - 1)] if ttfa else 0
+    )
 
     if signature != EXPECTED:
         missing = [beat for beat in EXPECTED if beat not in signature]
@@ -321,6 +363,9 @@ def score_state(state: dict) -> dict:
         "gen_median_ms": gen_median,
         "gen_p95_ms": gen_p95,
         "gen_max_ms": gen_max,
+        "ttfa_ms_median": ttfa_median,
+        "ttfa_ms_p90": ttfa_p90,
+        "ttfa_samples": len(ttfa),
         "model_turns": len(model_speech),
         "fallbacks": len(fallbacks),
         "wall_ms": wall,
@@ -342,6 +387,7 @@ def score_state(state: dict) -> dict:
                 "source": e.get("source"),
                 "latency_ms": e.get("latency_ms", 0),
                 "ms": e.get("ms", 0),
+                "at_ms": e.get("at_ms", 0),
             }
             for e in speech
         ],
@@ -356,6 +402,7 @@ def print_score(run: dict) -> None:
     print(
         f"gen_ms_sum={run['gen_ms_sum']} median={run['gen_median_ms']} "
         f"p95={run['gen_p95_ms']} max={run['gen_max_ms']} "
+        f"ttfa_median={run.get('ttfa_ms_median', 0)} ttfa_p90={run.get('ttfa_ms_p90', 0)} "
         f"model_turns={run['model_turns']} fallbacks={run['fallbacks']} "
         f"wall={run['wall_ms']}ms"
     )
