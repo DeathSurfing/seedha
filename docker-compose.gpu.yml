@@ -1,0 +1,22 @@
+services:
+  llm:
+    image: ghcr.io/ggml-org/llama.cpp:server-cuda
+    gpus: all
+    command:
+      - "-m"
+      - "/models/model.gguf"
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "11435"
+      - "-c"
+      - "4096"
+      - "-np"
+      - "1"
+      - "--alias"
+      - "${LLAMA_MODEL:-qwen3-4b}"
+      - "--jinja"
+      - "-ngl"
+      - "99"
+      - "-fa"
+      - "on"
