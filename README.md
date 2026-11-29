@@ -293,7 +293,8 @@ tokenizer is the public `NousResearch/Llama-3.2-1B` mirror in
 3.2 Community Licence; the reference voices are Apache-2.0 Indic Parler output.
 The default CPU stack keeps Piper, so the judge path needs no GPU, token, or
 secret. `tools/parler` remains the slower Apache-2.0 fallback; TADA-1B is the
-lighter GPU option (`TADA_MODEL_DIR=/models/tada-1b`).
+lighter GPU option (`TADA_MODEL_DIR=/models/tada-1b`). The GPU override enables
+the two-interruption barge demo by default; `LINE_BARGE_IN=0` disables it.
 
 The GPU weights are not committed. On a fresh checkout:
 

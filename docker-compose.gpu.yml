@@ -1,4 +1,8 @@
 services:
+  line:
+    environment:
+      LINE_BARGE_IN: "${LINE_BARGE_IN:-1}"
+
   tts:
     build:
       context: ./tools/tada
