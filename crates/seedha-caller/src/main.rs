@@ -37,7 +37,6 @@ use crate::{
 
 const MAX_TOOL_ROUNDS: usize = 3;
 const MAX_REPLY_CHARS: usize = 400;
-const TEMPERATURE: f32 = 0.3;
 
 #[tokio::main]
 async fn main() {
@@ -396,12 +395,7 @@ impl Runtime {
                 self.credit_seen,
             );
             let reply = match model
-                .agent_reply(
-                    &self.agent.system,
-                    &self.agent.messages,
-                    &tools,
-                    TEMPERATURE,
-                )
+                .agent_reply(&self.agent.system, &self.agent.messages, &tools)
                 .await
             {
                 Ok(reply) => reply,

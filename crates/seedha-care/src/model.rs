@@ -54,11 +54,43 @@ pub struct AgentReply {
     pub latency_ms: u32,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct Sampling {
+    temperature: f32,
+    max_tokens: u32,
+    top_p: Option<f32>,
+    top_k: Option<u32>,
+    min_p: Option<f32>,
+    repeat_penalty: Option<f32>,
+}
+
+impl Sampling {
+    fn from_env() -> Self {
+        Self {
+            temperature: env_number("LLM_TEMPERATURE").unwrap_or(0.3),
+            max_tokens: env_number("LLM_MAX_TOKENS").unwrap_or(320),
+            top_p: env_number("LLM_TOP_P"),
+            top_k: env_number("LLM_TOP_K"),
+            min_p: env_number("LLM_MIN_P"),
+            repeat_penalty: env_number("LLM_REPEAT_PENALTY"),
+        }
+    }
+}
+
+fn env_number<T: std::str::FromStr>(name: &str) -> Option<T> {
+    std::env::var(name)
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .and_then(|value| value.parse().ok())
+}
+
 #[derive(Clone)]
 pub struct ModelClient {
     base_url: String,
     model: String,
     http: reqwest::Client,
+    sampling: Sampling,
 }
 
 impl ModelClient {
@@ -92,6 +124,7 @@ impl ModelClient {
             base_url,
             model,
             http,
+            sampling: Sampling::from_env(),
         })
     }
 
@@ -104,7 +137,6 @@ impl ModelClient {
         system: &str,
         messages: &[AgentMessage],
         tools: &[ToolDefinition],
-        temperature: f32,
     ) -> Result<AgentReply, String> {
         let started = Instant::now();
         let mut wire = Vec::with_capacity(messages.len() + 1);
@@ -157,8 +189,12 @@ impl ModelClient {
             tool_choice: "auto",
             parallel_tool_calls: false,
             stream: false,
-            temperature,
-            max_tokens: 320,
+            temperature: self.sampling.temperature,
+            max_tokens: self.sampling.max_tokens,
+            top_p: self.sampling.top_p,
+            top_k: self.sampling.top_k,
+            min_p: self.sampling.min_p,
+            repeat_penalty: self.sampling.repeat_penalty,
             chat_template_kwargs: ChatTemplateKwargs {
                 enable_thinking: false,
             },
@@ -202,6 +238,14 @@ struct ChatRequest<'a> {
     stream: bool,
     temperature: f32,
     max_tokens: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    top_p: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    top_k: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    min_p: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    repeat_penalty: Option<f32>,
     chat_template_kwargs: ChatTemplateKwargs,
 }
 

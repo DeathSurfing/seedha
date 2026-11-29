@@ -7,6 +7,14 @@ x-rust: &rust
   image: seedha-rust:local
   restart: "no"
 
+x-llm-env: &llm-env
+  LLM_TEMPERATURE: "${LLM_TEMPERATURE:-0.3}"
+  LLM_MAX_TOKENS: "${LLM_MAX_TOKENS:-320}"
+  LLM_TOP_P: "${LLM_TOP_P:-}"
+  LLM_TOP_K: "${LLM_TOP_K:-}"
+  LLM_MIN_P: "${LLM_MIN_P:-}"
+  LLM_REPEAT_PENALTY: "${LLM_REPEAT_PENALTY:-}"
+
 services:
   line:
     <<: *rust
@@ -34,6 +42,7 @@ services:
     <<: *rust
     command: ["/usr/local/bin/seedha-caller"]
     environment:
+      <<: *llm-env
       LINE_URL: "${LINE_URL:-http://line:8080}"
       TTS_URL: "${TTS_URL:-http://tts:11500}"
       LLAMA_BASE_URL: "${LLAMA_BASE_URL:-http://llm:11435}"
@@ -50,6 +59,7 @@ services:
     <<: *rust
     command: ["/usr/local/bin/seedha-care"]
     environment:
+      <<: *llm-env
       LINE_URL: "${LINE_URL:-http://line:8080}"
       TTS_URL: "${TTS_URL:-http://tts:11500}"
       LLAMA_BASE_URL: "${LLAMA_BASE_URL:-http://llm:11435}"

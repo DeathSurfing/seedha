@@ -86,12 +86,8 @@ pub fn care_tools() -> Vec<ToolDefinition> {
         ),
         tool(
             "book_visit",
-            "Book an engineer visit for a complaint after the caller agrees.",
+            "Book an engineer visit for the complaint after the caller agrees.",
             json!({
-                "complaint_id": {
-                    "type": "string",
-                    "description": "Complaint ID returned by create_complaint"
-                },
                 "date": {
                     "type": "string",
                     "description": "Visit date"
@@ -101,7 +97,7 @@ pub fn care_tools() -> Vec<ToolDefinition> {
                     "description": "Visit window"
                 }
             }),
-            &["complaint_id", "date", "window"],
+            &["date", "window"],
         ),
         tool(
             "issue_credit",
@@ -191,7 +187,6 @@ impl DemoTools {
                 }))
             }
             "book_visit" => {
-                require_complaint(&args)?;
                 required_str(&args, "date")?;
                 required_str(&args, "window")?;
                 Ok(visit())
@@ -288,15 +283,6 @@ fn require_customer_phone(args: &Value) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!("no customer found for phone {phone:?}"))
-    }
-}
-
-fn require_complaint(args: &Value) -> Result<(), String> {
-    let complaint_id = required_str(args, "complaint_id")?;
-    if complaint_id.eq_ignore_ascii_case(COMPLAINT_ID) {
-        Ok(())
-    } else {
-        Err(format!("no complaint found for id {complaint_id:?}"))
     }
 }
 

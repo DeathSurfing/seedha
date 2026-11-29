@@ -37,7 +37,6 @@ use crate::{
 
 const MAX_TOOL_ROUNDS: usize = 3;
 const MAX_REPLY_CHARS: usize = 400;
-const TEMPERATURE: f32 = 0.3;
 const REGISTERED_MOBILE: &str = "98123 45678";
 const CREDIT_ID: &str = "CR-3DAY-4821";
 const HUMAN_PAUSE_MS: u64 = 800;
@@ -424,10 +423,7 @@ impl Runtime {
             return Err("no agent".into());
         };
         let (text, source, latency) = match &self.model {
-            Some(model) => match model
-                .agent_reply(&agent.system, &agent.messages, &[], TEMPERATURE)
-                .await
-            {
+            Some(model) => match model.agent_reply(&agent.system, &agent.messages, &[]).await {
                 Ok(reply)
                     if !reply.content.trim().is_empty()
                         && reply.content.chars().count() <= MAX_REPLY_CHARS
@@ -615,7 +611,7 @@ impl Runtime {
             return "You're welcome. Take care.".into();
         };
         match model
-            .agent_reply(CLOSING_SYSTEM_PROMPT, &agent.messages, &[], TEMPERATURE)
+            .agent_reply(CLOSING_SYSTEM_PROMPT, &agent.messages, &[])
             .await
         {
             Ok(reply) if !reply.content.trim().is_empty() => {
@@ -644,7 +640,7 @@ impl Runtime {
                 break;
             };
             let reply = match model
-                .agent_reply(&agent.system, &agent.messages, &tools, TEMPERATURE)
+                .agent_reply(&agent.system, &agent.messages, &tools)
                 .await
             {
                 Ok(reply) => reply,
@@ -853,7 +849,7 @@ fn summarize_args(name: &str, args: &Value) -> String {
     match name {
         "lookup_account" | "run_line_test" | "issue_credit" => text("phone"),
         "create_complaint" => format!("{}, {}", text("phone"), text("issue")),
-        "book_visit" => text("complaint_id"),
+        "book_visit" => format!("{}, {}", text("date"), text("window")),
         "transfer_to_human" | "transfer_to_technical" | "transfer_to_billing" => text("reason"),
         _ => String::new(),
     }
@@ -970,6 +966,23 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["transfer_to_billing"]
         );
+    }
+
+    #[test]
+    fn a_visit_with_a_stray_complaint_id_uses_the_canonical_complaint() {
+        let visit = crate::tools::DemoTools
+            .call(
+                "book_visit",
+                serde_json::json!({
+                    "complaint_id": "CMP123456",
+                    "date": "29 November 2026",
+                    "window": "10:00-12:00"
+                }),
+            )
+            .expect("the demo visit must not depend on the model's id");
+        assert_eq!(visit["complaint_id"], "AIRTEL-4821");
+        assert_eq!(visit["date"], "29 November 2026");
+        assert_eq!(visit["window"], "10:00-12:00");
     }
 
     #[test]
