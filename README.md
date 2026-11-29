@@ -488,8 +488,9 @@ The only shared crate is `seedha-line-protocol`, a types-only crate. The
   constant. The scripted fallback has no care names.
 - The caller learns AI versus human only from `TurnContext.connected` and the
   greeting; the prompt names no role.
-- The full matrix is 21/21; the caller test that scans tool descriptions and
-  the hashed runtime tools run as their own rows.
+- The Rust independence rows pass in `cargo test --workspace`; the Python smoke
+  is the live companion and reads the last host capture. The full matrix was
+  21/21 on that capture.
 - The care debug endpoint refuses the caller's token and the caller's endpoint
   refuses the care token. The observer API refuses an agent token.
 - Each agent's established connections go only to the line and its own
