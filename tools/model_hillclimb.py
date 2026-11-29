@@ -388,6 +388,8 @@ def score_state(state: dict) -> dict:
                 "latency_ms": e.get("latency_ms", 0),
                 "ms": e.get("ms", 0),
                 "at_ms": e.get("at_ms", 0),
+                "url": e.get("url"),
+                "far_end": e.get("far_end"),
             }
             for e in speech
         ],
@@ -413,6 +415,15 @@ def print_score(run: dict) -> None:
         )
     if run["errors"]:
         print("errors=" + " | ".join(run["errors"]))
+    verification = run.get("verification") or {}
+    if verification:
+        audio = verification.get("audio") or {}
+        agents = verification.get("agents") or {}
+        print(
+            f"e2e audio={','.join(audio)} agents={','.join(agents)} "
+            f"near={verification.get('near_speech')} far={verification.get('far_speech')} "
+            f"states={len(verification.get('states', []))} holds={len(verification.get('holds', []))}"
+        )
     print("beats=" + ",".join(run["signature"]))
 
 
@@ -483,6 +494,133 @@ def wait_agents(env: dict, timeout: float) -> None:
             return
         time.sleep(2)
     raise RuntimeError("agents did not join the line")
+
+
+def verify_call(state: dict, run_id: str) -> dict:
+    errors: list[str] = []
+    events = state.get("events") or []
+    speech = [e for e in events if e.get("kind") == "speech"]
+    caller = next(
+        (
+            e
+            for e in speech
+            if e.get("speaker") == "agent"
+            and str(e.get("source", "")).startswith("llama.cpp")
+            and e.get("url")
+        ),
+        None,
+    )
+    care = next(
+        (
+            e
+            for e in speech
+            if e.get("speaker") in ("neha", "priya", "suresh")
+            and str(e.get("source", "")).startswith("llama.cpp")
+            and e.get("url")
+        ),
+        None,
+    )
+    audio = {}
+    for label, event in (("caller", caller), ("care", care)):
+        if event is None:
+            errors.append(f"{label} has no model audio url")
+            continue
+        try:
+            with urllib.request.urlopen(BASE_URL + event["url"], timeout=10) as response:
+                data = response.read()
+                status = response.status
+            wav = status == 200 and data[:4] == b"RIFF"
+            audio[label] = {"url": event["url"], "bytes": len(data), "wav": wav}
+            if not wav:
+                errors.append(f"{label} audio is not a wav")
+        except Exception as error:
+            errors.append(f"{label} audio fetch failed: {error}")
+
+    agents = {}
+    for role, port, token in (
+        ("caller", 8091, "caller-debug-token"),
+        ("care", 8092, "care-debug-token"),
+    ):
+        try:
+            output = compose(
+                [
+                    "exec",
+                    "-T",
+                    role,
+                    "curl",
+                    "-sS",
+                    "-H",
+                    f"x-debug-token: {token}",
+                    f"http://127.0.0.1:{port}/debug/state",
+                ],
+                {},
+                30,
+            )
+            data = json.loads(output)
+            agents[role] = {
+                "turns": data.get("turns"),
+                "last_text": data.get("last_text"),
+                "model": data.get("model"),
+            }
+            if int(data.get("turns") or 0) <= 0:
+                errors.append(f"{role} has no turns")
+            if not str(data.get("last_text") or "").strip():
+                errors.append(f"{role} has no last_text")
+        except Exception as error:
+            errors.append(f"{role} debug failed: {error}")
+
+    evidence = {}
+    evidence_path = None
+    try:
+        evidence = get_json(f"{BASE_URL}/api/evidence?token={TOKEN}", 10)
+        RUNS.mkdir(parents=True, exist_ok=True)
+        path = RUNS / f"{run_id}.evidence.json"
+        path.write_text(json.dumps(evidence, ensure_ascii=False), encoding="utf-8")
+        evidence_path = str(path)
+    except Exception as error:
+        errors.append(f"evidence fetch failed: {error}")
+
+    near = [r for r in evidence.get("speech", []) if r.get("far_end") is False]
+    far = [r for r in evidence.get("speech", []) if r.get("far_end") is True]
+    if evidence and not near:
+        errors.append("no near-end speech in evidence")
+    if evidence and not far:
+        errors.append("no far-end speech in evidence")
+    ordered = sorted(evidence.get("speech", []), key=lambda r: int(r.get("start_ms") or 0))
+    for first, second in zip(ordered, ordered[1:]):
+        if int(second.get("start_ms") or 0) < int(first.get("end_ms") or 0):
+            errors.append("overlapping speech in evidence")
+            break
+    holds = evidence.get("holds", [])
+    declared = {int(h.get("declared_s") or 0) for h in holds}
+    if evidence and not {30, 90}.issubset(declared):
+        errors.append("missing declared 30/90 hold")
+    if evidence and not any(int(h.get("hold_state_ms") or 0) > 0 for h in holds):
+        errors.append("no hold state time")
+    states = {str(s.get("state") or "") for s in evidence.get("states", [])}
+    for needed in ("hold", "other_speaking", "your_turn", "speaking"):
+        if evidence and needed not in states:
+            errors.append(f"missing state {needed}")
+    if evidence and (evidence.get("end") or {}).get("reason") != "completed":
+        errors.append("evidence end is not completed")
+
+    return {
+        "errors": errors,
+        "audio": audio,
+        "agents": agents,
+        "near_speech": len(near),
+        "far_speech": len(far),
+        "states": sorted(states),
+        "holds": [
+            {
+                "declared_s": h.get("declared_s"),
+                "hold_state_ms": h.get("hold_state_ms"),
+                "music_windows": h.get("music_windows"),
+            }
+            for h in holds
+        ],
+        "evidence_path": evidence_path,
+    }
 
 
 def link_model(candidate: Path) -> None:
@@ -586,6 +724,13 @@ def run_call(args: argparse.Namespace) -> dict:
         else:
             state["timed_out"] = True
         scored = score_state(state)
+        verification = verify_call(state, run_id)
+        scored["verification"] = verification
+        if verification["errors"]:
+            scored["errors"].extend(verification["errors"])
+            scored["gate"] = False
+            scored["same"] = False
+            scored["score"] = max(0, scored["score"] - 5 * len(verification["errors"]))
         run = {
             "run_id": run_id,
             "candidate": candidate.name,
