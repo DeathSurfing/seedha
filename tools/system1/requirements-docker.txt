@@ -1,0 +1,6 @@
+numpy==2.4.6
+soundfile==0.14.0
+soxr==1.1.0
+silero-vad==6.3
+tensorflow-cpu==2.21.0
+tensorflow-hub==0.16.1

@@ -215,6 +215,21 @@ memory.
 
 ## Run it
 
+The judge path is one command from the repository root:
+
+```bash
+docker compose up
+```
+
+The first run builds the images. No `.env`, tokens, or host services are
+required; every setting has a code default, and the line injects the observer
+token. Use `--build` after changing the code. The stack
+runs the line, caller, care, System 1, and Piper TTS with no host services and
+no model download. The default agents use the deterministic fallback; the
+detector, holds, transfers, independence, and UI are real. A GGUF at
+`models/model.gguf` plus `docker compose --profile llm up -d` uses llama.cpp;
+the local run below is the full Chatterbox plus 4B path.
+
 Start the services once:
 
 ```powershell
@@ -252,7 +267,8 @@ $env:TTS_URL = "http://127.0.0.1:11500"
 cargo run -p seedha-care
 ```
 
-Open `http://localhost:8080/?token=observer-secret-2026` and press **Connect**.
+Open `http://localhost:8080` (the line injects the observer token; the
+`?token=...` form still works) and press **Connect**.
 The demo on 8080 was left stopped after the evidence runs; the services on
 11435, 11436, and 11500 were left up. The detector sidecar was left up on
 11502.

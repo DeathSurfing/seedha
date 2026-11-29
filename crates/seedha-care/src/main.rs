@@ -627,16 +627,14 @@ impl Runtime {
 
     async fn generate(&mut self, role: Role) -> (String, String, u32, Option<String>) {
         let Some(model) = self.model.clone() else {
-            return (
-                scripted_turn(
-                    role,
-                    &self.state,
-                    self.caller_lines.last().map(String::as_str),
-                ),
-                "scripted".into(),
-                0,
-                scripted_transfer(role, &self.state),
+            let text = scripted_turn(
+                role,
+                &self.state,
+                self.caller_lines.last().map(String::as_str),
             );
+            let transfer = scripted_transfer(role, &self.state);
+            self.advance_scripted(role, &text);
+            return (text, "scripted".into(), 0, transfer);
         };
 
         let mut transfer = None;
@@ -724,6 +722,23 @@ impl Runtime {
             0,
             transfer.or_else(|| scripted_transfer(role, &self.state)),
         )
+    }
+
+    /// The deterministic fallback does not call the care tools, so advance the
+    /// care state from the line it just spoke. Without this the technical role
+    /// repeats the line test and never reaches the complaint or the transfer.
+    fn advance_scripted(&mut self, role: Role, text: &str) {
+        if role != Role::Technical {
+            return;
+        }
+        let lower = text.to_lowercase();
+        if lower.contains("line test") {
+            self.state.line_tested = true;
+            self.state.visit_offered = true;
+        } else if lower.contains("complaint id") {
+            self.state.complaint_created = true;
+            self.state.visit_booked = true;
+        }
     }
 
     fn update_state(&mut self, name: &str, result: &Value) {

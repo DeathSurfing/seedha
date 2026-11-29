@@ -245,6 +245,49 @@ the default `state-390.*` files now hold the clean run used by the smoke.
   bypasses the audio and the detector, and the line logs that bypass. The live
   transcript, not the harness, is the 94/96 evidence.
 
+## Run it with Docker
+
+The submission stack starts with one command. There are no host services, no
+model download, and no manual TTS step:
+
+```bash
+docker compose up
+```
+
+The first run builds the images. No `.env`, no tokens, and no host services are
+required: every setting has a code default, and the line injects the observer
+token into the page. Use `docker compose up --build` after changing the code.
+Open <http://localhost:8080> and press **Connect**. The line injects the
+observer token into the page, so no query string is needed. A full call takes
+about 5:30 with the real 30 s and 90 s holds.
+
+The root `docker-compose.yml` starts:
+
+- `line` on 8080: the UI, line API, detector-driven state machine, holds, and
+  transfers.
+- `caller` and `care`: the two independent agent processes.
+- `system1` on 11502: Silero VAD plus YAMNet.
+- `tts` on 11500: Piper, with an espeak-ng fallback.
+
+The default agents use the deterministic fallback because no multi-GB model is
+downloaded. The detector, the holds, the transfers, the independence boundary,
+and the UI are the real path. To use a local GGUF instead:
+
+```bash
+mkdir models
+# put model.gguf in models/, then:
+docker compose --profile llm up -d
+docker compose restart caller care
+```
+
+The `llm` profile uses the llama.cpp server image and the model at
+`models/model.gguf`. The local Chatterbox plus 4B path below is still the
+full-quality development run; it is not required for the Docker check.
+
+`docker compose down` stops the stack. `docker compose logs -f` follows it.
+`docker compose --profile db up -d postgres` starts the production Postgres on
+5433; it is not part of the demo.
+
 ## Run the line demo
 
 ### One-time services
@@ -295,8 +338,9 @@ $env:TTS_URL = "http://127.0.0.1:11500"
 cargo run -p seedha-care
 ```
 
-Open `http://localhost:8080/?token=observer-secret-2026`, keep the sample
-request or edit it, and press **Connect**. The page drives only the line's
+Open `http://localhost:8080` (the line injects the observer token; the
+`?token=...` form still works), keep the sample request or edit it, and press
+**Connect**. The page drives only the line's
 privileged observer API; it never reads an agent's private state. The line's
 UI is the previous five-chrome stage: the brand, the status pill, Mute, the
 one-line synthetic-demo disclosure, and Transcript. The orb shader is

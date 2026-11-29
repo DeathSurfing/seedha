@@ -1,0 +1,135 @@
+name: seedha
+
+x-rust: &rust
+  build:
+    context: .
+    dockerfile: deploy/Containerfile
+  image: seedha-rust:local
+  restart: "no"
+
+services:
+  line:
+    <<: *rust
+    command: ["/usr/local/bin/seedha-line"]
+    ports:
+      - "8080:8080"
+    environment:
+      OBSERVER_TOKEN: "${OBSERVER_TOKEN:-}"
+      DEMO_HOLD_SCALE: "${DEMO_HOLD_SCALE:-}"
+      LINE_DETECTOR: "${LINE_DETECTOR:-on}"
+      RUST_LOG: "${RUST_LOG:-info}"
+      SYSTEM1_URL: "${SYSTEM1_URL:-http://system1:11502}"
+      LINE_URL: "${LINE_URL:-http://line:8080}"
+    depends_on:
+      system1:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+
+  caller:
+    <<: *rust
+    command: ["/usr/local/bin/seedha-caller"]
+    environment:
+      LINE_URL: "${LINE_URL:-http://line:8080}"
+      TTS_URL: "${TTS_URL:-http://tts:11500}"
+      LLAMA_BASE_URL: "${LLAMA_BASE_URL:-http://llm:11435}"
+      RUST_LOG: "${RUST_LOG:-info}"
+    depends_on:
+      line:
+        condition: service_healthy
+      tts:
+        condition: service_healthy
+
+  care:
+    <<: *rust
+    command: ["/usr/local/bin/seedha-care"]
+    environment:
+      LINE_URL: "${LINE_URL:-http://line:8080}"
+      TTS_URL: "${TTS_URL:-http://tts:11500}"
+      LLAMA_BASE_URL: "${LLAMA_BASE_URL:-http://llm:11435}"
+      RUST_LOG: "${RUST_LOG:-info}"
+    depends_on:
+      line:
+        condition: service_healthy
+      tts:
+        condition: service_healthy
+
+  system1:
+    build:
+      context: ./tools/system1
+      dockerfile: Dockerfile
+    image: seedha-system1:local
+    environment:
+      SYSTEM1_HOP_MS: "${SYSTEM1_HOP_MS:-240}"
+      SYSTEM1_MUSIC_CONFIDENCE: "${SYSTEM1_MUSIC_CONFIDENCE:-0.2}"
+      SYSTEM1_MUSIC_WINDOWS: "${SYSTEM1_MUSIC_WINDOWS:-2}"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:11502/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 120s
+    restart: unless-stopped
+
+  tts:
+    build:
+      context: ./tools/piper
+      dockerfile: Dockerfile
+    image: seedha-tts:local
+    environment:
+      PIPER_PORT: "${PIPER_PORT:-11500}"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:11500/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+    restart: unless-stopped
+
+  # Optional local model. Put a GGUF at ./models/model.gguf and run:
+  #   docker compose --profile llm up -d
+  #   docker compose restart caller care
+  llm:
+    profiles: ["llm"]
+    image: ghcr.io/ggml-org/llama.cpp:server
+    volumes:
+      - ./models:/models:ro
+    command:
+      - "-m"
+      - "/models/model.gguf"
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "11435"
+      - "-c"
+      - "4096"
+      - "-np"
+      - "1"
+      - "--jinja"
+    restart: "no"
+
+  # Optional Postgres for the production API, not the demo.
+  postgres:
+    profiles: ["db"]
+    image: docker.io/library/postgres:16-alpine
+    environment:
+      POSTGRES_DB: seedha
+      POSTGRES_USER: seedha
+      POSTGRES_HOST_AUTH_METHOD: "trust"
+    ports:
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U seedha -d seedha"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  pgdata:

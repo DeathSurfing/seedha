@@ -1,0 +1,11 @@
+target
+.git
+.github
+docs
+web
+node_modules
+tests
+*.md
+.audit
+tools
+deploy/.env.example

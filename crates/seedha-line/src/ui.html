@@ -591,9 +591,10 @@
 <audio id="voice" preload="auto"></audio>
 <audio id="hold-audio" preload="auto" src="/audio/hold.wav" loop></audio>
 
+<script>window.__OBSERVER_TOKEN__ = "__OBSERVER_TOKEN__";</script>
 <script>
   const $ = (id) => document.getElementById(id);
-  const API_TOKEN = new URLSearchParams(location.search).get("token") || "";
+  const API_TOKEN = window.__OBSERVER_TOKEN__ || new URLSearchParams(location.search).get("token") || "";
   const withToken = (url) => url + (url.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(API_TOKEN);
   const voice = $("voice");
   const holdAudio = $("hold-audio");

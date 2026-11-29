@@ -3,6 +3,9 @@ target
 .github
 docs
 web
-tests
 node_modules
+tests
 *.md
+.audit
+tools
+deploy/.env.example

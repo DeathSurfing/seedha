@@ -74,13 +74,13 @@ tts-orpheus:
     "{{orpheus_python}}" tools/orpheus_tts_server.py
 
 up:
-    {{compose}} -f deploy/podman-compose.yml up -d
+    {{compose}} up -d
 
 down:
-    {{compose}} -f deploy/podman-compose.yml down
+    {{compose}} down
 
 db:
-    {{compose}} -f deploy/podman-compose.yml up -d postgres
+    {{compose}} --profile db up -d postgres
 
 [env('DATABASE_URL', test_db_url)]
 migrate:
@@ -92,7 +92,7 @@ test-db:
     cargo test -p seedha-adapters --test store_ranking -- --ignored
 
 logs:
-    {{compose}} -f deploy/podman-compose.yml logs -f
+    {{compose}} logs -f
 
 api:
     cargo run -p seedha-api

@@ -96,8 +96,9 @@ fn port_of(bind: &str) -> &str {
     bind.rsplit(':').next().unwrap_or("8080")
 }
 
-async fn index() -> Html<&'static str> {
-    Html(include_str!("ui.html"))
+async fn index(State(state): State<AppState>) -> Html<String> {
+    let token = serde_json::to_string(&state.observer_token).unwrap_or_else(|_| "\"\"".to_string());
+    Html(include_str!("ui.html").replace("\"__OBSERVER_TOKEN__\"", &token))
 }
 
 async fn audio_file(State(state): State<AppState>, Path(file): Path<String>) -> Response {
