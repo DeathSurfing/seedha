@@ -132,6 +132,11 @@ async fn main() {
             }
             LineEvent::Interrupt { reason, .. } => {
                 runtime.interrupts.fetch_add(1, Ordering::SeqCst);
+                if let Some(agent) = runtime.agent.as_mut() {
+                    agent.messages.push(AgentMessage::user(
+                        "The caller interrupted you mid-sentence. Stop and answer what they just said, briefly.",
+                    ));
+                }
                 warn!(%reason, "care was interrupted");
             }
             LineEvent::Ended { reason, .. } => {

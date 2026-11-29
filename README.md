@@ -56,8 +56,11 @@ and production. The states are `IVR`, `TRANSFERRING`, `HOLD`, `OTHER_SPEAKING`,
   human far end, chosen from the connected kind.
 - A mid-turn pause shorter than the gap returns to `OTHER_SPEAKING` instead of
   granting a turn. Suresh's 800 ms pause is the live case.
-- Far-end speech during `SPEAKING` is a barge-in: the line sends `Interrupt`,
-  the UI stops the caller's audio, and the machine returns to `LISTENING`.
+- Far-end speech during `SPEAKING` is a barge-in: the line stops the speaker,
+  records the interrupt, waits 500 ms of silence, and grants the interrupted
+  agent a turn with the interruption transcript. The agent answers from its
+  model. Both directions are wired; `LINE_BARGE_IN=1` injects the two
+  demonstration interruptions.
 - `WAITING` past 6 s gets one re-prompt; past 12 s, a polite close. It happens
   once, not in a loop. The negative control exercises the close.
 - No detector frame means no far-end speech end, so no `YOUR_TURN`.
@@ -193,12 +196,14 @@ the production trace path.
   close ends the call `no_answer`.
 - **B, silent hold:** the transfer hold streams silence. `HOLD` is never
   reported, the next role never connects, and the call ends `no_hold`.
-- **C, barge-in:** far-end speech is injected during the caller's line. The
-  line records the interrupt, the caller's audio stops, and the call ends
-  `barge_in`.
+- **C, barge-in:** the caller interrupts Priya's visit offer and Priya
+  interrupts the caller's credit line. The line stops the speaker, records the
+  interrupt, waits 500 ms of silence, and the interrupted agent answers from its
+  model. The call continues; the barge is a capability, not a call-ending
+  control.
 
 The evidence is in `state-control-a*`, `state-control-b*`, and
-`state-control-c*` in `C:\Users\vikk\AppData\Local\Temp\opencode`.
+`.audit/model-hillclimb/runs/e2e-barge-both-2.json`.
 
 ### The live runs
 
@@ -238,10 +243,11 @@ the default `state-390.*` files now hold the clean run used by the smoke.
   (211.1 s, 214.6 s, 211.1 s) and again after it (209.6 s), all with the 0.05
   hold scale. It runs with the fast model, the TTS sidecar, and the System 1
   sidecar; it is not part of the default suite.
-- The GPU run with TADA-3B-ML, barge-in, and the new protocol passes at gate 100:
-  231.5 s wall, 3.49 s median TTFA, 6.2 s of generation, 0 fallbacks, both agent
-  audio streams, 11 states, and 3 holds. TADA-1B passes at 215.0 s and 2.84 s
-  median TTFA; Indic Parler is 332.9 s and 5.97 s.
+- The GPU barge run with TADA-3B-ML passes at gate 100: 235.0 s wall, 3.54 s
+  median TTFA, 6.3 s of generation, 0 fallbacks, both agents interrupted, both
+  steered replies, 11 states, and 3 holds. The turn records show `gap_ms: 500`
+  and `far_end_speech_end_ms + 500 = at_ms` for both directions. TADA-1B passes
+  at 215.0 s and 2.84 s median TTFA; Indic Parler is 332.9 s and 5.97 s.
 - `tools/detection/eval.py` still exits 0: 44/44 segments, turn F1 1.000,
   0 false-early, 0 overlaps, hold start p95 1200 ms, hold end p95 785 ms.
 - The text-only harness, `DEMO_NO_AUDIO=1` and `DEMO_HOLD_SCALE=0`, last scored
@@ -392,9 +398,10 @@ CONNECTED`, `HUMAN CONNECTED`, and `ENDED`.
 A full call takes about 5:30 to 5:45 with the real 30 s and 90 s holds. The dev-only
 `DEMO_HOLD_SCALE=0` and `DEMO_NO_AUDIO=1` bypass the detector; the line logs
 that. `DEMO_DETECTOR=off` (or `LINE_DETECTOR=off`) is for unit tests only. A
-live run logs that the detector was on. `LINE_HOLD_SILENT=1`,
-`LINE_SUPPRESS_GREETING=1`, and `LINE_BARGE_IN=1` are the three negative
-controls.
+live run logs that the detector was on. `LINE_HOLD_SILENT=1` and
+`LINE_SUPPRESS_GREETING=1` are the two silent-path controls. `LINE_BARGE_IN=1`
+runs the two-interruption barge call; the line records both interrupts and
+grants each interrupted agent a turn after 500 ms of silence.
 
 ### The live two-agent e2e
 

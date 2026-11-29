@@ -34,6 +34,7 @@ const MAX_TURNS: usize = 12;
 const HOLD_CONFIRM_TIMEOUT_MS: u64 = 10_000;
 const GREETING_TIMEOUT_MS: u64 = 60_000;
 const SAY_TIMEOUT_MS: u64 = 60_000;
+const BARGE_SILENCE_MS: u64 = 500;
 const TAIL_SILENCE_MS: u64 = 600;
 const HOLD_TAIL_MS: u64 = 1_000;
 const HOLD_MUSIC_OFFSET_MS: u64 = 5_000;
@@ -137,7 +138,9 @@ struct Call {
     close_after_care: bool,
     bridged: bool,
     barge_in: bool,
-    barge_in_done: bool,
+    care_barge_done: bool,
+    caller_barge_done: bool,
+    last_barge_end: u64,
     hold_scale: f64,
     stream_seq: u32,
 }
@@ -282,7 +285,9 @@ async fn run(app: &AppState, request: &str, call_id: &str, started: Instant) -> 
         close_after_care: false,
         bridged: false,
         barge_in: std::env::var("LINE_BARGE_IN").is_ok_and(|value| value.trim() == "1"),
-        barge_in_done: false,
+        care_barge_done: false,
+        caller_barge_done: false,
+        last_barge_end: 0,
         hold_scale: hold_scale(),
         stream_seq: 0,
     };
@@ -1026,7 +1031,7 @@ impl Call {
         let greeting = self
             .wait_for_say(AgentRole::Care, GREETING_TIMEOUT_MS)
             .await?;
-        let speech_end = self.play_care_turn(greeting).await?;
+        let (speech_end, _) = self.play_care_turn(greeting).await?;
         let text = self.last_turn_text.clone();
         let mut detector = HumanDetector::new();
         let kind = detector
@@ -1152,6 +1157,78 @@ impl Call {
         Ok(())
     }
 
+    /// The other side interrupted the caller. Wait out the fixed barge silence,
+    /// then hand the caller a turn so its model can answer what it just heard.
+    async fn grant_caller_after_barge(&mut self, barge_end: u64) -> Result<(), String> {
+        let due = barge_end + BARGE_SILENCE_MS;
+        self.ensure_silence_until(due).await?;
+        let context = TurnContext {
+            state: LineState::YourTurn,
+            connected: self.connected,
+            hold_ms: self.hold_ms,
+            far_end_speech_end_ms: barge_end,
+            gap_ms: BARGE_SILENCE_MS,
+            reason: TurnReason::Reply,
+        };
+        self.send(
+            AgentRole::Caller,
+            LineEvent::Turn {
+                at_ms: due,
+                context: context.clone(),
+            },
+        )?;
+        self.record_turn(TurnRecord {
+            role: "caller".into(),
+            at_ms: due,
+            reason: "Barge".into(),
+            context: context.clone(),
+        })
+        .await;
+        self.log(LineLog::Turn {
+            at_ms: due,
+            role: "caller".into(),
+            context,
+        })
+        .await;
+        Ok(())
+    }
+
+    /// The caller interrupted the care role. Wait out the fixed barge silence,
+    /// then hand the care role a turn so its model answers the interruption.
+    async fn grant_care_after_barge(&mut self, barge_end: u64) -> Result<(), String> {
+        let due = barge_end + BARGE_SILENCE_MS;
+        self.ensure_silence_until(due).await?;
+        let context = TurnContext {
+            state: LineState::YourTurn,
+            connected: self.connected,
+            hold_ms: self.hold_ms,
+            far_end_speech_end_ms: barge_end,
+            gap_ms: BARGE_SILENCE_MS,
+            reason: TurnReason::Reply,
+        };
+        self.send(
+            AgentRole::Care,
+            LineEvent::Turn {
+                at_ms: due,
+                context: context.clone(),
+            },
+        )?;
+        self.record_turn(TurnRecord {
+            role: "care".into(),
+            at_ms: due,
+            reason: "Barge".into(),
+            context: context.clone(),
+        })
+        .await;
+        self.log(LineLog::Turn {
+            at_ms: due,
+            role: "care".into(),
+            context,
+        })
+        .await;
+        Ok(())
+    }
+
     async fn wait_for_say(
         &mut self,
         role: AgentRole,
@@ -1252,25 +1329,27 @@ impl Call {
         }
     }
 
-    async fn play_care_turn(&mut self, first: SayCommand) -> Result<u64, String> {
+    async fn play_care_turn(&mut self, first: SayCommand) -> Result<(u64, bool), String> {
         self.last_turn_text.clear();
         let mut last = first;
-        let mut speech_end = self.say_far_end(&last).await?;
+        let (mut speech_end, mut barged) = self.say_far_end(&last).await?;
         self.last_turn_text.push_str(&last.text);
-        while !last.final_segment {
+        while !last.final_segment && !barged {
             // The care process sleeps for the human pause before it sends the
             // next segment. The line waits; it does not grant a turn from the
             // pause because the pause is mid-turn.
             let next = self.wait_for_say(AgentRole::Care, SAY_TIMEOUT_MS).await?;
-            speech_end = self.say_far_end(&next).await?;
+            let (end, next_barged) = self.say_far_end(&next).await?;
+            speech_end = end;
+            barged = next_barged;
             self.last_turn_text.push(' ');
             self.last_turn_text.push_str(&next.text);
             last = next;
         }
-        Ok(speech_end)
+        Ok((speech_end, barged))
     }
 
-    async fn say_far_end(&mut self, say: &SayCommand) -> Result<u64, String> {
+    async fn say_far_end(&mut self, say: &SayCommand) -> Result<(u64, bool), String> {
         let at = self.now();
         let url = match &say.audio {
             Some(bytes) => Some(self.app.store_audio(bytes.clone()).await),
@@ -1335,6 +1414,114 @@ impl Call {
         })
         .await;
 
+        let inject = self.barge_in
+            && !self.care_barge_done
+            && !self.close_after_care
+            && samples.is_some()
+            && barge_visit_line(&say.text);
+        if inject {
+            let barge = self.clips.bytes("barge-caller")?;
+            let barge_text = self.clips.get("barge-caller").text.clone();
+            let barge_url = self.app.store_audio(barge.clone()).await;
+            let wav = audio::read_wav(&barge)?;
+            let barge_samples = audio::to_mono_16k(&wav);
+            let barge_ms = audio::duration_ms_16k(barge_samples.len());
+            let samples = samples.as_ref().expect("inject requires care audio");
+            let half = (samples.len() / 2).max(1);
+            self.stream_samples(&samples[..half], at).await?;
+            let interrupted_at = self.now();
+            let remaining = audio_ms.saturating_sub(interrupted_at.saturating_sub(at));
+            self.on(MachineEvent::FarEndSpeechEnd {
+                at_ms: interrupted_at,
+            })
+            .await;
+            self.app
+                .emit(UiEvent::Interrupt {
+                    at_ms: interrupted_at,
+                    remaining_ms: remaining,
+                    reason: "the caller spoke during the care line".into(),
+                })
+                .await;
+            let _ = self.send(
+                AgentRole::Care,
+                LineEvent::Interrupt {
+                    at_ms: interrupted_at,
+                    reason: "the caller spoke during your line".into(),
+                },
+            );
+            self.record_interrupt(InterruptRecord {
+                at_ms: interrupted_at,
+                reason: "the caller spoke during the care line".into(),
+                remaining_ms: remaining,
+                speaker: "care".into(),
+            })
+            .await;
+            self.log(LineLog::Interrupt {
+                at_ms: interrupted_at,
+                reason: "the caller spoke during the care line".into(),
+                remaining_ms: remaining,
+            })
+            .await;
+            self.record_speech(SpeechRecord {
+                speaker: speaker.clone(),
+                far_end: true,
+                start_ms: at,
+                end_ms: interrupted_at,
+                text: say.text.clone(),
+                interrupted_ms: remaining,
+            })
+            .await;
+
+            self.emit_speech(SpeechArgs {
+                speaker: "agent",
+                text: &barge_text,
+                url: Some(barge_url),
+                ms: barge_ms,
+                at_ms: interrupted_at,
+                far_end: false,
+                source: "recorded",
+                latency_ms: 0,
+            })
+            .await;
+            self.on(MachineEvent::SelfSpeechStart {
+                at_ms: interrupted_at,
+                reprompt: false,
+            })
+            .await;
+            self.stream_samples(&barge_samples, interrupted_at).await?;
+            let barge_end = self.now();
+            self.on(MachineEvent::SelfSpeechEnd { at_ms: barge_end })
+                .await;
+            self.record_speech(SpeechRecord {
+                speaker: "agent".into(),
+                far_end: false,
+                start_ms: interrupted_at,
+                end_ms: barge_end,
+                text: barge_text.clone(),
+                interrupted_ms: 0,
+            })
+            .await;
+            self.last_caller_text = barge_text.clone();
+            self.caller_lines.push(barge_text.clone());
+            self.log(LineLog::Transcript {
+                at_ms: barge_end,
+                speaker: Speaker::Caller,
+                text: barge_text.clone(),
+            })
+            .await;
+            let _ = self.send(
+                AgentRole::Care,
+                LineEvent::Transcript {
+                    at_ms: barge_end,
+                    speaker: Speaker::Caller,
+                    text: barge_text,
+                },
+            );
+            self.care_barge_done = true;
+            self.last_barge_end = barge_end;
+            return Ok((barge_end, true));
+        }
+
         let speech_end = if self.app.detector_enabled {
             let Some(samples) = samples else {
                 return Err("care_no_audio: the detector needs the far-end audio".into());
@@ -1382,7 +1569,7 @@ impl Call {
 
         self.on(MachineEvent::FarEndSpeechEnd { at_ms: speech_end })
             .await;
-        Ok(speech_end)
+        Ok((speech_end, false))
     }
 
     async fn play_caller(&mut self, say: &SayCommand) -> Result<(u64, bool), String> {
@@ -1448,7 +1635,7 @@ impl Call {
         .await;
 
         let inject = self.barge_in
-            && !self.barge_in_done
+            && !self.caller_barge_done
             && !self.close_after_care
             && say.text.to_lowercase().contains("credit");
         if inject {
@@ -1515,7 +1702,6 @@ impl Call {
             })
             .await;
             self.stream_samples(&barge_samples, interrupted_at).await?;
-            self.stream_silence(TAIL_SILENCE_MS).await?;
             let barge_end = self.now();
             self.on(MachineEvent::FarEndSpeechEnd { at_ms: barge_end })
                 .await;
@@ -1542,7 +1728,7 @@ impl Call {
                     text: barge_text,
                 },
             );
-            self.barge_in_done = true;
+            self.caller_barge_done = true;
             return Ok((barge_end, true));
         }
 
@@ -1615,7 +1801,7 @@ impl Call {
             let text = caller.text.to_lowercase();
             let (mut caller_end, barged) = self.play_caller(&caller).await?;
             if barged {
-                self.grant_caller(caller_end, TurnReason::Reply).await?;
+                self.grant_caller_after_barge(caller_end).await?;
                 let response = self.wait_for_say(AgentRole::Caller, SAY_TIMEOUT_MS).await?;
                 let (response_end, _) = self.play_caller(&response).await?;
                 caller_end = response_end;
@@ -1631,7 +1817,16 @@ impl Call {
 
             self.grant_care(caller_end).await?;
             let care = self.wait_for_say(AgentRole::Care, SAY_TIMEOUT_MS).await?;
-            let speech_end = self.play_care_turn(care).await?;
+            let (mut speech_end, mut care_barged) = self.play_care_turn(care).await?;
+            let mut barge_rounds = 0;
+            while care_barged && barge_rounds < 2 {
+                self.grant_care_after_barge(self.last_barge_end).await?;
+                let response = self.wait_for_say(AgentRole::Care, SAY_TIMEOUT_MS).await?;
+                let (end, next_barged) = self.play_care_turn(response).await?;
+                speech_end = end;
+                care_barged = next_barged;
+                barge_rounds += 1;
+            }
 
             if let Some(transfer) = self.take_transfer().await? {
                 self.handle_transfer(transfer, speech_end).await?;
@@ -1857,6 +2052,17 @@ fn role_name(role: &str) -> &'static str {
 
 /// The caller's closing line after the credit is issued. The line closes the
 /// call on a natural sign-off instead of requiring one fixed sentence.
+fn barge_visit_line(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    let mentions = lower.contains("visit") || lower.contains("engineer");
+    let asks = lower.contains('?')
+        || lower.contains("yes or no")
+        || lower.contains("tomorrow")
+        || lower.contains("10 to 12")
+        || lower.contains("10 and 12");
+    mentions && asks
+}
+
 fn caller_closes_after_credit(text: &str) -> bool {
     let text = text.to_lowercase();
     if text.contains('?') {

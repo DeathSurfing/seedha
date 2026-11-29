@@ -73,6 +73,7 @@ mod tests {
             "ivr-technical",
             "hold",
             "barge-priya",
+            "barge-caller",
         ] {
             let bytes = clips.bytes(id).expect("clip bytes");
             assert!(bytes.len() > 1_000, "{id} is too small");

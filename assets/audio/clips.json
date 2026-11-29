@@ -34,7 +34,14 @@
       "file": "barge-priya.wav",
       "speaker": "priya",
       "text": "Hold on, before I transfer you, can you confirm the complaint ID?",
-      "ms": 5942
+      "ms": 4780
+    },
+    {
+      "id": "barge-caller",
+      "file": "barge-caller.wav",
+      "speaker": "agent",
+      "text": "Wait, before you book it, can you confirm the visit time?",
+      "ms": 2989
     }
   ]
 }

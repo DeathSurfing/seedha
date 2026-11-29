@@ -126,6 +126,9 @@ async fn main() {
             LineEvent::Interrupt { reason, .. } => {
                 runtime.interrupts.fetch_add(1, Ordering::SeqCst);
                 runtime.debug.lock().await.interrupts += 1;
+                runtime.agent.messages.push(AgentMessage::user(
+                    "The other side interrupted you mid-sentence. Stop and answer what they just said, briefly.",
+                ));
                 warn!(%reason, "caller was interrupted by the line");
             }
             LineEvent::Ended { reason, .. } => {
@@ -762,7 +765,11 @@ fn scripted_prober_reply(care_lines: &[String]) -> String {
     if lower.contains("complaint") && reference_token(last).is_some() {
         return "Thank you. Please issue the three-day credit.".into();
     }
-    if lower.contains("visit") || lower.contains("engineer") {
+    if lower.contains("visit")
+        || lower.contains("engineer")
+        || lower.contains("tomorrow")
+        || (lower.contains("10") && lower.contains("12"))
+    {
         return "Yes, that works. Please raise the complaint and share the complaint ID.".into();
     }
     if lower.contains("mobile") || lower.contains("restart") {
