@@ -29,9 +29,9 @@ use tracing::{info, warn};
 
 use crate::{
     guard::{prober_guard, reference_token},
-    model::{AgentMessage, FunctionCall, ModelClient, ToolCall},
+    model::{AgentMessage, ModelClient, ToolCall},
     prompt::{prober_system_prompt, PROBER_OPENING},
-    tools::{prober_tools, DemoTools, ToolDefinition, CUSTOMER_PHONE},
+    tools::{prober_tools, DemoTools, ToolDefinition},
     tts::{estimate_ms, strip_expression_tags},
 };
 
@@ -392,53 +392,6 @@ impl Runtime {
             .await
     }
 
-    async fn force_caller_tools(&mut self, forced: Vec<(&'static str, Value)>) {
-        if forced.is_empty() {
-            return;
-        }
-        let calls: Vec<ToolCall> = forced
-            .into_iter()
-            .map(|(name, args)| ToolCall {
-                id: format!("forced-{name}"),
-                kind: "function".into(),
-                function: FunctionCall {
-                    name: name.to_string(),
-                    arguments: args.to_string(),
-                },
-            })
-            .collect();
-        for call in &calls {
-            let (args, result) = execute_tool(call, &self.care_said);
-            if call.function.name == "lookup_customer" {
-                self.looked_up = true;
-            }
-            if call.function.name == "check_complaint" && result.get("status").is_some() {
-                self.complaint_seen = true;
-            }
-            if call.function.name == "check_credit"
-                && result.get("valid") == Some(&Value::Bool(true))
-            {
-                self.credit_seen = true;
-            }
-            self.line
-                .telemetry(
-                    "ASSISTANT",
-                    &call.function.name,
-                    &summarize_args(&call.function.name, &args),
-                    &summarize_result(&call.function.name, &result),
-                    result.clone(),
-                )
-                .await
-                .ok();
-            let note = format!(
-                "Tool result {}: {}",
-                call.function.name,
-                summarize_result(&call.function.name, &result)
-            );
-            self.agent.messages.push(AgentMessage::user(note));
-        }
-    }
-
     async fn generate(&mut self) -> (String, String, u32) {
         self.line
             .thinking("ASSISTANT", "Caller checking")
@@ -451,31 +404,14 @@ impl Runtime {
                 0,
             );
         };
-        let forced = forced_prober_tools(
-            self.looked_up,
-            self.complaint_id_seen,
-            self.complaint_seen,
-            self.credit_heard,
-            self.credit_seen,
-            &self.care_said,
-        );
-        let forced_this_turn = !forced.is_empty();
-        if forced_this_turn {
-            self.force_caller_tools(forced).await;
-        }
-
         for round in 0..=MAX_TOOL_ROUNDS {
-            let tools = if forced_this_turn {
-                Vec::new()
-            } else {
-                active_prober_tools(
-                    self.looked_up,
-                    self.complaint_id_seen,
-                    self.credit_heard,
-                    self.complaint_seen,
-                    self.credit_seen,
-                )
-            };
+            let tools = active_prober_tools(
+                self.looked_up,
+                self.complaint_id_seen,
+                self.credit_heard,
+                self.complaint_seen,
+                self.credit_seen,
+            );
             let reply = match model
                 .agent_reply(&self.agent.system, &self.agent.messages, &tools)
                 .await
@@ -491,14 +427,6 @@ impl Runtime {
                 }
             };
 
-            if forced_this_turn && !reply.tool_calls.is_empty() {
-                return (
-                    scripted_prober_reply(&self.care_lines),
-                    "scripted".into(),
-                    0,
-                );
-            }
-
             if reply.tool_calls.is_empty() {
                 let text = reply.content.trim().to_string();
                 if text.is_empty() || text.chars().count() > MAX_REPLY_CHARS {
@@ -508,7 +436,15 @@ impl Runtime {
                         0,
                     );
                 }
-                if prober_guard(&text, &self.care_said, self.complaint_id_seen).is_err() {
+                if let Err(error) = prober_guard(&text, &self.care_said, self.complaint_id_seen) {
+                    if round < MAX_TOOL_ROUNDS {
+                        self.agent.messages.push(AgentMessage::assistant(&text));
+                        self.agent.messages.push(AgentMessage::user(format!(
+                            "Your last line was rejected: {error}. Answer again in plain speech with no tool syntax and no invented references."
+                        )));
+                        continue;
+                    }
+                    warn!(%error, text = %text, "caller guard rejected the model line");
                     return (scripted_prober_reply(&self.care_lines), "guard".into(), 0);
                 }
                 return (text, reply.source, reply.latency_ms);
@@ -582,34 +518,6 @@ fn active_prober_tools(
         .into_iter()
         .filter(|definition| wanted.contains(&definition.function.name))
         .collect()
-}
-
-fn forced_prober_tools(
-    looked_up: bool,
-    complaint_id_seen: bool,
-    complaint_seen: bool,
-    credit_heard: bool,
-    credit_seen: bool,
-    care_said: &str,
-) -> Vec<(&'static str, Value)> {
-    if !looked_up {
-        return vec![("lookup_customer", json!({ "phone": CUSTOMER_PHONE }))];
-    }
-    let heard = heard_references(care_said);
-    if complaint_id_seen && !complaint_seen {
-        if let Some(complaint) = heard.first() {
-            return vec![("check_complaint", json!({ "complaint_id": complaint }))];
-        }
-    }
-    if complaint_seen && credit_heard && !credit_seen {
-        if let (Some(complaint), Some(credit)) = (heard.first(), heard.get(1)) {
-            return vec![(
-                "check_credit",
-                json!({ "complaint_id": complaint, "credit_id": credit }),
-            )];
-        }
-    }
-    Vec::new()
 }
 
 fn execute_tool(call: &ToolCall, care_said: &str) -> (Value, Value) {
@@ -838,47 +746,6 @@ mod tests {
         assert_eq!(names(true, true, false, false, false), ["check_complaint"]);
         assert_eq!(names(true, true, true, true, false), ["check_credit"]);
         assert!(names(true, true, true, true, true).is_empty());
-    }
-
-    #[test]
-    fn the_caller_tools_run_from_state() {
-        let lookup = forced_prober_tools(false, false, false, false, false, "");
-        assert_eq!(lookup.len(), 1);
-        assert_eq!(lookup[0].0, "lookup_customer");
-        assert_eq!(lookup[0].1["phone"], "98123 45678");
-
-        let complaint = forced_prober_tools(
-            true,
-            true,
-            false,
-            false,
-            false,
-            "The complaint id is AIRTEL-4821.",
-        );
-        assert_eq!(complaint[0].0, "check_complaint");
-        assert_eq!(complaint[0].1["complaint_id"], "AIRTEL-4821");
-
-        let credit = forced_prober_tools(
-            true,
-            true,
-            true,
-            true,
-            false,
-            "The complaint id is AIRTEL-4821. The credit reference is CR-3DAY-4821.",
-        );
-        assert_eq!(credit[0].0, "check_credit");
-        assert_eq!(credit[0].1["complaint_id"], "AIRTEL-4821");
-        assert_eq!(credit[0].1["credit_id"], "CR-3DAY-4821");
-
-        assert!(forced_prober_tools(
-            true,
-            true,
-            true,
-            true,
-            true,
-            "The complaint id is AIRTEL-4821. The credit reference is CR-3DAY-4821.",
-        )
-        .is_empty());
     }
 
     #[test]

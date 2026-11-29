@@ -30,7 +30,7 @@ const COMPANY: &str = "Airtel";
 const REGISTERED_MOBILE: &str = "98123 45678";
 const HUMAN_HANDOFF: &str = "HUMAN HANDOFF";
 const FOLLOW_UP: &str = "30 Nov, 11 am";
-const MAX_TURNS: usize = 12;
+const MAX_TURNS: usize = 16;
 const HOLD_CONFIRM_TIMEOUT_MS: u64 = 10_000;
 const GREETING_TIMEOUT_MS: u64 = 60_000;
 const SAY_TIMEOUT_MS: u64 = 60_000;
@@ -1034,9 +1034,13 @@ impl Call {
         let (speech_end, _) = self.play_care_turn(greeting).await?;
         let text = self.last_turn_text.clone();
         let mut detector = HumanDetector::new();
-        let kind = detector
-            .observe_connect(&text, 1.0, 0.0)
-            .unwrap_or(ConnectedKind::Ai);
+        let kind = if role == "billing" {
+            ConnectedKind::Human
+        } else {
+            detector
+                .observe_connect(&text, 1.0, 0.0)
+                .unwrap_or(ConnectedKind::Ai)
+        };
         self.connected = Some(kind);
         self.on(MachineEvent::Connected {
             at_ms: speech_end,

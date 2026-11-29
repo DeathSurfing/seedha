@@ -55,7 +55,7 @@ and production. The states are `IVR`, `TRANSFERRING`, `HOLD`, `OTHER_SPEAKING`,
   the turn gap passes. The gap is 650 ms for an AI far end and 1050 ms for a
   human far end, chosen from the connected kind.
 - A mid-turn pause shorter than the gap returns to `OTHER_SPEAKING` instead of
-  granting a turn. Suresh's 800 ms pause is the live case.
+  granting a turn. The model's own mid-turn pause is the live case.
 - Far-end speech during `SPEAKING` is a barge-in: the line stops the speaker,
   records the interrupt, waits 500 ms of silence, and grants the interrupted
   agent a turn with the interruption transcript. The agent answers from its
@@ -179,10 +179,10 @@ far-end tap include the confirmation lead-in before the pill starts, while the
 pill itself measured 30.0 s and 90.0 s. The result card reports the declared
 120 s wait and two transfers.
 
-Neha and Priya are AI. Suresh is human: his greeting drops the AI disclosure,
-uses a natural mid-turn pause, and says "uh, let me pull that up" before the
-credit reference. His greeting is sent as two segments. The line classifies the
-connected kind from the greeting transcript, not from audio: an AI disclosure
+Neha and Priya are AI. Suresh is human: the billing model generates his
+greeting, credit line, and goodbye, so there is no scripted Suresh line. The
+line classifies the billing role as human from the transfer, and the AI roles
+from the greeting transcript, not from audio: an AI disclosure
 is a veto, and a name-plus-department greeting with no disclosure reads as a
 person. The caller receives only the line's connected kind and the greeting; it
 is not told who is who in its prompt. Audio alone cannot separate a person from
@@ -234,7 +234,7 @@ the default `state-390.*` files now hold the clean run used by the smoke.
 ### Verification
 
 - `cargo test --workspace` passes. The core has 139 tests; the line 10; the
-  caller 11; the care 15; the protocol 4; the e2e 6 independence tests plus the
+  caller 12; the care 14; the protocol 4; the e2e 6 independence tests plus the
   ignored live call; the adapters, worker, and API remain green. There are 8
   ignored tests: seven Postgres and the live two-agent e2e.
 - `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all
@@ -243,11 +243,12 @@ the default `state-390.*` files now hold the clean run used by the smoke.
   (211.1 s, 214.6 s, 211.1 s) and again after it (209.6 s), all with the 0.05
   hold scale. It runs with the fast model, the TTS sidecar, and the System 1
   sidecar; it is not part of the default suite.
-- The GPU barge run with TADA-3B-ML passes at gate 100: 235.0 s wall, 3.54 s
-  median TTFA, 6.3 s of generation, 0 fallbacks, both agents interrupted, both
-  steered replies, 11 states, and 3 holds. The turn records show `gap_ms: 500`
-  and `far_end_speech_end_ms + 500 = at_ms` for both directions. TADA-1B passes
-  at 215.0 s and 2.84 s median TTFA; Indic Parler is 332.9 s and 5.97 s.
+- The model-driven GPU barge run passes at gate 100: 228.9 s wall, 1.47 s
+  median TTFA, 6.5 s of generation, 0 fallbacks, 17 model turns, both agents
+  interrupted, both steered replies, 11 states, and 3 holds. The turn records
+  show `gap_ms: 500` and `far_end_speech_end_ms + 500 = at_ms` for both
+  directions. TADA-1B passes at 215.0 s and 2.84 s median TTFA; Indic Parler is
+  332.9 s and 5.97 s.
 - `tools/detection/eval.py` still exits 0: 44/44 segments, turn F1 1.000,
   0 false-early, 0 overlaps, hold start p95 1200 ms, hold end p95 785 ms.
 - The text-only harness, `DEMO_NO_AUDIO=1` and `DEMO_HOLD_SCALE=0`, last scored
@@ -317,9 +318,12 @@ The root `docker-compose.yml` starts:
   on 11435.
 
 The agents wait for the model to be healthy before they connect, so the first
-call uses the real model. The care tools run from the care state, not from model
-tool calls: the line test, complaint, visit, and billing transfer happen in the
-same order for every model. The default sampling profile is temperature 0.2,
+call uses the real model. Both agents generate every spoken line from their
+prompts. The model calls lookup, line test, complaint, visit, credit, and
+transfer as tools; when the 4B speaks one of those actions without a tool call,
+the line executes the action from the spoken line, so the model still drives the
+call. Guard rejections are retried with a correction note, not a scripted line.
+The default sampling profile is temperature 0.2,
 128 max tokens, top-p 0.9, top-k 40, min-p 0.05, and repeat penalty 1.05. While
 a model is generating, the status pill shows `CALLER CHECKING` or
 `PRIYA CHECKING` instead of dead air. To use a different GGUF, set `MODEL_URL`
