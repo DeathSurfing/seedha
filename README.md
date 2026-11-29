@@ -247,19 +247,21 @@ the default `state-390.*` files now hold the clean run used by the smoke.
 
 ## Run it with Docker
 
-The submission stack starts with one command. There are no host services, no
-model download, and no manual TTS step:
+The submission stack starts with one command. There are no host services and no
+manual setup:
 
 ```bash
 docker compose up
 ```
 
-The first run builds the images. No `.env`, no tokens, and no host services are
-required: every setting has a code default, and the line injects the observer
-token into the page. Use `docker compose up --build` after changing the code.
-Open <http://localhost:8080> and press **Connect**. The line injects the
-observer token into the page, so no query string is needed. A full call takes
-about 5:30 with the real 30 s and 90 s holds.
+The first run builds the images and downloads the 4B model once into
+`./models/model.gguf` (Qwen3-4B-Instruct-2507 Q4_K_M, about 2.5 GB). Later runs
+reuse that file. No `.env`, tokens, or secrets are required: every setting has a code
+default, and the line injects the observer token into the page.
+`docker compose up --build` forces a rebuild after changing the code.
+
+Open <http://localhost:8080> and press **Connect**. A full call takes about
+5:30 with the real 30 s and 90 s holds.
 
 The root `docker-compose.yml` starts:
 
@@ -268,21 +270,17 @@ The root `docker-compose.yml` starts:
 - `caller` and `care`: the two independent agent processes.
 - `system1` on 11502: Silero VAD plus YAMNet.
 - `tts` on 11500: Piper, with an espeak-ng fallback.
+- `model-init` and `llm`: the lazy GGUF download and the local llama.cpp server
+  on 11435.
 
-The default agents use the deterministic fallback because no multi-GB model is
-downloaded. The detector, the holds, the transfers, the independence boundary,
-and the UI are the real path. To use a local GGUF instead:
+The agents wait for the model to be healthy before they connect, so the first
+call uses the real model. To use a different GGUF, set `MODEL_URL` (and
+optionally `LLAMA_MODEL`) or put your file at `models/model.gguf`; the download
+is skipped when that file exists. The deterministic lines remain available for
+local development runs that start without a model.
 
-```bash
-mkdir models
-# put model.gguf in models/, then:
-docker compose --profile llm up -d
-docker compose restart caller care
-```
-
-The `llm` profile uses the llama.cpp server image and the model at
-`models/model.gguf`. The local Chatterbox plus 4B path below is still the
-full-quality development run; it is not required for the Docker check.
+The local Chatterbox plus 4B run below is the full-quality development path; it
+is not required for the Docker check.
 
 `docker compose down` stops the stack. `docker compose logs -f` follows it.
 `docker compose --profile db up -d postgres` starts the production Postgres on
@@ -424,9 +422,11 @@ the venv is `C:\Users\vikk\AppData\Local\Temp\chatterbox-venv`; `just tts`
 starts it on 11500. The voice references live in `assets/audio/voices/`. The
 optional Orpheus 3B sidecar on 11501 is unchanged.
 
-The language model is `qwen3.5-4b` on `127.0.0.1:11435`, Q4_K_M, through
-llama.cpp. The agents each use their own model client. The model choice,
-context, and latency measurements are unchanged from the earlier build.
+The local development model is `qwen3.5-4b` on `127.0.0.1:11435`, Q4_K_M,
+through llama.cpp. The Docker default is `qwen3-4b` (Qwen3-4B-Instruct-2507) on
+the same internal port. The agents each use their own model client. The model
+choice, context, and latency measurements are otherwise unchanged from the
+earlier build.
 
 Once llama.cpp, the GGUF, the Chatterbox venv and references, Piper, and the
 System 1 TF Hub cache are on disk, the demo needs no network. There is no

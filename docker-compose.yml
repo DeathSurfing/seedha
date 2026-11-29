@@ -43,6 +43,8 @@ services:
         condition: service_healthy
       tts:
         condition: service_healthy
+      llm:
+        condition: service_healthy
 
   care:
     <<: *rust
@@ -56,6 +58,8 @@ services:
       line:
         condition: service_healthy
       tts:
+        condition: service_healthy
+      llm:
         condition: service_healthy
 
   system1:
@@ -90,11 +94,35 @@ services:
       start_period: 10s
     restart: unless-stopped
 
-  # Optional local model. Put a GGUF at ./models/model.gguf and run:
-  #   docker compose --profile llm up -d
-  #   docker compose restart caller care
+  # First run downloads a 2.5 GB GGUF into ./models and reuses it afterwards.
+  # Set MODEL_URL to use a different file. The agents wait for the model to be
+  # healthy before they start, so the first call uses the real model.
+  model-init:
+    image: curlimages/curl:8.10.1
+    user: "0:0"
+    environment:
+      MODEL_URL: "${MODEL_URL:-https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/main/Qwen3-4B-Instruct-2507-Q4_K_M.gguf}"
+      MODEL_PATH: "/models/model.gguf"
+    volumes:
+      - ./models:/models
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        set -eu
+        if [ -s "$$MODEL_PATH" ]; then
+          echo "model already present: $$(stat -c %s "$$MODEL_PATH") bytes"
+          exit 0
+        fi
+        mkdir -p /models
+        echo "downloading model to $$MODEL_PATH"
+        echo "source: $$MODEL_URL"
+        curl -fL --retry 8 --retry-delay 5 --retry-all-errors \
+          -C - -o "$$MODEL_PATH.part" "$$MODEL_URL"
+        mv "$$MODEL_PATH.part" "$$MODEL_PATH"
+        echo "model ready: $$(stat -c %s "$$MODEL_PATH") bytes"
+    restart: "no"
+
   llm:
-    profiles: ["llm"]
     image: ghcr.io/ggml-org/llama.cpp:server
     volumes:
       - ./models:/models:ro
@@ -109,7 +137,18 @@ services:
       - "4096"
       - "-np"
       - "1"
+      - "--alias"
+      - "${LLAMA_MODEL:-qwen3-4b}"
       - "--jinja"
+    depends_on:
+      model-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:11435/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 120s
     restart: "no"
 
   # Optional Postgres for the production API, not the demo.

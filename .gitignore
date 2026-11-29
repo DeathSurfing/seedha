@@ -21,6 +21,8 @@ dist
 *.sqlite
 *.db
 /recordings
+/models/*
+!/models/.gitkeep
 
 # Python sidecars
 __pycache__/

@@ -31,7 +31,7 @@ The demo is three processes plus the services:
 | `seedha-caller` | 8091 debug | the AI assistant calling on the customer's behalf |
 | `seedha-care` | 8092 debug | Neha, Priya, and the human Suresh |
 | `tools/system1/server.py` | 11502 | Silero VAD + YAMNet detector |
-| llama.cpp | 11435 | `qwen3.5-4b` Q4_K_M |
+| llama.cpp | 11435 | Docker default `qwen3-4b` (Qwen3-4B-Instruct-2507); local dev `qwen3.5-4b` |
 | Chatterbox | 11500 | the generated voices |
 
 The only shared crate is `seedha-line-protocol`, a types-only crate. The
@@ -221,14 +221,15 @@ The judge path is one command from the repository root:
 docker compose up
 ```
 
-The first run builds the images. No `.env`, tokens, or host services are
-required; every setting has a code default, and the line injects the observer
-token. Use `--build` after changing the code. The stack
-runs the line, caller, care, System 1, and Piper TTS with no host services and
-no model download. The default agents use the deterministic fallback; the
-detector, holds, transfers, independence, and UI are real. A GGUF at
-`models/model.gguf` plus `docker compose --profile llm up -d` uses llama.cpp;
-the local run below is the full Chatterbox plus 4B path.
+The first run builds the images and downloads the 4B GGUF once to
+`./models/model.gguf` (about 2.5 GB); later runs reuse it. No `.env`, tokens, or
+host services are required; every setting has a code default, and the line
+injects the observer token. Use `--build` after changing the code. The stack
+runs the line, caller, care, System 1, Piper TTS, and llama.cpp. The agents wait
+for the model health before they connect and then use the real model; the
+deterministic lines remain for local development runs without a model. The
+detector, holds, transfers, independence, and UI are unscripted. The local run
+below is the full Chatterbox plus 4B path.
 
 Start the services once:
 
