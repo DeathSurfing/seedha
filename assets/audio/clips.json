@@ -28,6 +28,13 @@
       "speaker": "ivr",
       "text": "Your call is important to us. Please continue to hold.",
       "ms": 11181
+    },
+    {
+      "id": "barge-priya",
+      "file": "barge-priya.wav",
+      "speaker": "priya",
+      "text": "Hold on, before I transfer you, can you confirm the complaint ID?",
+      "ms": 4230
     }
   ]
 }

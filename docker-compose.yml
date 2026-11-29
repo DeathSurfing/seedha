@@ -25,6 +25,7 @@ services:
       OBSERVER_TOKEN: "${OBSERVER_TOKEN:-}"
       DEMO_HOLD_SCALE: "${DEMO_HOLD_SCALE:-}"
       LINE_DETECTOR: "${LINE_DETECTOR:-on}"
+      LINE_BARGE_IN: "${LINE_BARGE_IN:-}"
       RUST_LOG: "${RUST_LOG:-info}"
       SYSTEM1_URL: "${SYSTEM1_URL:-http://system1:11502}"
       LINE_URL: "${LINE_URL:-http://line:8080}"

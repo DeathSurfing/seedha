@@ -679,6 +679,8 @@ def run_call(args: argparse.Namespace) -> dict:
     ):
         if value is not None:
             env[key] = str(value)
+    if args.barge:
+        env["LINE_BARGE_IN"] = "1"
 
     override = write_override(alias, args.server_arg)
     compose_prefix = ["-f", "docker-compose.yml"]
@@ -875,6 +877,7 @@ def main() -> int:
     run.add_argument("--top-k", type=int)
     run.add_argument("--min-p", type=float)
     run.add_argument("--repeat-penalty", type=float)
+    run.add_argument("--barge", action="store_true")
     run.add_argument("--server-arg", action="append", default=[])
     run.add_argument("--timeout", type=int, default=600)
     run.set_defaults(func=lambda ns: 0 if run_call(ns)["gate"] else 2)

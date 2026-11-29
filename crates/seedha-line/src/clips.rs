@@ -67,7 +67,13 @@ mod tests {
     #[test]
     fn every_fixed_clip_exists_and_is_readable() {
         let clips = Clips::load();
-        for id in ["agent-disclosure", "ivr-root", "ivr-technical", "hold"] {
+        for id in [
+            "agent-disclosure",
+            "ivr-root",
+            "ivr-technical",
+            "hold",
+            "barge-priya",
+        ] {
             let bytes = clips.bytes(id).expect("clip bytes");
             assert!(bytes.len() > 1_000, "{id} is too small");
             assert_eq!(&bytes[0..4], b"RIFF");

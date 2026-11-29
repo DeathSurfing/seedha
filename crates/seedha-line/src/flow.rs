@@ -1385,7 +1385,7 @@ impl Call {
         Ok(speech_end)
     }
 
-    async fn play_caller(&mut self, say: &SayCommand) -> Result<u64, String> {
+    async fn play_caller(&mut self, say: &SayCommand) -> Result<(u64, bool), String> {
         let at = self.now();
         let url = match &say.audio {
             Some(bytes) => Some(self.app.store_audio(bytes.clone()).await),
@@ -1447,16 +1447,19 @@ impl Call {
         })
         .await;
 
-        let inject = self.barge_in && !self.barge_in_done;
+        let inject = self.barge_in
+            && !self.barge_in_done
+            && !self.close_after_care
+            && say.text.to_lowercase().contains("credit");
         if inject {
-            let barge = self.clips.bytes("ivr-root")?;
+            let barge = self.clips.bytes("barge-priya")?;
+            let barge_text = self.clips.get("barge-priya").text.clone();
+            let barge_url = self.app.store_audio(barge.clone()).await;
             let wav = audio::read_wav(&barge)?;
             let barge_samples = audio::to_mono_16k(&wav);
+            let barge_ms = audio::duration_ms_16k(barge_samples.len());
             let interrupt_at = at + audio_ms / 2;
             self.ensure_silence_until(interrupt_at).await?;
-            let injected = &barge_samples[..barge_samples.len().min(16_000 * 2)];
-            self.stream_samples(injected, interrupt_at).await?;
-            self.barge_in_done = true;
             let interrupted_at = self.now();
             let remaining = audio_ms.saturating_sub(interrupted_at.saturating_sub(at));
             self.on(MachineEvent::FarEndSpeechStart {
@@ -1500,7 +1503,47 @@ impl Call {
                 interrupted_ms: remaining,
             })
             .await;
-            return Err("barge_in: the caller stopped speaking".into());
+            self.emit_speech(SpeechArgs {
+                speaker: "priya",
+                text: &barge_text,
+                url: Some(barge_url),
+                ms: barge_ms,
+                at_ms: interrupted_at,
+                far_end: true,
+                source: "recorded",
+                latency_ms: 0,
+            })
+            .await;
+            self.stream_samples(&barge_samples, interrupted_at).await?;
+            self.stream_silence(TAIL_SILENCE_MS).await?;
+            let barge_end = self.now();
+            self.on(MachineEvent::FarEndSpeechEnd { at_ms: barge_end })
+                .await;
+            self.record_speech(SpeechRecord {
+                speaker: "priya".into(),
+                far_end: true,
+                start_ms: interrupted_at,
+                end_ms: barge_end,
+                text: barge_text.clone(),
+                interrupted_ms: 0,
+            })
+            .await;
+            self.log(LineLog::Transcript {
+                at_ms: barge_end,
+                speaker: Speaker::Care,
+                text: barge_text.clone(),
+            })
+            .await;
+            let _ = self.send(
+                AgentRole::Caller,
+                LineEvent::Transcript {
+                    at_ms: barge_end,
+                    speaker: Speaker::Care,
+                    text: barge_text,
+                },
+            );
+            self.barge_in_done = true;
+            return Ok((barge_end, true));
         }
 
         if self.app.detector_enabled {
@@ -1524,7 +1567,7 @@ impl Call {
         })
         .await;
         self.on(MachineEvent::SelfSpeechEnd { at_ms: end }).await;
-        Ok(end)
+        Ok((end, false))
     }
 
     async fn take_transfer(&mut self) -> Result<Option<TransferRequest>, String> {
@@ -1570,7 +1613,13 @@ impl Call {
         for _ in 0..MAX_TURNS {
             let caller = self.wait_for_say(AgentRole::Caller, SAY_TIMEOUT_MS).await?;
             let text = caller.text.to_lowercase();
-            let caller_end = self.play_caller(&caller).await?;
+            let (mut caller_end, barged) = self.play_caller(&caller).await?;
+            if barged {
+                self.grant_caller(caller_end, TurnReason::Reply).await?;
+                let response = self.wait_for_say(AgentRole::Caller, SAY_TIMEOUT_MS).await?;
+                let (response_end, _) = self.play_caller(&response).await?;
+                caller_end = response_end;
+            }
 
             let credit_issued = self
                 .care_tools

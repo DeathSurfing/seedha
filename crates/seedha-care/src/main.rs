@@ -708,13 +708,6 @@ impl Runtime {
                 },
             })
             .collect();
-        {
-            let agent = self.agent.as_mut()?;
-            agent.messages.push(AgentMessage::AssistantToolCalls {
-                content: String::new(),
-                calls: calls.clone(),
-            });
-        }
         let mut transfer = None;
         for call in &calls {
             let (args, result) = execute_tool(call);
@@ -733,12 +726,13 @@ impl Runtime {
                 .await
                 .ok();
             self.debug.lock().await.tool_calls += 1;
+            let note = format!(
+                "Tool result {}: {}",
+                call.function.name,
+                summarize_result(&call.function.name, &result)
+            );
             if let Some(agent) = self.agent.as_mut() {
-                agent.messages.push(AgentMessage::Tool {
-                    tool_call_id: call.id.clone(),
-                    name: call.function.name.clone(),
-                    content: serde_json::to_string(&result).unwrap_or_else(|_| "null".into()),
-                });
+                agent.messages.push(AgentMessage::user(note));
             }
         }
         transfer
