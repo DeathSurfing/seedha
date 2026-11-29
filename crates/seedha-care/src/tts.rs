@@ -158,8 +158,13 @@ pub fn estimate_ms(text: &str) -> u64 {
     (words * 380 + 600).max(900)
 }
 
+const DIGIT_WORDS: [&str; 10] = [
+    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+];
+
 pub fn spoken_form(text: &str) -> String {
     let branded = text
+        .replace("CR-3DAY-", "C R, three day, ")
         .replace("AIRTEL-", "Airtel, ")
         .replace("Airtel-", "Airtel, ")
         .replace("airtel-", "Airtel, ");
@@ -180,15 +185,53 @@ pub fn spoken_form(text: &str) -> String {
 }
 
 fn flush_digits(out: &mut String, digits: &str) {
+    if digits.len() == 4 {
+        if let Some(year) = year_words(digits) {
+            out.push_str(&year);
+            return;
+        }
+    }
     if digits.len() >= 4 {
         for (index, digit) in digits.chars().enumerate() {
             if index > 0 {
                 out.push(' ');
             }
-            out.push(digit);
+            if let Some(value) = digit.to_digit(10) {
+                out.push_str(DIGIT_WORDS[value as usize]);
+            }
         }
     } else {
         out.push_str(digits);
+    }
+}
+
+fn year_words(digits: &str) -> Option<String> {
+    let year: u32 = digits.parse().ok()?;
+    if !(1900..=2099).contains(&year) {
+        return None;
+    }
+    let high = year / 100;
+    let low = year % 100;
+    let high_word = match high {
+        19 => "nineteen",
+        20 => "twenty",
+        _ => return None,
+    };
+    if low == 0 {
+        return Some(format!("{high_word} hundred"));
+    }
+    if low < 10 {
+        return Some(format!("{high_word} oh {}", DIGIT_WORDS[low as usize]));
+    }
+    let tens = [
+        "", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety",
+    ];
+    let ten = (low / 10) as usize;
+    let one = (low % 10) as usize;
+    if one == 0 {
+        Some(format!("{high_word} {}", tens[ten]))
+    } else {
+        Some(format!("{high_word} {}-{}", tens[ten], DIGIT_WORDS[one]))
     }
 }
 
@@ -221,4 +264,29 @@ pub fn wav_duration_ms(bytes: &[u8]) -> Option<u64> {
         return None;
     }
     Some(data_size? * 1000 / byte_rate as u64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ids_are_spoken_as_words() {
+        assert_eq!(
+            spoken_form("The complaint ID is AIRTEL-4821."),
+            "The complaint ID is Airtel, four eight two one."
+        );
+        assert_eq!(
+            spoken_form("The credit reference is CR-3DAY-4821."),
+            "The credit reference is C R, three day, four eight two one."
+        );
+        assert_eq!(
+            spoken_form("Visit on 29 November 2026."),
+            "Visit on 29 November twenty twenty-six."
+        );
+        assert_eq!(
+            spoken_form("9812345678"),
+            "nine eight one two three four five six seven eight"
+        );
+    }
 }

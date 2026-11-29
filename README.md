@@ -33,7 +33,7 @@ stores FNV-1a hashes of the expected references, not the plaintext IDs.
 
 The line serves the UI and the line API on `8080`. The caller and care debug
 endpoints are on `8091` and `8092` with separate tokens. The System 1 detector
-is on `11502`, llama.cpp is on `11435`, and the Chatterbox TTS sidecar is on
+is on `11502`, llama.cpp is on `11435`, and the TTS sidecar is on
 `11500`. The agents are started with only the line URL; no agent URL appears in
 the other's config.
 
@@ -229,7 +229,7 @@ the default `state-390.*` files now hold the clean run used by the smoke.
 ### Verification
 
 - `cargo test --workspace` passes. The core has 139 tests; the line 10; the
-  caller 14; the care 6; the protocol 4; the e2e 6 independence tests plus the
+  caller 11; the care 15; the protocol 4; the e2e 6 independence tests plus the
   ignored live call; the adapters, worker, and API remain green. There are 8
   ignored tests: seven Postgres and the live two-agent e2e.
 - `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all
@@ -238,6 +238,10 @@ the default `state-390.*` files now hold the clean run used by the smoke.
   (211.1 s, 214.6 s, 211.1 s) and again after it (209.6 s), all with the 0.05
   hold scale. It runs with the fast model, the TTS sidecar, and the System 1
   sidecar; it is not part of the default suite.
+- The GPU run with TADA-3B-ML, barge-in, and the new protocol passes at gate 100:
+  231.5 s wall, 3.49 s median TTFA, 6.2 s of generation, 0 fallbacks, both agent
+  audio streams, 11 states, and 3 holds. TADA-1B passes at 215.0 s and 2.84 s
+  median TTFA; Indic Parler is 332.9 s and 5.97 s.
 - `tools/detection/eval.py` still exits 0: 44/44 segments, turn F1 1.000,
   0 false-early, 0 overlaps, hold start p95 1200 ms, hold end p95 785 ms.
 - The text-only harness, `DEMO_NO_AUDIO=1` and `DEMO_HOLD_SCALE=0`, last scored
@@ -263,13 +267,45 @@ default, and the line injects the observer token into the page.
 Open <http://localhost:8080> and press **Connect**. A full call takes about
 5:30 with the real 30 s and 90 s holds.
 
+### GPU path
+
+The local GPU demo adds the CUDA override:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+```
+
+Both llama.cpp and the TTS sidecar run on the GPU. The live voice is TADA-3B-ML,
+a speech model that clones four Indic Parler reference voices. The reference
+clips are in `assets/audio/tada/refs/`, generated once by Indic Parler. TADA
+speaks one autoregressive step per text token, so a live line takes about 2–3 s
+instead of the 6–12 s a frame-based TTS needs. The 8.9 GB TADA-3B weights are in
+`./models/tada-3b`; the 2.1 GB codec is in `./models/hf-cache`; the Llama 3.2
+tokenizer is the public `NousResearch/Llama-3.2-1B` mirror in
+`./models/llama-tokenizer`. Generated lines are cached by voice and text in
+`./models/tts-cache`, so a replay is instant. TADA's weights are under the Llama
+3.2 Community Licence; the reference voices are Apache-2.0 Indic Parler output.
+The default CPU stack keeps Piper, so the judge path needs no GPU, token, or
+secret. `tools/parler` remains the slower Apache-2.0 fallback; TADA-1B is the
+lighter GPU option (`TADA_MODEL_DIR=/models/tada-1b`).
+
+The GPU weights are not committed. On a fresh checkout:
+
+```powershell
+hf download HumeAI/tada-3b-ml --local-dir models/tada-3b
+$env:HF_HOME = "$PWD\models\hf-cache"
+hf download HumeAI/tada-codec --include "encoder/*" "decoder/*" "aligner/*"
+hf download NousResearch/Llama-3.2-1B tokenizer.json tokenizer_config.json special_tokens_map.json --local-dir models/llama-tokenizer
+```
+
 The root `docker-compose.yml` starts:
 
 - `line` on 8080: the UI, line API, detector-driven state machine, holds, and
   transfers.
 - `caller` and `care`: the two independent agent processes.
 - `system1` on 11502: Silero VAD plus YAMNet.
-- `tts` on 11500: Piper, with an espeak-ng fallback.
+- `tts` on 11500: Piper on the CPU path; TADA-1B cloning the Parler references on
+  the GPU override.
 - `model-init` and `llm`: the lazy GGUF download and the local llama.cpp server
   on 11435.
 
@@ -284,8 +320,8 @@ a model is generating, the status pill shows `CALLER CHECKING` or
 download is skipped when that file exists. The deterministic lines remain
 available for local development runs that start without a model.
 
-The local Chatterbox plus 4B run below is the full-quality development path; it
-is not required for the Docker check.
+The host line demo below is the development path; it is not required for the
+Docker check.
 
 `docker compose down` stops the stack. `docker compose logs -f` follows it.
 `docker compose --profile db up -d postgres` starts the production Postgres on
@@ -299,7 +335,7 @@ is not required for the Docker check.
 # llama.cpp, fast 4B on 11435
 just llama-fast
 
-# Chatterbox 0.5B TTS on 11500
+# Piper TTS on 11500
 just tts
 
 # System 1 detector on 11502 (separate venv)
@@ -307,7 +343,7 @@ tools/system1/run.ps1 --port 11502
 ```
 
 The detector venv is documented in `tools/system1/README.md`. It is separate
-from the Chatterbox venv; do not install the System 1 packages into 11500's
+from the TTS venv; do not install the System 1 packages into 11500's
 environment.
 
 ### The three processes
@@ -411,21 +447,22 @@ is corrected to a reference the far end actually said; a reference the far end
 never said (`AIRTEL-0000`) is still rejected. The correction uses only the
 caller's own heard transcript.
 
-The UI may see both agents' self-reported telemetry for the drawer's tool
-lines. It is a privileged observer with its own token; no agent can read it.
+The UI may see both agents' self-reported telemetry, including the tool results
+behind each spoken line. The default transcript hides that detail; it stays in
+`/api/evidence` and the debug endpoints. It is a privileged observer with its own
+token; no agent can read it.
 
 ## Voices, model, and offline
 
-The generated voices are Chatterbox 0.5B through the local sidecar on
-`127.0.0.1:11500`, cloned from synthetic Piper references: `neha.wav`,
-`priya.wav`, `suresh.wav`, and `prober-ryan.wav`. They are generated voices,
-not a real person. The model is MIT. It may add the Perth implicit watermark.
-The sidecar strips Orpheus expression tags because Chatterbox cannot perform
-them. If the sidecar is down, the agents fall back to Piper, then to the
-browser's speech synthesis. The sidecar is `tools/chatterbox_tts_server.py`;
-the venv is `C:\Users\vikk\AppData\Local\Temp\chatterbox-venv`; `just tts`
-starts it on 11500. The voice references live in `assets/audio/voices/`. The
-optional Orpheus 3B sidecar on 11501 is unchanged.
+The GPU path uses TADA-3B-ML in `tools/tada/tts_server.py`. It clones four Indic
+Parler reference voices generated once from the Apache-2.0 Indic Parler-TTS
+model: Neha, Priya, Suresh, and the caller assistant. The reference clips are in
+`assets/audio/tada/refs/`; the server caches one prompt per voice. TADA runs one
+autoregressive step per text token, so it is much faster than a fixed-frame-rate
+TTS. It is trained on Llama 3.2 and its weights are under the Llama 3.2 Community
+Licence; the codec is `HumeAI/tada-codec`. The default CPU path uses Piper
+(`tools/piper/`) with an espeak-ng fallback. The voices are generated, not a real
+person. The IVR and hold are our own synthetic audio.
 
 The local development model is `qwen3.5-4b` on `127.0.0.1:11435`, Q4_K_M,
 through llama.cpp. The Docker default is `qwen3-4b` (Qwen3-4B-Instruct-2507) on
@@ -433,7 +470,7 @@ the same internal port. The agents each use their own model client. The model
 choice, context, and latency measurements are otherwise unchanged from the
 earlier build.
 
-Once llama.cpp, the GGUF, the Chatterbox venv and references, Piper, and the
+Once llama.cpp, the GGUF, the TADA-3B weights and codec or Piper voices, and the
 System 1 TF Hub cache are on disk, the demo needs no network. There is no
 Ollama, Twilio, Sarvam, or cloud model in the path. The IVR and hold are our
 own synthetic Airtel-style audio. No live call is placed. The far-end audio tap
@@ -493,7 +530,7 @@ cargo run -p seedha-line         # line broker and UI on 8080
 cargo run -p seedha-caller       # caller agent, debug on 8091
 cargo run -p seedha-care         # care agent, debug on 8092
 just llama-fast                  # 4B on 11435
-just tts                         # Chatterbox on 11500
+just tts                         # Piper on 11500
 just system1                     # System 1 detector on 11502
 just e2e                         # live two-agent test through the line
 python tools/independence_smoke.py
@@ -521,7 +558,7 @@ python tools/realism_eval.py --state <state.json> --hold-evidence <holds.json>
   library used by the line and the production workers
 - Silero VAD 6.3 (MIT) and YAMNet (Apache-2.0) in the System 1 sidecar
 - llama.cpp with `qwen3.5-4b` Q4_K_M
-- Chatterbox 0.5B (MIT) with synthetic Piper references, Orpheus optional,
-  Piper fallback
+- Piper on the CPU path; TADA-3B-ML (Llama 3.2 licence) cloning the Indic Parler
+  reference voices on the GPU path
 - Postgres 16 for the API and worker path; the line demo keeps its events in
   memory

@@ -628,10 +628,7 @@ impl Runtime {
             agent.messages.push(AgentMessage::assistant(text));
         }
         self.care_lines.push(text.to_string());
-        let lower = text.to_lowercase();
-        if (lower.contains("visit") || lower.contains("engineer"))
-            && (lower.contains("tomorrow") || lower.contains("10"))
-        {
+        if offers_visit(text) {
             self.state.visit_offered = true;
         }
         self.debug.lock().await.last_text = text.to_string();
@@ -941,6 +938,17 @@ fn scripted_turn(role: Role, state: &CareState, caller: Option<&str>) -> String 
     }
 }
 
+fn offers_visit(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    let mentions = lower.contains("visit") || lower.contains("engineer");
+    let asks = lower.contains('?')
+        || lower.contains("yes or no")
+        || lower.contains("tomorrow")
+        || lower.contains("10 to 12")
+        || lower.contains("10 and 12");
+    mentions && asks
+}
+
 fn agrees(text: &str) -> bool {
     [
         "yes",
@@ -1146,5 +1154,19 @@ mod tests {
         assert!(Role::Billing.is_human());
         assert_eq!(CREDIT_ID, "CR-3DAY-4821");
         assert_eq!(HUMAN_PAUSE_MS, 800);
+    }
+
+    #[test]
+    fn a_visit_question_sets_the_offer_without_a_time_word() {
+        assert!(offers_visit(
+            "Line test shows a fault, likely a line cut. Need an engineer visit? Yes or no?"
+        ));
+        assert!(offers_visit(
+            "An engineer can come tomorrow between 10 and 12."
+        ));
+        assert!(!offers_visit(
+            "The engineer will visit on 29 November 2026."
+        ));
+        assert!(!offers_visit("I've booked the visit."));
     }
 }

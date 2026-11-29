@@ -90,14 +90,18 @@ fn spoken_guard(text: &str) -> Result<(), String> {
         }
     }
     let facts = fact_map();
-    let known: Vec<&str> = facts.values().map(String::as_str).collect();
+    let known_digits: Vec<String> = facts
+        .values()
+        .map(|value| value.chars().filter(char::is_ascii_digit).collect())
+        .filter(|value: &String| !value.is_empty())
+        .collect();
     let mut run = String::new();
     for ch in text.chars().chain(std::iter::once(' ')) {
         if ch.is_ascii_digit() {
             run.push(ch);
             continue;
         }
-        if run.len() >= 6 && !known.iter().any(|value| value.contains(&run)) {
+        if run.len() >= 6 && !known_digits.iter().any(|value| value == &run) {
             return Err("unverified number".into());
         }
         run.clear();
@@ -236,5 +240,18 @@ mod tests {
             false
         )
         .is_err());
+    }
+
+    #[test]
+    fn a_bare_six_digit_complaint_id_is_rejected() {
+        assert!(care_guard("Complaint ID: 123456.", Role::Technical, true, false).is_err());
+        assert!(care_guard("Your reference is 12345678.", Role::Technical, true, false).is_err());
+        assert!(care_guard(
+            "The registered mobile is 9812345678.",
+            Role::Technical,
+            true,
+            false
+        )
+        .is_ok());
     }
 }

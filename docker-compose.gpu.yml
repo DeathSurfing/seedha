@@ -1,4 +1,25 @@
 services:
+  tts:
+    build:
+      context: ./tools/tada
+      dockerfile: Dockerfile
+    image: seedha-tts:tada
+    gpus: all
+    environment:
+      TADA_PORT: "${TADA_PORT:-11500}"
+      TADA_MODEL_DIR: "${TADA_MODEL_DIR:-/models/tada-3b}"
+      TADA_REFS_DIR: "/refs"
+      TADA_CACHE_DIR: "/cache"
+      TADA_TOKENIZER: "${TADA_TOKENIZER:-/models/llama-tokenizer}"
+      TADA_CODEC_REPO: "${TADA_CODEC_REPO:-HumeAI/tada-codec}"
+    volumes:
+      - ./models:/models
+      - ./models/tts-cache:/cache
+      - ./models/hf-cache:/root/.cache/huggingface
+      - ./assets/audio/tada/refs:/refs:ro
+    healthcheck:
+      start_period: 900s
+
   llm:
     image: ghcr.io/ggml-org/llama.cpp:server-cuda
     gpus: all

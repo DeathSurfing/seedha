@@ -427,12 +427,6 @@
   .drawer-turn.transfer .drawer-who { color: #c9b8ff; }
   .drawer-said { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
   .drawer-text { margin: 0; font-size: 13px; line-height: 1.55; color: #ccd8df; overflow-wrap: anywhere; }
-  .drawer-badge { font-family: var(--mono); font-size: 10px; color: var(--dim); }
-  .drawer-tool .drawer-who { color: var(--muted); }
-  .drawer-tool-text {
-    margin: 0; font-family: var(--mono); font-size: 11px; line-height: 1.5;
-    color: var(--muted); overflow-wrap: anywhere;
-  }
   .drawer-empty { color: var(--dim); font-size: 12px; line-height: 1.5; }
 
   @media (max-width: 760px) {
@@ -553,7 +547,6 @@
 
   <section class="caption" id="caption" data-speaker="none" aria-live="polite">
     <span id="caption-speaker" class="sr-only">STANDBY</span>
-    <span id="caption-source" class="sr-only">no live call</span>
     <p id="caption-text">The IVR and hold are recorded. The agents are generated.</p>
   </section>
 
@@ -1109,26 +1102,14 @@ void main() {
     });
   }
 
-  function sourceLabel(source, latency, speaker) {
-    if (source === "recorded") return speaker === "ivr" ? "recorded · Qwen3-ASR" : "recorded";
-    if (source === "scripted") return "scripted";
-    if (source === "guard") return "guard";
-    if (source && source.indexOf("llama.cpp") === 0) {
-      return "llama.cpp · " + (Number(latency || 0) / 1000).toFixed(1) + " s";
-    }
-    return source || "unknown";
-  }
-
-  function setCaption(speaker, text, source, latency) {
+  function setCaption(speaker, text) {
     $("caption").dataset.speaker = speaker;
     $("caption-speaker").textContent = SPEAKERS[speaker] || speaker;
-    $("caption-source").textContent = sourceLabel(source, latency, speaker);
     $("caption-text").textContent = text;
   }
 
-  function appendTurn(speaker, text, source, latency) {
+  function appendTurn(speaker, text) {
     const kind = SPEAKERS[speaker] ? speaker : "ivr";
-    const badge = sourceLabel(source, latency, kind);
 
     const item = document.createElement("li");
     item.className = "drawer-turn " + kind;
@@ -1140,32 +1121,6 @@ void main() {
     const body = document.createElement("p");
     body.className = "drawer-text";
     body.textContent = text;
-    const origin = document.createElement("span");
-    origin.className = "drawer-badge";
-    origin.textContent = badge;
-    said.append(body, origin);
-    item.append(who, said);
-
-    const list = $("drawer-turns");
-    if (list.querySelector(".drawer-empty")) list.innerHTML = "";
-    list.append(item);
-    list.scrollTop = list.scrollHeight;
-    list.classList.toggle("scrolled", list.scrollTop > 4);
-  }
-
-  function appendTool(agent, name, args, result) {
-    const kind = agent === "ASSISTANT" ? "agent" : agent.toLowerCase();
-    const item = document.createElement("li");
-    item.className = "drawer-turn drawer-tool " + kind;
-    const who = document.createElement("span");
-    who.className = "drawer-who";
-    who.textContent = agent;
-    const said = document.createElement("div");
-    said.className = "drawer-said";
-    const body = document.createElement("p");
-    body.className = "drawer-tool-text";
-    body.textContent = "TOOL " + name + " → " + result;
-    body.title = args ? name + "(" + args + ")" : name;
     said.append(body);
     item.append(who, said);
 
@@ -1186,12 +1141,9 @@ void main() {
     said.className = "drawer-said";
     const body = document.createElement("p");
     body.className = "drawer-text";
-    body.textContent = event.from + " \u2192 " + event.to + ", " + event.department + ", "
-      + event.wait_s + " s hold";
-    const note = document.createElement("span");
-    note.className = "drawer-badge";
-    note.textContent = event.note || "hold";
-    said.append(body, note);
+    body.textContent = event.from + " transfers you to " + event.to + " in "
+      + event.department + ". " + event.wait_s + " s hold.";
+    said.append(body);
     item.append(who, said);
 
     const list = $("drawer-turns");
@@ -1392,7 +1344,6 @@ void main() {
     callStart = 0;
     $("caption").dataset.speaker = "none";
     $("caption-speaker").textContent = "STANDBY";
-    $("caption-source").textContent = "no live call";
     $("caption-text").textContent = "The IVR and hold are recorded. The agents are generated.";
     $("drawer-turns").innerHTML = '<li class="drawer-empty">No call yet.</li>';
     $("drawer-turns").classList.remove("scrolled");
@@ -1564,7 +1515,6 @@ void main() {
         break;
 
       case "tool":
-        appendTool(event.agent, event.name, event.args, event.result);
         break;
 
       case "verified":

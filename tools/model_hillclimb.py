@@ -129,9 +129,15 @@ def detect_beats(events: list[dict]) -> list[str]:
             ):
                 add("line_test")
             if (
-                ("tomorrow" in text or "29" in text)
-                and ("10" in text or "12" in text)
-                and ("visit" in text or "engineer" in text)
+                ("visit" in text or "engineer" in text)
+                and (
+                    "?" in text
+                    or "yes or no" in text
+                    or "tomorrow" in text
+                    or "29" in text
+                    or "10" in text
+                    or "12" in text
+                )
             ):
                 add("visit_offer")
             if "airtel-4821" in text:
