@@ -6,10 +6,12 @@ The promise is not that the queue disappears. It is that you never sit in it, an
 
 ## Status
 
-The offline demo runs end to end with a live llama.cpp model, and falls back to a scripted model when llama.cpp is not running. 47 tests pass.
+The offline demo runs end to end with a live llama.cpp model, and falls back to a scripted model when llama.cpp is not running. 162 tests pass.
 
-- `seedha-core` has 39 passing tests across routing, menu parsing, the human detector, the call belief, the plan, and the action guard.
+- `seedha-core` has 154 passing tests across routing, menu parsing, the turn classifier, the leg state machine, the human detector, the call belief, the plan, the guard, the fast path, the ask registry, the brief, outcome extraction, and consent.
+- The core agent is pure. It owns the belief and returns a decision, a question, or done. The async model call stays in the worker.
 - `seedha-demo` has 8 passing tests. The model client speaks the OpenAI-compatible API, constrains the digit with a JSON schema, and still checks the digit against the menu before it acts.
+- The fast path fires on 38 of the 50 menu fixtures and never picks the wrong digit. The full model-backed eval lands with the worker.
 - The demo was verified on the RTX 4080 Super with `Qwen3.5-4B-Q4_K_M` at 8K context. The two strategist turns took 544 ms and 819 ms. The run produced 32 events, a human, a verified department, a bridge, and an outcome.
 - If llama.cpp is down, the badge shows `scripted` and the demo still runs.
 

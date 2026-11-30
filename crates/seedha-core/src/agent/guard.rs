@@ -1,12 +1,40 @@
 use std::collections::BTreeMap;
 
-use crate::agent::decision::{Action, Field};
+use crate::agent::decision::{Action, Decision, Field};
 use crate::menu::Menu;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Guarded {
     Allow(Action),
     Reject(&'static str),
+}
+
+pub fn guard_decision(menu: Option<&Menu>, decision: Decision, repeated: bool) -> Decision {
+    if repeated {
+        return operator_or_wait(menu, "menu repeated");
+    }
+
+    match decision {
+        Decision::Press {
+            digit, confidence, ..
+        } => match menu {
+            Some(menu) if !menu.has(digit) => operator_or_wait(Some(menu), "digit not in menu"),
+            Some(_) if confidence < 0.55 => operator_or_wait(menu, "low confidence"),
+            Some(_) => decision,
+            None => operator_or_wait(None, "no menu to press against"),
+        },
+        other => other,
+    }
+}
+
+pub fn operator_or_wait(menu: Option<&Menu>, reason: &str) -> Decision {
+    if menu.is_some_and(|menu| menu.has('0')) {
+        Decision::Operator { confidence: 1.0 }
+    } else {
+        Decision::Wait {
+            reason: reason.to_string(),
+        }
+    }
 }
 
 pub fn guard(menu: Option<&Menu>, action: Action, facts: &BTreeMap<Field, String>) -> Guarded {

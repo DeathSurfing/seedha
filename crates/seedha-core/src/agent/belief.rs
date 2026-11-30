@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::agent::decision::{Field, TurnKind};
+use crate::agent::plan::CallPlan;
 use crate::routing::IssueKind;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -21,6 +22,18 @@ pub enum Phase {
     Verifying,
     Bridging,
     Done,
+}
+
+impl Phase {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Navigating => "navigating",
+            Self::Holding => "holding",
+            Self::Verifying => "verifying",
+            Self::Bridging => "bridging",
+            Self::Done => "done",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -67,6 +80,7 @@ pub struct CallBelief {
     pub turns: Vec<Turn>,
     pub facts: BTreeMap<Field, String>,
     pub dead_ends: Vec<String>,
+    pub plan: CallPlan,
     pub budget: Budget,
 }
 
@@ -84,6 +98,7 @@ impl CallBelief {
             turns: Vec::new(),
             facts: BTreeMap::new(),
             dead_ends: Vec::new(),
+            plan: CallPlan::new(),
             budget: Budget::default(),
         }
     }

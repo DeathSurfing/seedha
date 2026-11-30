@@ -87,6 +87,11 @@ fn contains_any(haystack: &str, needles: &[&str]) -> bool {
     needles.iter().any(|needle| haystack.contains(needle))
 }
 
+pub fn is_live_greeting(text: &str) -> bool {
+    let lowered = text.to_lowercase();
+    contains_any(&lowered, STRONG_GREETINGS) || contains_any(&lowered, WEAK_GREETINGS)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

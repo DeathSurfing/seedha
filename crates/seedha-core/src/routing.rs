@@ -13,6 +13,14 @@ impl EscalationLevel {
     pub fn as_u8(self) -> u8 {
         self as u8
     }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::FrontLine => Self::Nodal,
+            Self::Nodal => Self::Appellate,
+            Self::Appellate => Self::Appellate,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

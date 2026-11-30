@@ -27,6 +27,26 @@ impl Menu {
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
     }
+
+    pub fn fingerprint(&self) -> String {
+        let mut prompt = String::new();
+        for ch in self.prompt.to_lowercase().chars() {
+            if ch.is_alphanumeric() {
+                prompt.push(ch);
+            } else if !prompt.ends_with(' ') {
+                prompt.push(' ');
+            }
+        }
+
+        let mut digits: Vec<char> = self.items.iter().map(|item| item.digit).collect();
+        digits.sort_unstable();
+
+        format!(
+            "{}|{}",
+            prompt.trim(),
+            digits.into_iter().collect::<String>()
+        )
+    }
 }
 
 struct Pattern {
