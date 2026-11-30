@@ -167,10 +167,11 @@ const SYSTEM_PROMPT: &str = "You are the System 1 router for a phone-call demo. 
 Read the customer's request and return one JSON object. No prose, no markdown. \
 Fields: company (the named company, or an empty string), service (broadband, mobile, dth, landline, generic), \
 intent (broadband_outage, cancel_broadband, new_connection, new_connection_status, plan_change, billing_dispute, \
-duplicate_bill, complaint_status, engineer_visit, dth_no_signal, mobile_port, address_change, app_login, slow_speed, generic_support), \
+duplicate_bill, complaint_status, engineer_visit, dth_no_signal, mobile_no_signal, mobile_data_slow, mobile_port, address_change, app_login, slow_speed, generic_support), \
 confidence (0 to 1), reason (under 20 words), unclear (true when the request names no service or no outcome), \
 route (an array of {menu, digit} objects; menus are root, technical, retention, sales, billing, complaint). \
 An upgrade, a speed increase, or a change to the customer's existing plan is plan_change, never new_connection. \
+A mobile with no signal is mobile_no_signal, never dth_no_signal. Slow mobile data is mobile_data_slow, never slow_speed. \
 Use generic_support and unclear=true when the request cannot be mapped. Never guess broadband.";
 
 fn planner_prompt(request: &str) -> String {
@@ -178,6 +179,14 @@ fn planner_prompt(request: &str) -> String {
         (
             "My DTH set-top box shows no signal and the TV is blank.",
             r#"{"company":"Airtel","service":"dth","intent":"dth_no_signal","confidence":0.93,"reason":"DTH no signal","unclear":false,"route":[{"menu":"root","digit":"6"}]}"#,
+        ),
+        (
+            "My mobile has no signal.",
+            r#"{"company":"","service":"mobile","intent":"mobile_no_signal","confidence":0.93,"reason":"mobile network signal lost","unclear":false,"route":[{"menu":"root","digit":"5"},{"menu":"technical","digit":"1"}]}"#,
+        ),
+        (
+            "My mobile internet is slow.",
+            r#"{"company":"","service":"mobile","intent":"mobile_data_slow","confidence":0.92,"reason":"slow mobile data needs a data speed test","unclear":false,"route":[{"menu":"root","digit":"5"},{"menu":"technical","digit":"1"}]}"#,
         ),
         (
             "I need to change my address on the account.",

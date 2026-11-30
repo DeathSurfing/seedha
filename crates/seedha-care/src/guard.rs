@@ -145,6 +145,45 @@ fn spelled_amounts(text: &str) -> Vec<String> {
     found
 }
 
+/// "fifty rupees" and "Rs fifty" are amounts even though they have one number
+/// word. The existing scan only saw a run of two or a large word.
+fn single_spelled_amounts(text: &str) -> Vec<String> {
+    let lower = text.to_lowercase();
+    let mut found = Vec::new();
+    for (index, _) in lower.match_indices("rupees") {
+        let words: Vec<&str> = lower[..index]
+            .split(|ch: char| !ch.is_ascii_alphabetic())
+            .filter(|word| !word.is_empty())
+            .collect();
+        if let Some(word) = words.last() {
+            if NUMBER_WORDS.contains(word) && !LARGE_NUMBER_WORDS.contains(word) {
+                found.push((*word).to_string());
+            }
+        }
+    }
+    for marker in ["rs", "inr"] {
+        for (index, _) in lower.match_indices(marker) {
+            let before = lower[..index].chars().next_back();
+            let after = lower[index + marker.len()..].chars().next();
+            if before.is_some_and(char::is_alphanumeric) || after.is_some_and(char::is_alphanumeric)
+            {
+                continue;
+            }
+            let rest = lower[index + marker.len()..]
+                .trim_start_matches(|ch: char| !ch.is_ascii_alphabetic());
+            if let Some(word) = rest
+                .split(|ch: char| !ch.is_ascii_alphabetic())
+                .find(|word| !word.is_empty())
+            {
+                if NUMBER_WORDS.contains(&word) && !LARGE_NUMBER_WORDS.contains(&word) {
+                    found.push(word.to_string());
+                }
+            }
+        }
+    }
+    found
+}
+
 /// The tool result and the plan facts are the only sources for an amount or a
 /// plan speed. A four-digit rupee figure the tool never returned is rejected;
 /// the generic six-digit scan never saw it.
@@ -182,6 +221,11 @@ fn invented_amount_guard(
         }
     }
     for run in spelled_amounts(text) {
+        if !allowed.contains(&run) {
+            return Err(format!("invented amount: {run}"));
+        }
+    }
+    for run in single_spelled_amounts(text) {
         if !allowed.contains(&run) {
             return Err(format!("invented amount: {run}"));
         }
@@ -427,6 +471,8 @@ mod tests {
             "INR 1300 is the credit.",
             "The credit is one thousand three hundred rupees.",
             "The credit is three hundred rupees.",
+            "The credit is fifty rupees.",
+            "Rs fifty is the credit.",
         ] {
             let error = care_guard(
                 text,

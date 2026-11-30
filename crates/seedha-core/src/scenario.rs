@@ -25,6 +25,8 @@ pub enum ScenarioId {
     ComplaintStatus,
     EngineerVisit,
     DthNoSignal,
+    MobileNoSignal,
+    MobileDataSlow,
     MobilePort,
     AddressChange,
     AppLogin,
@@ -33,7 +35,7 @@ pub enum ScenarioId {
 }
 
 impl ScenarioId {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 17] = [
         Self::BroadbandOutage,
         Self::CancelBroadband,
         Self::NewConnection,
@@ -44,6 +46,8 @@ impl ScenarioId {
         Self::ComplaintStatus,
         Self::EngineerVisit,
         Self::DthNoSignal,
+        Self::MobileNoSignal,
+        Self::MobileDataSlow,
         Self::MobilePort,
         Self::AddressChange,
         Self::AppLogin,
@@ -63,6 +67,8 @@ impl ScenarioId {
             Self::ComplaintStatus => "complaint_status",
             Self::EngineerVisit => "engineer_visit",
             Self::DthNoSignal => "dth_no_signal",
+            Self::MobileNoSignal => "mobile_no_signal",
+            Self::MobileDataSlow => "mobile_data_slow",
             Self::MobilePort => "mobile_port",
             Self::AddressChange => "address_change",
             Self::AppLogin => "app_login",
@@ -83,6 +89,8 @@ impl ScenarioId {
             Self::ComplaintStatus => "Complaint status",
             Self::EngineerVisit => "Engineer visit",
             Self::DthNoSignal => "DTH no signal",
+            Self::MobileNoSignal => "Mobile no signal",
+            Self::MobileDataSlow => "Slow mobile data",
             Self::MobilePort => "Mobile port",
             Self::AddressChange => "Address change",
             Self::AppLogin => "App login",
@@ -288,7 +296,7 @@ const REGISTERED_MOBILE_DIGITS: &str = "9812345678";
 /// becomes the generic customer-care plan, never the broadband outage plan.
 pub fn route(request: &str) -> CallPlan {
     let company = detect_company(request).unwrap_or_else(|| "Airtel".to_string());
-    let id = scorer_intent(request);
+    let id = settle_intent(scorer_intent(request), request);
     let service = service_for(id, request);
     build_plan(id, &company, service, request, &[], None, None)
 }
@@ -298,9 +306,9 @@ pub fn route(request: &str) -> CallPlan {
 /// request as Airtel. The request also wins on an intent it plainly names: a
 /// model that calls an upgrade a new connection cannot send the caller to sales.
 pub fn plan_from_draft(request: &str, draft: &PlanDraft) -> CallPlan {
-    let company = detect_company(request)
-        .or_else(|| company_from_input(&draft.company))
-        .unwrap_or_else(|| "Airtel".to_string());
+    // Only a company the request names is authoritative. A model that infers
+    // "Jio" from an unnamed request cannot answer a different carrier's caller.
+    let company = detect_company(request).unwrap_or_else(|| "Airtel".to_string());
     let scored = scorer_intent(request);
     let id = if draft.unclear {
         if scored == ScenarioId::GenericSupport {
@@ -334,14 +342,21 @@ pub fn plan_from_draft(request: &str, draft: &PlanDraft) -> CallPlan {
     } else {
         id
     };
+    // The request's service wins over the model's. A mobile fault cannot be
+    // built as a DTH or a broadband Wi-Fi plan, and an intent that only exists
+    // for one service falls back to generic care rather than a wrong one.
+    let id = settle_intent(id, request);
     let service = if id == ScenarioId::GenericSupport {
         // The generic plan may use the service the request names, never a
         // service the model invented for a request that names none.
         Service::from_request(request).unwrap_or(Service::Generic)
     } else {
-        Service::from_key(&draft.service)
-            .filter(|service| *service != Service::Generic)
-            .unwrap_or_else(|| service_for(id, request))
+        match Service::from_request(request) {
+            Some(named) if service_compatible(id, named) => named,
+            _ => Service::from_key(&draft.service)
+                .filter(|service| *service != Service::Generic && service_compatible(id, *service))
+                .unwrap_or_else(|| service_for(id, request)),
+        }
     };
     let reason = if draft.reason.trim().is_empty() {
         None
@@ -367,6 +382,7 @@ fn scorer_intent(request: &str) -> ScenarioId {
     if score(&lower, NEW_STATUS_WORDS) >= 12 {
         return ScenarioId::NewConnectionStatus;
     }
+    let service = Service::from_request(request);
     let scores = [
         (ScenarioId::AddressChange, score(&lower, ADDRESS_WORDS)),
         (ScenarioId::MobilePort, score(&lower, PORT_WORDS)),
@@ -376,6 +392,11 @@ fn scorer_intent(request: &str) -> ScenarioId {
         (ScenarioId::BillingDispute, score(&lower, BILLING_WORDS)),
         (ScenarioId::ComplaintStatus, score(&lower, STATUS_WORDS)),
         (ScenarioId::DthNoSignal, score(&lower, DTH_WORDS)),
+        (
+            ScenarioId::MobileNoSignal,
+            score(&lower, MOBILE_SIGNAL_WORDS),
+        ),
+        (ScenarioId::MobileDataSlow, score(&lower, MOBILE_DATA_WORDS)),
         (ScenarioId::SlowSpeed, score(&lower, SLOW_WORDS)),
         (ScenarioId::EngineerVisit, score(&lower, VISIT_WORDS)),
         (ScenarioId::NewConnection, score(&lower, NEW_WORDS)),
@@ -385,9 +406,41 @@ fn scorer_intent(request: &str) -> ScenarioId {
         .iter()
         .copied()
         .filter(|(_, value)| *value > 0)
+        .filter(|(id, _)| match service {
+            Some(service) => service_compatible(*id, service),
+            None => true,
+        })
         .max_by_key(|(_, value)| *value)
         .map(|(id, _)| id)
         .unwrap_or(ScenarioId::GenericSupport)
+}
+
+/// A plan whose builder hardcodes one service is only valid for that service.
+/// The request may name a company the model guessed wrong; it may not name a
+/// service the plan cannot serve.
+fn service_compatible(id: ScenarioId, service: Service) -> bool {
+    match id {
+        ScenarioId::BroadbandOutage | ScenarioId::SlowSpeed | ScenarioId::PlanChange => {
+            service == Service::Broadband
+        }
+        ScenarioId::DthNoSignal => service == Service::Dth,
+        ScenarioId::MobileNoSignal
+        | ScenarioId::MobileDataSlow
+        | ScenarioId::MobilePort
+        | ScenarioId::AppLogin => service == Service::Mobile,
+        ScenarioId::NewConnection => matches!(service, Service::Broadband | Service::Dth),
+        _ => service != Service::Generic,
+    }
+}
+
+/// The request's named service outranks the model's choice. An intent the
+/// service cannot support becomes the deterministic scorer's compatible plan,
+/// or generic care when the request supports no other named intent.
+fn settle_intent(id: ScenarioId, request: &str) -> ScenarioId {
+    match Service::from_request(request) {
+        Some(service) if !service_compatible(id, service) => scorer_intent(request),
+        _ => id,
+    }
 }
 
 /// A valid model intent is accepted only when the request bears it out. The
@@ -395,26 +448,37 @@ fn scorer_intent(request: &str) -> ScenarioId {
 /// the model cannot support falls back to a request-supported plan.
 fn request_supports(id: ScenarioId, request: &str) -> bool {
     let lower = request.to_lowercase();
+    let service = Service::from_request(request);
+    let serves = |id: ScenarioId| match service {
+        Some(service) => service_compatible(id, service),
+        None => true,
+    };
     match id {
-        ScenarioId::BroadbandOutage => score(&lower, OUTAGE_WORDS) >= 5,
+        ScenarioId::BroadbandOutage => score(&lower, OUTAGE_WORDS) >= 5 && serves(id),
         ScenarioId::CancelBroadband => {
             score(&lower, CANCEL_WORDS) >= 6 && !has_word(&lower, "port")
         }
-        ScenarioId::NewConnection => score(&lower, NEW_WORDS) >= 4,
+        ScenarioId::NewConnection => score(&lower, NEW_WORDS) >= 4 && serves(id),
         ScenarioId::NewConnectionStatus => score(&lower, NEW_STATUS_WORDS) >= 12,
-        ScenarioId::PlanChange => score(&lower, PLAN_CHANGE_WORDS) >= 6,
+        ScenarioId::PlanChange => score(&lower, PLAN_CHANGE_WORDS) >= 6 && serves(id),
         ScenarioId::BillingDispute => score(&lower, BILLING_WORDS) > 0,
         ScenarioId::DuplicateBill => score(&lower, DUPLICATE_WORDS) > 0,
         ScenarioId::ComplaintStatus => score(&lower, STATUS_WORDS) > 0,
         // An explicit engineer or repair request is a visit, not a speed-only
         // request, even when the line is also slow.
         ScenarioId::SlowSpeed => {
-            score(&lower, SLOW_WORDS) >= 5 && score(&lower, VISIT_REQUEST_WORDS) < 5
+            score(&lower, SLOW_WORDS) >= 5 && score(&lower, VISIT_REQUEST_WORDS) < 5 && serves(id)
         }
         // A slow line is not a visit request on its own. The model must see an
         // explicit engineer or repair request, not just the word "slow".
         ScenarioId::EngineerVisit => score(&lower, VISIT_REQUEST_WORDS) >= 5,
-        ScenarioId::DthNoSignal => score(&lower, DTH_WORDS) > 0,
+        ScenarioId::DthNoSignal => score(&lower, DTH_WORDS) > 0 && service == Some(Service::Dth),
+        ScenarioId::MobileNoSignal => {
+            score(&lower, MOBILE_SIGNAL_WORDS) >= 5 && service == Some(Service::Mobile)
+        }
+        ScenarioId::MobileDataSlow => {
+            score(&lower, MOBILE_DATA_WORDS) >= 5 && service == Some(Service::Mobile)
+        }
         ScenarioId::MobilePort => score(&lower, PORT_WORDS) > 0,
         ScenarioId::AddressChange => score(&lower, ADDRESS_WORDS) > 0,
         ScenarioId::AppLogin => score(&lower, APP_WORDS) > 0,
@@ -636,6 +700,34 @@ const SLOW_WORDS: &[(&str, u32)] = &[
     ("buffering", 5),
 ];
 
+const MOBILE_SIGNAL_WORDS: &[(&str, u32)] = &[
+    ("mobile has no signal", 12),
+    ("phone has no signal", 12),
+    ("mobile shows no signal", 12),
+    ("sim has no signal", 12),
+    ("no signal on my mobile", 12),
+    ("no network on my mobile", 12),
+    ("mobile signal", 8),
+    ("no network", 7),
+    ("no signal", 3),
+    ("sim not working", 7),
+    ("sim is not working", 7),
+    ("not getting network", 7),
+    ("no service on my phone", 8),
+];
+
+const MOBILE_DATA_WORDS: &[(&str, u32)] = &[
+    ("mobile internet is slow", 12),
+    ("mobile data is slow", 12),
+    ("slow mobile data", 12),
+    ("slow mobile internet", 12),
+    ("mobile data", 6),
+    ("data is slow", 8),
+    ("internet is slow", 5),
+    ("slow", 4),
+    ("keeps buffering", 4),
+];
+
 const OUTAGE_WORDS: &[(&str, u32)] = &[
     ("down", 5),
     ("not working", 5),
@@ -771,35 +863,6 @@ fn detect_company(request: &str) -> Option<String> {
     None
 }
 
-fn company_from_input(input: &str) -> Option<String> {
-    let cleaned: String = input
-        .chars()
-        .filter(|ch| ch.is_alphanumeric() || matches!(ch, ' ' | '&' | '.' | '-'))
-        .collect();
-    let trimmed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
-    if trimmed.is_empty() {
-        return None;
-    }
-    let lower = trimmed.to_lowercase();
-    let canonical = match lower.as_str() {
-        "airtel" => "Airtel",
-        "jio" | "reliance jio" => "Jio",
-        "vi" | "vodafone" | "vodafone idea" => "Vi",
-        "act" | "act fibernet" => "ACT",
-        "tata play" | "tatasky" | "tata sky" => "Tata Play",
-        "dish" | "dish tv" => "Dish TV",
-        "bsnl" => "BSNL",
-        _ => "",
-    };
-    if !canonical.is_empty() {
-        return Some(canonical.to_string());
-    }
-    let mut chars = trimmed.chars();
-    let first = chars.next()?.to_uppercase().to_string();
-    let rest = chars.as_str();
-    Some(format!("{first}{rest}").chars().take(32).collect())
-}
-
 fn prefix(company: &str) -> String {
     company
         .chars()
@@ -812,12 +875,21 @@ fn prefix(company: &str) -> String {
 fn service_for(id: ScenarioId, request: &str) -> Service {
     match id {
         ScenarioId::DthNoSignal => return Service::Dth,
-        ScenarioId::MobilePort | ScenarioId::AppLogin => return Service::Mobile,
+        ScenarioId::MobileNoSignal
+        | ScenarioId::MobileDataSlow
+        | ScenarioId::MobilePort
+        | ScenarioId::AppLogin => return Service::Mobile,
+        ScenarioId::BroadbandOutage | ScenarioId::SlowSpeed | ScenarioId::PlanChange => {
+            return Service::Broadband
+        }
         ScenarioId::GenericSupport => {
             return Service::from_request(request).unwrap_or(Service::Generic)
         }
-        ScenarioId::PlanChange | ScenarioId::SlowSpeed => {
-            return Service::from_request(request).unwrap_or(Service::Broadband)
+        ScenarioId::NewConnection => {
+            return match Service::from_request(request) {
+                Some(Service::Dth) => Service::Dth,
+                _ => Service::Broadband,
+            }
         }
         _ => {}
     }
@@ -1174,6 +1246,11 @@ fn default_route(id: ScenarioId, company: &str, service: Service) -> Vec<IvrStep
         ScenarioId::DuplicateBill => &[("root", '3'), ("billing", '3')],
         ScenarioId::ComplaintStatus => &[("root", '7'), ("complaint", '1')],
         ScenarioId::DthNoSignal => &[("root", '6')],
+        // Mobile service is the technical menu's first branch. Both mobile
+        // plans take it; their distinct outcome tools and facts separate them.
+        ScenarioId::MobileNoSignal | ScenarioId::MobileDataSlow => {
+            &[("root", '5'), ("technical", '1')]
+        }
         ScenarioId::AddressChange => &[("root", '8')],
         ScenarioId::AppLogin => &[("root", '5'), ("technical", '8')],
         // A speed complaint is a service request, not a fault repair. It takes
@@ -1489,6 +1566,162 @@ fn build_plan(
             (
                 caller,
                 vec![dth],
+                outcome,
+                losing_legs(
+                    company,
+                    &[("care", "General care", 600), ("store", "Store", 300)],
+                ),
+            )
+        }
+        ScenarioId::MobileNoSignal => {
+            let fix_id = format!("{prefix}-NET-6221");
+            let signal_result = "no service on the mobile network".to_string();
+            let fix =
+                "refreshed the network registration and re-seated the SIM profile".to_string();
+            let facts = facts(
+                company,
+                Service::Mobile,
+                status,
+                &[
+                    ("issue", "the mobile shows no signal".into()),
+                    ("signal_result", signal_result.clone()),
+                    ("levels", "0 bars".into()),
+                    (
+                        "diagnosis",
+                        "the SIM is not registered on the local network".into(),
+                    ),
+                    ("fix", fix.clone()),
+                    ("fix_id", fix_id.clone()),
+                    ("recheck", "Signal rechecked in 15 minutes".into()),
+                ],
+            );
+            let dept = format!("{company} mobile network support");
+            let mobile = role(
+                "mobile-network",
+                "Priya",
+                &dept,
+                "priya",
+                false,
+                "a mobile network support agent",
+                "The caller's mobile has no signal. Use the registered mobile in the known facts for the account lookup and the network check even if the caller does not repeat it. Run the network check, tell the caller the signal result and the diagnosis, offer the network refresh, apply it after the caller agrees, and give the exact fix reference. Stay on the mobile network: do not describe home equipment or another service.",
+                &format!("Hello, this is Priya from {company} mobile network support. I'm an AI assistant. Can I have the registered mobile number?"),
+                vec![
+                    mobile_tool("lookup_account", &["check", "look", "account"]),
+                    tool(
+                        "check_network_status",
+                        vec![ToolGate::CallerTurn { min: 1 }],
+                        &[],
+                        &["network", "signal", "check"],
+                    ),
+                    tool(
+                        "refresh_network_profile",
+                        vec![after("check_network_status"), ToolGate::Agreement],
+                        &[("fix", fix.clone())],
+                        &["refresh", "fix", "apply", "proceed"],
+                    ),
+                ],
+                facts.clone(),
+                &[("fix_id", "refresh_network_profile")],
+                None,
+                0,
+            );
+            let mut outcome = outcome(
+                "NETWORK FIX",
+                "refresh_network_profile",
+                "fix_id",
+                "refresh_network_profile",
+                &["signal_result", "fix"],
+                "Signal rechecked in 15 minutes",
+            );
+            outcome.required_tools = vec!["refresh_network_profile".into()];
+            let caller = caller_brief(
+                request,
+                company,
+                "get the mobile signal restored, the network check result, and the fix reference."
+                    .into(),
+                &facts,
+                vec![check("network", &fix_id)],
+            );
+            (
+                caller,
+                vec![mobile],
+                outcome,
+                losing_legs(
+                    company,
+                    &[("care", "General care", 600), ("store", "Store", 300)],
+                ),
+            )
+        }
+        ScenarioId::MobileDataSlow => {
+            let fix_id = format!("{prefix}-DATA-5140");
+            let data_speed_result = "11 Mbps on 4G".to_string();
+            let fix = "moved the data session to 4G+ and refreshed the data profile".to_string();
+            let facts = facts(
+                company,
+                Service::Mobile,
+                status,
+                &[
+                    ("issue", "the mobile data is slow".into()),
+                    ("data_speed_result", data_speed_result.clone()),
+                    ("plan_data", "2 GB/day".into()),
+                    (
+                        "diagnosis",
+                        "the data session stayed on 3G after a network change".into(),
+                    ),
+                    ("fix", fix.clone()),
+                    ("fix_id", fix_id.clone()),
+                    ("recheck", "Data speed rechecked in 24 hours".into()),
+                ],
+            );
+            let dept = format!("{company} mobile data support");
+            let mobile = role(
+                "mobile-data",
+                "Priya",
+                &dept,
+                "priya",
+                false,
+                "a mobile data support agent",
+                "The caller says the mobile data is slow. Use the registered mobile in the known facts for the account lookup and the data speed test even if the caller does not repeat it. Run the data speed test, tell the caller the measured data speed and the diagnosis, offer the data fix, apply it after the caller agrees, and give the exact fix reference. Stay on the mobile data service: do not describe home equipment or another service.",
+                &format!("Hello, this is Priya from {company} mobile data support. I'm an AI assistant. Can I have the registered mobile number?"),
+                vec![
+                    mobile_tool("lookup_account", &["check", "look", "account"]),
+                    tool(
+                        "run_data_speed_test",
+                        vec![ToolGate::CallerTurn { min: 1 }],
+                        &[],
+                        &["data", "speed", "test", "check"],
+                    ),
+                    tool(
+                        "apply_data_fix",
+                        vec![after("run_data_speed_test"), ToolGate::Agreement],
+                        &[("fix", fix.clone())],
+                        &["fix", "apply", "change", "proceed"],
+                    ),
+                ],
+                facts.clone(),
+                &[("fix_id", "apply_data_fix")],
+                None,
+                0,
+            );
+            let mut outcome = outcome(
+                "DATA FIX",
+                "apply_data_fix",
+                "fix_id",
+                "apply_data_fix",
+                &["data_speed_result", "fix"],
+                "Data speed rechecked in 24 hours",
+            );
+            outcome.required_tools = vec!["apply_data_fix".into()];
+            let caller = caller_brief(
+                request,
+                company,
+                "get the slow mobile data diagnosed, the data speed result, the fix applied, and the fix reference.".into(),
+                &facts,
+                vec![check("data", &fix_id)],
+            );
+            (
+                caller,
+                vec![mobile],
                 outcome,
                 losing_legs(
                     company,
@@ -2454,6 +2687,8 @@ fn outcome_detail_label(id: &ScenarioId) -> String {
         ScenarioId::AppLogin => "reset status".into(),
         ScenarioId::CancelBroadband => "final bill date".into(),
         ScenarioId::SlowSpeed => "speed result".into(),
+        ScenarioId::MobileNoSignal => "signal result".into(),
+        ScenarioId::MobileDataSlow => "data speed result".into(),
         ScenarioId::GenericSupport => "next step".into(),
         _ => "visit window".into(),
     }
@@ -3188,6 +3423,241 @@ mod tests {
                         .iter()
                         .any(|leg| leg.tools.iter().any(|tool| tool.name == *name)),
                     "{} requires {} but no role owns it",
+                    id.as_str(),
+                    name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_mobile_no_signal_request_gets_a_mobile_network_fix_not_dth_or_wifi() {
+        let plan = route("My mobile has no signal.");
+        assert_eq!(plan.id, ScenarioId::MobileNoSignal);
+        assert_eq!(plan.company, "Airtel");
+        assert_eq!(
+            plan.route.iter().map(|step| step.digit).collect::<String>(),
+            "51"
+        );
+        assert_eq!(plan.department(), "Airtel mobile network support");
+        assert_eq!(plan.outcome.label, "NETWORK FIX");
+        assert_eq!(plan.outcome.reference_key, "fix_id");
+        let tools = plan
+            .legs
+            .iter()
+            .flat_map(|leg| leg.tools.iter())
+            .map(|tool| tool.name.as_str())
+            .collect::<Vec<_>>();
+        assert!(tools.contains(&"check_network_status"));
+        assert!(tools.contains(&"refresh_network_profile"));
+        assert!(!tools.contains(&"create_complaint"));
+        assert!(!tools.contains(&"book_visit"));
+        assert!(!tools.contains(&"run_speed_test"));
+        for (key, value) in &plan.legs[0].facts {
+            let lower = value.to_lowercase();
+            assert!(
+                !lower.contains("dth")
+                    && !lower.contains("set-top")
+                    && !lower.contains("wifi")
+                    && !lower.contains("wi-fi")
+                    && !lower.contains("router"),
+                "{key} invents home equipment: {value}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_mobile_slow_request_gets_a_mobile_data_fix_not_the_wifi_speed_plan() {
+        let plan = route("My mobile internet is slow.");
+        assert_eq!(plan.id, ScenarioId::MobileDataSlow);
+        assert_eq!(plan.company, "Airtel");
+        assert_eq!(
+            plan.route.iter().map(|step| step.digit).collect::<String>(),
+            "51"
+        );
+        assert_eq!(plan.department(), "Airtel mobile data support");
+        assert_eq!(plan.outcome.label, "DATA FIX");
+        assert_eq!(plan.outcome.reference_key, "fix_id");
+        assert_eq!(plan.legs[0].facts["plan"], "Airtel prepaid 2 GB/day");
+        let tools = plan
+            .legs
+            .iter()
+            .flat_map(|leg| leg.tools.iter())
+            .map(|tool| tool.name.as_str())
+            .collect::<Vec<_>>();
+        assert!(tools.contains(&"run_data_speed_test"));
+        assert!(tools.contains(&"apply_data_fix"));
+        assert!(!tools.contains(&"run_speed_test"));
+        assert!(!tools.contains(&"apply_speed_fix"));
+        assert!(!tools.contains(&"create_complaint"));
+        assert!(!tools.contains(&"book_visit"));
+        for (key, value) in &plan.legs[0].facts {
+            let lower = value.to_lowercase();
+            assert!(
+                !lower.contains("dth")
+                    && !lower.contains("set-top")
+                    && !lower.contains("wifi")
+                    && !lower.contains("wi-fi")
+                    && !lower.contains("router")
+                    && !lower.contains("2.4 ghz"),
+                "{key} invents a broadband fact: {value}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_five_named_requests_get_distinct_plans_and_answers() {
+        let plans = [
+            route("Cancel my subscription from airtel"),
+            route("My wifi isn't working please help"),
+            route("My wifi is slow please fix"),
+            route("My mobile has no signal."),
+            route("My mobile internet is slow."),
+        ];
+        let ids = plans
+            .iter()
+            .map(|plan| plan.id.as_str())
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(ids.len(), 5);
+        let labels = plans
+            .iter()
+            .map(|plan| plan.outcome.label.as_str())
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(labels.len(), 5, "{labels:?}");
+        let departments = plans
+            .iter()
+            .map(|plan| plan.department().to_string())
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(departments.len(), 5, "{departments:?}");
+        let greetings = plans
+            .iter()
+            .map(|plan| plan.legs[0].greeting.clone())
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(greetings.len(), 5, "{greetings:?}");
+        let tools = plans
+            .iter()
+            .map(|plan| {
+                plan.legs
+                    .iter()
+                    .flat_map(|leg| leg.tools.iter().map(|tool| tool.name.clone()))
+                    .collect::<std::collections::BTreeSet<_>>()
+            })
+            .collect::<Vec<_>>();
+        for (index, first) in tools.iter().enumerate() {
+            for second in tools.iter().skip(index + 1) {
+                assert_ne!(first, second);
+            }
+        }
+    }
+
+    #[test]
+    fn a_mobile_model_draft_cannot_become_dth_or_another_company() {
+        let draft = PlanDraft {
+            company: "Jio".into(),
+            service: "dth".into(),
+            intent: "dth_no_signal".into(),
+            confidence: 0.95,
+            reason: "the model guessed a DTH request".into(),
+            unclear: false,
+            route: vec![DraftRouteStep {
+                menu: "root".into(),
+                digit: "6".into(),
+            }],
+        };
+        let plan = plan_from_draft("My mobile has no signal.", &draft);
+        assert_eq!(plan.id, ScenarioId::MobileNoSignal);
+        assert_eq!(plan.company, "Airtel");
+        assert_eq!(plan.legs[0].facts["service"], "mobile");
+        assert_eq!(plan.legs[0].department, "Airtel mobile network support");
+        assert_eq!(plan.route[0].digit, '5');
+        assert_eq!(plan.route[1].digit, '1');
+    }
+
+    #[test]
+    fn a_mobile_slow_model_draft_cannot_become_the_wifi_speed_plan() {
+        let draft = PlanDraft {
+            company: "Airtel".into(),
+            service: "broadband".into(),
+            intent: "slow_speed".into(),
+            confidence: 0.95,
+            reason: "the model guessed a broadband speed request".into(),
+            unclear: false,
+            route: vec![],
+        };
+        let plan = plan_from_draft("My mobile internet is slow.", &draft);
+        assert_eq!(plan.id, ScenarioId::MobileDataSlow);
+        assert_eq!(plan.legs[0].facts["service"], "mobile");
+        assert_eq!(plan.legs[0].department, "Airtel mobile data support");
+        assert_eq!(plan.outcome.label, "DATA FIX");
+    }
+
+    #[test]
+    fn an_unknown_mobile_request_gets_generic_care_not_a_wrong_plan() {
+        let plan = route("My mobile is doing something strange.");
+        assert_eq!(plan.id, ScenarioId::GenericSupport);
+        assert_eq!(plan.legs[0].facts["service"], "mobile");
+        assert_eq!(plan.outcome.label, "CASE");
+        assert!(!plan
+            .legs
+            .iter()
+            .flat_map(|leg| leg.tools.iter())
+            .any(|tool| matches!(
+                tool.name.as_str(),
+                "create_complaint"
+                    | "book_visit"
+                    | "cancel_service"
+                    | "run_speed_test"
+                    | "refresh_network_profile"
+            )));
+    }
+
+    #[test]
+    fn a_mobile_plan_change_is_not_silently_built_as_broadband() {
+        let plan = route("I want to upgrade my mobile plan.");
+        assert_eq!(plan.id, ScenarioId::GenericSupport);
+        assert_eq!(plan.legs[0].facts["service"], "mobile");
+        assert_eq!(plan.outcome.label, "CASE");
+        assert!(!plan.legs[0].facts["plan"].contains("Mbps"));
+    }
+
+    #[test]
+    fn a_dth_request_still_gets_the_dth_plan() {
+        let plan = route("My DTH set-top box shows no signal and the TV is blank.");
+        assert_eq!(plan.id, ScenarioId::DthNoSignal);
+        assert_eq!(plan.legs[0].department, "Airtel DTH support");
+        assert_eq!(plan.outcome.label, "COMPLAINT");
+    }
+
+    #[test]
+    fn a_dth_outage_word_does_not_beat_the_dth_service() {
+        let plan = route("My DTH is not working.");
+        assert_eq!(plan.id, ScenarioId::DthNoSignal);
+        assert_eq!(plan.legs[0].department, "Airtel DTH support");
+    }
+
+    #[test]
+    fn every_required_tool_produces_an_outcome_key() {
+        for id in ScenarioId::ALL {
+            let plan = build_plan(
+                id,
+                "Airtel",
+                service_for(id, "broadband"),
+                "test",
+                &[],
+                None,
+                None,
+            );
+            for name in &plan.outcome.required_tools {
+                let produces_reference = plan.outcome.reference_tool == *name;
+                let produces_detail = plan.outcome.detail_tool.as_deref() == Some(name.as_str());
+                let produces_extra = plan
+                    .outcome
+                    .additional_references
+                    .iter()
+                    .any(|reference| reference.tool == *name);
+                assert!(
+                    produces_reference || produces_detail || produces_extra,
+                    "{} requires {} but that tool has no outcome key",
                     id.as_str(),
                     name
                 );

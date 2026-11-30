@@ -5,7 +5,8 @@
 //! reaches into either agent; it drives the line's privileged observer API.
 //!
 //! Pick the scenario with `E2E_SCENARIO` (broadband, cancel, new, billing,
-//! status, visit, dth, address, upgrade, generic, jio). The default is the
+//! status, visit, dth, address, upgrade, generic, jio, subscription,
+//! wifi_fault, wifi_slow, mobile_signal, mobile_slow). The default is the
 //! broadband outage. Set `E2E_BARGE=1` when the stack runs with `LINE_BARGE_IN=1`.
 //!
 //! Run it with the fast model on 11435, the TTS sidecar on 11500, and the
@@ -120,17 +121,19 @@ struct Scenario {
     checks: &'static [&'static str],
     tools: &'static [&'static str],
     greeting: &'static str,
-    first_answer: &'static [&'static str],
+    first_answer_any: &'static [&'static str],
+    first_answer_all: &'static [&'static str],
+    first_answer_forbidden: &'static [&'static str],
     plan_facts: &'static [&'static str],
     department: &'static str,
 }
 
 fn scenario() -> Scenario {
-    match std::env::var("E2E_SCENARIO")
-        .unwrap_or_else(|_| "broadband".into())
-        .to_lowercase()
-        .as_str()
-    {
+    scenario_for(&std::env::var("E2E_SCENARIO").unwrap_or_else(|_| "broadband".into()))
+}
+
+fn scenario_for(name: &str) -> Scenario {
+    match name.to_lowercase().as_str() {
         "cancel" => Scenario {
             key: "cancel_broadband",
             request: "Please cancel my Airtel wifi. I'm moving out, and I want the cancellation reference and the final bill date.",
@@ -150,7 +153,9 @@ fn scenario() -> Scenario {
             checks: &["cancellation"],
             tools: &["cancel_service"],
             greeting: "retention",
-            first_answer: &["cancel", "account", "retention", "subscription", "mobile"],
+            first_answer_any: &["cancel", "account", "retention", "subscription", "mobile"],
+            first_answer_all: &[],
+            first_answer_forbidden: &[],
             plan_facts: &["200"],
             department: "Airtel retention",
         },
@@ -173,7 +178,9 @@ fn scenario() -> Scenario {
             checks: &["order"],
             tools: &["create_order"],
             greeting: "new connections",
-            first_answer: &["order", "install", "plan", "connection", "mobile"],
+            first_answer_any: &["order", "install", "plan", "connection", "mobile"],
+            first_answer_all: &[],
+            first_answer_forbidden: &[],
             plan_facts: &["300"],
             department: "Airtel new connections",
         },
@@ -196,7 +203,9 @@ fn scenario() -> Scenario {
             checks: &["credit"],
             tools: &["issue_credit"],
             greeting: "billing",
-            first_answer: &["charge", "credit", "bill", "450", "dispute", "mobile"],
+            first_answer_any: &["charge", "credit", "bill", "450", "dispute", "mobile"],
+            first_answer_all: &[],
+            first_answer_forbidden: &[],
             plan_facts: &["200", "450"],
             department: "Airtel billing",
         },
@@ -219,7 +228,9 @@ fn scenario() -> Scenario {
             checks: &["complaint"],
             tools: &["check_complaint"],
             greeting: "complaint",
-            first_answer: &["complaint", "status", "resolved", "cmp", "mobile"],
+            first_answer_any: &["complaint", "status", "resolved", "cmp", "mobile"],
+            first_answer_all: &[],
+            first_answer_forbidden: &[],
             plan_facts: &["200"],
             department: "Airtel complaint desk",
         },
@@ -240,9 +251,13 @@ fn scenario() -> Scenario {
             digits: &["5", "2"],
             roles: &["technical-visit"],
             checks: &["visit"],
-            tools: &["book_visit"],
+            tools: &["run_line_test", "book_visit"],
             greeting: "technical",
-            first_answer: &["visit", "engineer", "line", "slow", "test", "speed", "mobile"],
+            first_answer_any: &[
+                "visit", "engineer", "line", "slow", "test", "speed", "mobile",
+            ],
+            first_answer_all: &[],
+            first_answer_forbidden: &[],
             plan_facts: &["200"],
             department: "Airtel broadband technical",
         },
@@ -265,9 +280,67 @@ fn scenario() -> Scenario {
             checks: &["complaint"],
             tools: &["create_complaint", "book_visit"],
             greeting: "dth",
-            first_answer: &["signal", "complaint", "visit", "dish", "set", "mobile"],
+            first_answer_any: &["signal", "complaint", "visit", "dish", "set", "mobile"],
+            first_answer_all: &[],
+            first_answer_forbidden: &[],
             plan_facts: &[],
             department: "Airtel DTH support",
+        },
+        "mobile_signal" => Scenario {
+            key: "mobile_no_signal",
+            request: "My mobile has no signal.",
+            company: "Airtel",
+            label: "NETWORK FIX",
+            reference: "AIRTEL-NET-6221",
+            extra_label: "",
+            extra_reference: "",
+            detail: "no service on the mobile network, refreshed the network registration and re-seated the SIM profile",
+            follow_up: "Signal rechecked in 15 minutes",
+            transfers: 0,
+            wait: 0,
+            holds: &[],
+            speakers: &["agent", "priya"],
+            digits: &["5", "1"],
+            roles: &["mobile-network"],
+            checks: &["network"],
+            tools: &["check_network_status", "refresh_network_profile"],
+            greeting: "mobile network support",
+            first_answer_any: &[],
+            first_answer_all: &["signal"],
+            first_answer_forbidden: &[
+                "dth", "set-top", "tv", "wi-fi", "wifi", "router", "broadband", "2.4 ghz",
+                "channel", "data", "speed",
+            ],
+            plan_facts: &[],
+            department: "Airtel mobile network support",
+        },
+        "mobile_slow" => Scenario {
+            key: "mobile_data_slow",
+            request: "My mobile internet is slow.",
+            company: "Airtel",
+            label: "DATA FIX",
+            reference: "AIRTEL-DATA-5140",
+            extra_label: "",
+            extra_reference: "",
+            detail: "11 Mbps on 4G, moved the data session to 4G+ and refreshed the data profile",
+            follow_up: "Data speed rechecked in 24 hours",
+            transfers: 0,
+            wait: 0,
+            holds: &[],
+            speakers: &["agent", "priya"],
+            digits: &["5", "1"],
+            roles: &["mobile-data"],
+            checks: &["data"],
+            tools: &["run_data_speed_test", "apply_data_fix"],
+            greeting: "mobile data support",
+            first_answer_any: &[],
+            first_answer_all: &["data", "speed"],
+            first_answer_forbidden: &[
+                "dth", "set-top", "tv", "wi-fi", "wifi", "router", "broadband", "2.4 ghz",
+                "channel",
+            ],
+            plan_facts: &[],
+            department: "Airtel mobile data support",
         },
         "address" => Scenario {
             key: "address_change",
@@ -288,7 +361,9 @@ fn scenario() -> Scenario {
             checks: &["address"],
             tools: &["update_address"],
             greeting: "account changes",
-            first_answer: &["address", "update", "whitefield", "account", "mobile"],
+            first_answer_any: &["address", "update", "whitefield", "account", "mobile"],
+            first_answer_all: &[],
+            first_answer_forbidden: &[],
             plan_facts: &["200"],
             department: "Airtel account changes",
         },
@@ -311,7 +386,9 @@ fn scenario() -> Scenario {
             checks: &["plan"],
             tools: &["change_plan"],
             greeting: "plan changes",
-            first_answer: &["plan", "change", "upgrade", "speed", "mobile"],
+            first_answer_any: &["plan", "change", "upgrade", "speed", "mobile"],
+            first_answer_all: &[],
+            first_answer_forbidden: &[],
             plan_facts: &["200", "300"],
             department: "Airtel plan changes",
         },
@@ -334,7 +411,9 @@ fn scenario() -> Scenario {
             checks: &["case"],
             tools: &["open_case"],
             greeting: "customer care",
-            first_answer: &["case", "specialist", "vpn", "help", "service", "mobile"],
+            first_answer_any: &["case", "specialist", "vpn", "help", "service", "mobile"],
+            first_answer_all: &[],
+            first_answer_forbidden: &[],
             plan_facts: &[],
             department: "Airtel customer care",
         },
@@ -357,7 +436,11 @@ fn scenario() -> Scenario {
             checks: &["cancellation"],
             tools: &["cancel_service"],
             greeting: "retention",
-            first_answer: &["cancel", "account", "retention", "subscription", "mobile"],
+            first_answer_any: &[],
+            first_answer_all: &["verify", "account"],
+            first_answer_forbidden: &[
+                "transferred", "2.4 ghz", "set-top", "signal", "speed", "broadband", "data",
+            ],
             plan_facts: &["200"],
             department: "Airtel retention",
         },
@@ -378,11 +461,12 @@ fn scenario() -> Scenario {
             digits: &["5", "2"],
             roles: &["front-office", "technical"],
             checks: &["complaint"],
-            tools: &["create_complaint", "book_visit"],
+            tools: &["run_line_test", "create_complaint", "book_visit"],
             greeting: "front office",
-            first_answer: &[
-                "line", "test", "router", "wifi", "visit", "complaint", "broadband", "fault",
-                "mobile",
+            first_answer_any: &[],
+            first_answer_all: &["broadband"],
+            first_answer_forbidden: &[
+                "2.4 ghz", "set-top", "cancel", "verify", "speed", "data",
             ],
             plan_facts: &["200"],
             department: "Airtel broadband technical",
@@ -406,7 +490,12 @@ fn scenario() -> Scenario {
             checks: &["fix"],
             tools: &["run_speed_test", "apply_speed_fix"],
             greeting: "speed support",
-            first_answer: &["speed", "test", "wifi", "slow", "mobile"],
+            first_answer_any: &[],
+            first_answer_all: &["speed"],
+            first_answer_forbidden: &[
+                "transferred", "verify", "set-top", "dth", "cancel", "data", "mobile",
+                "broadband",
+            ],
             plan_facts: &["200", "42"],
             department: "Airtel broadband speed support",
         },
@@ -429,9 +518,11 @@ fn scenario() -> Scenario {
             checks: &["complaint", "credit"],
             tools: &["create_complaint", "book_visit", "issue_credit"],
             greeting: "front office",
-            first_answer: &[
+            first_answer_any: &[
                 "line", "test", "router", "credit", "complaint", "broadband", "fault", "mobile",
             ],
+            first_answer_all: &[],
+            first_answer_forbidden: &[],
             plan_facts: &["200"],
             department: "Jio billing and retention",
         },
@@ -454,9 +545,11 @@ fn scenario() -> Scenario {
             checks: &["complaint", "credit"],
             tools: &["create_complaint", "book_visit", "issue_credit"],
             greeting: "front office",
-            first_answer: &[
+            first_answer_any: &[
                 "line", "test", "router", "credit", "complaint", "broadband", "fault", "mobile",
             ],
+            first_answer_all: &[],
+            first_answer_forbidden: &[],
             plan_facts: &["200"],
             department: "Airtel billing and retention",
         },
@@ -672,15 +765,34 @@ async fn the_two_agents_reach_resolution_through_the_line() {
         scenario.greeting,
         care_answers[0]
     );
-    assert!(
-        scenario
-            .first_answer
-            .iter()
-            .any(|marker| care_answers[1].contains(marker)),
-        "the first substantive care answer does not name the {} plan: {}",
-        scenario.key,
-        care_answers[1]
-    );
+    let first_substantive = &care_answers[1];
+    if !scenario.first_answer_any.is_empty() {
+        assert!(
+            scenario
+                .first_answer_any
+                .iter()
+                .any(|marker| first_substantive.contains(marker)),
+            "the first substantive care answer does not name the {} plan: {}",
+            scenario.key,
+            first_substantive
+        );
+    }
+    for marker in scenario.first_answer_all {
+        assert!(
+            first_substantive.contains(marker),
+            "the first substantive care answer for {} is missing {marker:?}: {}",
+            scenario.key,
+            first_substantive
+        );
+    }
+    for marker in scenario.first_answer_forbidden {
+        assert!(
+            !first_substantive.contains(marker),
+            "the first substantive care answer for {} carries another plan's {marker:?}: {}",
+            scenario.key,
+            first_substantive
+        );
+    }
     let all_text = speech
         .iter()
         .map(|event| event["text"].as_str().unwrap_or_default())
@@ -937,8 +1049,6 @@ const NUMBER_WORDS: &[&str] = &[
     "crore",
 ];
 
-const LARGE_NUMBER_WORDS: &[&str] = &["hundred", "thousand", "lakh", "lakhs", "million", "crore"];
-
 fn spelled_before(text: &str) -> Option<String> {
     let mut words: Vec<&str> = text
         .split(|ch: char| !ch.is_ascii_alphabetic())
@@ -953,13 +1063,10 @@ fn spelled_before(text: &str) -> Option<String> {
         }
     }
     number_words.reverse();
-    let large = number_words
-        .iter()
-        .any(|word| LARGE_NUMBER_WORDS.contains(word));
-    if number_words.len() >= 2 || large {
-        Some(number_words.join(" "))
-    } else {
+    if number_words.is_empty() {
         None
+    } else {
+        Some(number_words.join(" "))
     }
 }
 
@@ -987,6 +1094,16 @@ fn spoken_amounts(text: &str) -> Vec<String> {
             let after = after.strip_prefix('.').unwrap_or(after);
             if let Some(amount) = number_at(after) {
                 amounts.push(amount);
+            } else {
+                let rest = after.trim_start_matches(|ch: char| !ch.is_ascii_alphabetic());
+                if let Some(word) = rest
+                    .split(|ch: char| !ch.is_ascii_alphabetic())
+                    .find(|word| !word.is_empty())
+                {
+                    if NUMBER_WORDS.contains(&word) {
+                        amounts.push(word.to_string());
+                    }
+                }
             }
         }
     }
@@ -1012,6 +1129,44 @@ fn spoken_amounts(text: &str) -> Vec<String> {
 }
 
 #[test]
+fn the_named_rows_require_pairwise_distinct_first_answers() {
+    let rows = [
+        "subscription",
+        "wifi_fault",
+        "wifi_slow",
+        "mobile_signal",
+        "mobile_slow",
+    ]
+    .map(scenario_for);
+    for (index, row) in rows.iter().enumerate() {
+        assert!(
+            !row.first_answer_all.is_empty(),
+            "{} has no required first-answer markers",
+            row.key
+        );
+        for (other_index, other) in rows.iter().enumerate() {
+            if index == other_index {
+                continue;
+            }
+            let answer = other.first_answer_all.join(" ");
+            let passes = row
+                .first_answer_all
+                .iter()
+                .all(|marker| answer.contains(marker))
+                && !row
+                    .first_answer_forbidden
+                    .iter()
+                    .any(|marker| answer.contains(marker));
+            assert!(
+                !passes,
+                "{}'s proof-of-plan answer {:?} would pass {}'s gate",
+                other.key, answer, row.key
+            );
+        }
+    }
+}
+
+#[test]
 fn the_amount_scanner_catches_rs_and_spelled_amounts() {
     assert_eq!(spoken_amounts("Rs 1300 is the credit."), vec!["1300"]);
     assert_eq!(spoken_amounts("Amount: ₹1,300."), vec!["1300"]);
@@ -1023,4 +1178,6 @@ fn the_amount_scanner_catches_rs_and_spelled_amounts() {
     assert!(spoken_amounts("The bill is three hundred rupees.")
         .iter()
         .any(|amount| amount == "three hundred"));
+    assert_eq!(spoken_amounts("The credit is fifty rupees."), vec!["fifty"]);
+    assert_eq!(spoken_amounts("A credit of Rs fifty."), vec!["fifty"]);
 }

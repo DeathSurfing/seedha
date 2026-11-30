@@ -21,6 +21,9 @@ services:
     command: ["/usr/local/bin/seedha-line"]
     ports:
       - "8080:8080"
+    # The caller and care join the line's session at startup. Restarting only
+    # this service leaves them on the old session; recreate line, caller, and
+    # care together (the default one-command compose does).
     environment:
       OBSERVER_TOKEN: "${OBSERVER_TOKEN:-}"
       DEMO_HOLD_SCALE: "${DEMO_HOLD_SCALE:-}"

@@ -72,6 +72,40 @@ pub fn tool_registry() -> Vec<ToolDefinition> {
             &["phone"],
         ),
         tool(
+            "check_network_status",
+            "Check the mobile network status for the customer's number. Returns the signal result and a short diagnosis.",
+            json!({
+                "phone": {"type": "string", "description": "The registered mobile from the known facts"}
+            }),
+            &["phone"],
+        ),
+        tool(
+            "refresh_network_profile",
+            "Refresh the mobile network registration after the caller agrees. Returns the exact fix reference, the applied fix, and the recheck time. It never opens a complaint or a visit.",
+            json!({
+                "phone": {"type": "string", "description": "The registered mobile from the known facts"},
+                "fix": {"type": "string", "description": "The network fix the caller accepted"}
+            }),
+            &["phone", "fix"],
+        ),
+        tool(
+            "run_data_speed_test",
+            "Run a speed test on the customer's mobile data. Returns the measured data speed, the plan data, and a short diagnosis.",
+            json!({
+                "phone": {"type": "string", "description": "The registered mobile from the known facts"}
+            }),
+            &["phone"],
+        ),
+        tool(
+            "apply_data_fix",
+            "Apply the mobile data fix the caller accepted. Returns the exact fix reference, the fix, and the recheck time. It never opens a complaint or a visit.",
+            json!({
+                "phone": {"type": "string", "description": "The registered mobile from the known facts"},
+                "fix": {"type": "string", "description": "The data fix the caller accepted"}
+            }),
+            &["phone", "fix"],
+        ),
+        tool(
             "apply_speed_fix",
             "Apply the speed-specific fix the caller accepted. Returns the exact fix reference, the fix, and the recheck time. It never creates a complaint or a visit.",
             json!({
@@ -251,6 +285,48 @@ impl DemoTools {
                     "plan_speed": self.fact_or("plan_speed", &self.fact("plan")),
                     "speed_result": self.fact("speed_result"),
                     "diagnosis": self.fact("diagnosis"),
+                }))
+            }
+            "check_network_status" => {
+                self.require_phone(&args)?;
+                Ok(json!({
+                    "phone": self.fact("registered_mobile"),
+                    "signal_result": self.fact("signal_result"),
+                    "levels": self.fact_or("levels", "0 bars"),
+                    "diagnosis": self.fact("diagnosis"),
+                    "status": "checked",
+                }))
+            }
+            "refresh_network_profile" => {
+                self.require_phone(&args)?;
+                required_str(&args, "fix")?;
+                Ok(json!({
+                    "fix_id": self.required_fact("fix_id")?,
+                    "signal_result": self.fact("signal_result"),
+                    "fix": self.fact("fix"),
+                    "status": "applied",
+                    "recheck": self.fact_or("recheck", "Signal rechecked in 15 minutes"),
+                }))
+            }
+            "run_data_speed_test" => {
+                self.require_phone(&args)?;
+                Ok(json!({
+                    "phone": self.fact("registered_mobile"),
+                    "data_speed_result": self.fact("data_speed_result"),
+                    "plan_data": self.fact_or("plan_data", &self.fact("plan")),
+                    "diagnosis": self.fact("diagnosis"),
+                }))
+            }
+            "apply_data_fix" => {
+                self.require_phone(&args)?;
+                required_str(&args, "fix")?;
+                Ok(json!({
+                    "fix_id": self.required_fact("fix_id")?,
+                    "data_speed_result": self.fact("data_speed_result"),
+                    "plan_data": self.fact_or("plan_data", &self.fact("plan")),
+                    "fix": self.fact("fix"),
+                    "status": "applied",
+                    "recheck": self.fact_or("recheck", "Data speed rechecked in 24 hours"),
                 }))
             }
             "apply_speed_fix" => {
@@ -488,6 +564,10 @@ mod tests {
             "lookup_account",
             "run_line_test",
             "run_speed_test",
+            "check_network_status",
+            "refresh_network_profile",
+            "run_data_speed_test",
+            "apply_data_fix",
             "apply_speed_fix",
             "create_complaint",
             "book_visit",
@@ -651,6 +731,70 @@ mod tests {
             .expect("order");
         assert_eq!(order["order_id"], "ORDER-5521");
         assert_eq!(order["status"], "in progress");
+    }
+
+    #[test]
+    fn the_mobile_tools_return_their_plan_references() {
+        let signal = tools(&[
+            ("registered_mobile", "98123 45678"),
+            ("signal_result", "no service on the mobile network"),
+            (
+                "diagnosis",
+                "the SIM is not registered on the local network",
+            ),
+            (
+                "fix",
+                "refreshed the network registration and re-seated the SIM profile",
+            ),
+            ("fix_id", "AIRTEL-NET-6221"),
+        ]);
+        let check = signal
+            .call("check_network_status", json!({"phone": "98123 45678"}))
+            .expect("network check");
+        assert_eq!(check["signal_result"], "no service on the mobile network");
+        assert_eq!(
+            check["diagnosis"],
+            "the SIM is not registered on the local network"
+        );
+        let fix = signal
+            .call(
+                "refresh_network_profile",
+                json!({"phone": "98123 45678", "fix": "refresh the network registration"}),
+            )
+            .expect("network fix");
+        assert_eq!(fix["fix_id"], "AIRTEL-NET-6221");
+        assert_eq!(fix["status"], "applied");
+        assert!(fix.get("complaint_id").is_none());
+        assert!(fix.get("visit_id").is_none());
+
+        let data = tools(&[
+            ("registered_mobile", "98123 45678"),
+            ("data_speed_result", "11 Mbps on 4G"),
+            ("plan_data", "2 GB/day"),
+            (
+                "diagnosis",
+                "the data session stayed on 3G after a network change",
+            ),
+            (
+                "fix",
+                "moved the data session to 4G+ and refreshed the data profile",
+            ),
+            ("fix_id", "AIRTEL-DATA-5140"),
+        ]);
+        let test = data
+            .call("run_data_speed_test", json!({"phone": "98123 45678"}))
+            .expect("data speed");
+        assert_eq!(test["data_speed_result"], "11 Mbps on 4G");
+        assert_eq!(test["plan_data"], "2 GB/day");
+        let fix = data
+            .call(
+                "apply_data_fix",
+                json!({"phone": "98123 45678", "fix": "move the data session to 4G+"}),
+            )
+            .expect("data fix");
+        assert_eq!(fix["fix_id"], "AIRTEL-DATA-5140");
+        assert_eq!(fix["status"], "applied");
+        assert!(fix.get("complaint_id").is_none());
     }
 
     #[test]

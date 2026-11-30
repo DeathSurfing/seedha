@@ -136,6 +136,46 @@ fn spelled_amounts(text: &str) -> Vec<String> {
     found
 }
 
+/// A single number word before "rupees" or after Rs/INR is an amount even
+/// though the run is short: "the bill is fifty rupees" must not pass the
+/// invented-specifics guard.
+fn single_spelled_amounts(text: &str) -> Vec<String> {
+    let lower = text.to_lowercase();
+    let mut found = Vec::new();
+    for (index, _) in lower.match_indices("rupees") {
+        let words: Vec<&str> = lower[..index]
+            .split(|ch: char| !ch.is_ascii_alphabetic())
+            .filter(|word| !word.is_empty())
+            .collect();
+        if let Some(word) = words.last() {
+            if NUMBER_WORDS.contains(word) && !LARGE_NUMBER_WORDS.contains(word) {
+                found.push((*word).to_string());
+            }
+        }
+    }
+    for marker in ["rs", "inr"] {
+        for (index, _) in lower.match_indices(marker) {
+            let before = lower[..index].chars().next_back();
+            let after = lower[index + marker.len()..].chars().next();
+            if before.is_some_and(char::is_alphanumeric) || after.is_some_and(char::is_alphanumeric)
+            {
+                continue;
+            }
+            let rest = lower[index + marker.len()..]
+                .trim_start_matches(|ch: char| !ch.is_ascii_alphabetic());
+            if let Some(word) = rest
+                .split(|ch: char| !ch.is_ascii_alphabetic())
+                .find(|word| !word.is_empty())
+            {
+                if NUMBER_WORDS.contains(&word) && !LARGE_NUMBER_WORDS.contains(&word) {
+                    found.push(word.to_string());
+                }
+            }
+        }
+    }
+    found
+}
+
 /// An amount or a plan speed is a fact, not something the caller may improvise.
 /// The request, the customer facts, and what the far end actually said are the
 /// only sources; a number that appears in none of them is rejected.
@@ -192,6 +232,11 @@ fn invented_specifics_guard(
         }
     }
     for run in spelled_amounts(text) {
+        if !allowed.contains(&run) {
+            return Err(format!("invented amount: {run}"));
+        }
+    }
+    for run in single_spelled_amounts(text) {
         if !allowed.contains(&run) {
             return Err(format!("invented amount: {run}"));
         }
@@ -443,6 +488,8 @@ mod tests {
             "INR 1300 is too much.",
             "The bill is one thousand three hundred rupees.",
             "The bill is three hundred rupees.",
+            "The bill is fifty rupees.",
+            "Rs fifty is too much.",
         ] {
             let error = prober_guard(text, &brief, "").expect_err(text);
             assert!(error.contains("invented amount"), "{text}: {error}");

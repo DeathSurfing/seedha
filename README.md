@@ -285,10 +285,11 @@ Docker `/api/evidence` instead.
 
 ### Verification
 
-- `cargo test --workspace` passes. The core has 177 unit tests; the line 20; the
-  caller 18; the care 29; the protocol 4; the e2e 6 independence tests and one
-  amount-scanner test, plus the ignored live call. There are 8 ignored tests:
-  seven Postgres and the live two-agent e2e.
+- `cargo test --workspace` passes. The core has 189 unit tests; the line 21; the
+  caller 18; the care 30; the protocol 4; the e2e 6 independence tests and two
+  gate tests (the amount scanner and the distinct-first-answer check), plus the
+  ignored live call. There are 8 ignored tests: seven Postgres and the live
+  two-agent e2e.
 - `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all
   -- --check` are clean.
 - The live e2e ran on the final code. The CPU path used Piper and no barge. The
@@ -303,31 +304,42 @@ Docker `/api/evidence` instead.
 
   | Scenario | Stack | Holds | Route | Outcome | Wall |
   |---|---|---|---|---|---|
-  | `cancel_broadband` (subscription) | GPU, TADA-3B | initial | 2, 1 | `CANCELLATION` / `CANCEL-7788` | 126.6 s |
-  | `cancel_broadband` | CPU, Piper | initial | 2, 1 | `CANCELLATION` / `CANCEL-7788` | 165.4 s |
-  | `cancel_broadband` | GPU, TADA-3B | initial | 2, 1 | `CANCELLATION` / `CANCEL-7788` | 112.5 s |
-  | `new_connection` | GPU, TADA-3B | initial | 1, 1 | `ORDER` / `ORDER-5521` | 125.1 s |
-  | `billing_dispute` | GPU, TADA-3B | initial | 3, 1 | `CREDIT` / `CREDIT-9911` | 117.6 s |
-  | `complaint_status` | GPU, TADA-3B | initial | 7, 1 | `STATUS` / `CMP-3391` | 105.0 s |
-  | `engineer_visit` | GPU, TADA-3B | initial | 5, 2 | `VISIT` / `VISIT-2210` | 145.7 s |
-  | `dth_no_signal` | GPU, TADA-3B | initial | 6 | `COMPLAINT` / `AIRTEL-6221` | 141.2 s |
-  | `address_change` | GPU, TADA-3B | initial | 8 | `ADDRESS` / `ADDR-3310` | 109.5 s |
-  | `plan_change` | GPU, TADA-3B | initial | 2, 2 | `PLAN CHANGE` / `CHANGE-6642` | 159.8 s |
-  | `generic_support` | GPU, TADA-3B | initial | 2 | `CASE` / `CASE-9000` | 107.0 s |
-  | `broadband_outage` (wifi fault) | GPU, TADA-3B | 30 s | 5, 2 | `COMPLAINT` / `AIRTEL-4821` + visit | 197.5 s |
-  | `slow_speed` (wifi slow) | GPU, TADA-3B | initial | 5, 8 | `SPEED FIX` / `SPEED-5140` | 140.2 s |
-  | `broadband_outage` (Airtel) | GPU, TADA-3B | 30 + 90 s, 1.0 | 5, 2 | `COMPLAINT` / `AIRTEL-4821` + `CR-3DAY-4821` | 369.4 s |
-  | `broadband_outage` (Airtel repeat) | GPU, TADA-3B | 30 + 90 s, 1.0 | 5, 2 | `COMPLAINT` / `AIRTEL-4821` + `CR-3DAY-4821` | 337.2 s |
-  | `broadband_outage` (Jio) | GPU, TADA-3B | 30 + 90 s, 1.0 | 5, 2 | `COMPLAINT` / `JIO-4821` + `CR-3DAY-4821` | 364.9 s |
-  | `broadband_outage` | GPU, TADA-3B | 30 + 90 s, 0.05 | 5, 2 | `COMPLAINT` / `AIRTEL-4821` + `CR-3DAY-4821` | 224.6 s |
+  | `cancel_broadband` (subscription) | GPU, TADA-3B | initial | 2, 1 | `CANCELLATION` / `CANCEL-7788` | 123.0 s |
+  | `broadband_outage` (wifi fault) | GPU, TADA-3B | 30 s | 5, 2 | `COMPLAINT` / `AIRTEL-4821` + visit | 191.6 s |
+  | `slow_speed` (wifi slow) | GPU, TADA-3B | initial | 5, 8 | `SPEED FIX` / `SPEED-5140` | 137.0 s |
+  | `mobile_no_signal` | GPU, TADA-3B | initial | 5, 1 | `NETWORK FIX` / `AIRTEL-NET-6221` | 132.0 s |
+  | `mobile_data_slow` | GPU, TADA-3B | initial | 5, 1 | `DATA FIX` / `AIRTEL-DATA-5140` | 147.0 s |
+  | `new_connection` | GPU, TADA-3B | initial | 1, 1 | `ORDER` / `ORDER-5521` | 185.4 s |
+  | `billing_dispute` | GPU, TADA-3B | initial | 3, 1 | `CREDIT` / `CREDIT-9911` | 119.4 s |
+  | `complaint_status` | GPU, TADA-3B | initial | 7, 1 | `STATUS` / `CMP-3391` | 108.9 s |
+  | `engineer_visit` | GPU, TADA-3B | initial | 5, 2 | `VISIT` / `VISIT-2210` | 149.1 s |
+  | `dth_no_signal` | GPU, TADA-3B | initial | 6 | `COMPLAINT` / `AIRTEL-6221` | 152.1 s |
+  | `address_change` | GPU, TADA-3B | initial | 8 | `ADDRESS` / `ADDR-3310` | 104.8 s |
+  | `plan_change` | GPU, TADA-3B | initial | 2, 2 | `PLAN CHANGE` / `CHANGE-6642` | 126.9 s |
+  | `generic_support` | GPU, TADA-3B | initial | 2 | `CASE` / `CASE-9000` | 121.4 s |
+  | `broadband_outage` (Airtel, two runs) | GPU, TADA-3B | 30 + 90 s, 1.0 | 5, 2 | `COMPLAINT` / `AIRTEL-4821` + `CR-3DAY-4821` | 344.5 / 359.8 s |
+  | `broadband_outage` (Jio) | GPU, TADA-3B | 30 + 90 s, 1.0 | 5, 2 | `COMPLAINT` / `JIO-4821` + `CR-3DAY-4821` | 360.0 s |
+  | `broadband_outage` | GPU, TADA-3B | 30 + 90 s, 0.05 | 5, 2 | `COMPLAINT` / `AIRTEL-4821` + `CR-3DAY-4821` | 253.3 s |
+  | `cancel_broadband` | CPU, Piper | initial | 2, 1 | `CANCELLATION` / `CANCEL-7788` | 176.6 s |
+  | `cancel_broadband` | GPU, TADA-3B | initial | 2, 1 | `CANCELLATION` / `CANCEL-7788` | 114.9 s |
 
   The credit rows recorded 2 transfers, 120 s of declared holds, 2 interrupts
-  (one per direction), and 2 Barge turns with `gap_ms: 500`. The wifi-fault row
-  recorded 1 transfer, 30 s, and no unasked credit. The 0.05 run is the fast
-  repeatable gate; the 1.0 runs are the real-hold evidence. Earlier 1.0 runs on
-  the same transfer code passed at 330.2 s and 340.2 s. The generic row is the
-  unseen request: `CASE` / `CASE-9000`, no loop. The plan-change row is the
-  upgrade: `PLAN CHANGE` / `CHANGE-6642`, not an order.
+  (one per direction), and 2 Barge turns with `gap_ms: 500`; the 1.0 row ran
+  twice and both runs verified `[complaint, credit]`. The wifi-fault row
+  recorded 1 transfer, 30 s, no unasked credit, and the e2e now requires
+  `run_line_test` in the row's tool list. The two mobile rows recorded 0
+  transfers and their own checks (`network`, `data`); mobile no-signal is
+  `NETWORK FIX` / `AIRTEL-NET-6221` and mobile slow is `DATA FIX` /
+  `AIRTEL-DATA-5140`, with no DTH, Wi-Fi, or broadband tool in either row. The
+  0.05 run is the fast repeatable gate; the 1.0 runs are the real-hold evidence.
+  The 1.0 times vary per live run: this round measured 344.5 s and 359.8 s, the
+  round-4 verifier measured 352.84 s and 351.82 s, and the earlier PR values
+  369.4 s and 337.2 s did not reproduce. The generic row is the unseen request:
+  `CASE` / `CASE-9000`, no loop. The plan-change row is the upgrade:
+  `PLAN CHANGE` / `CHANGE-6642`, not an order. The full 18-row matrix log and
+  its per-row JSON are in `.audit/round4-2026-11-30/matrix-18.md` and
+  `matrix-18.json` (ignored by git); the evidence files are in
+  `%TEMP%\opencode` under the `verify5-` prefix.
 - `python tools/independence_smoke.py` passes against the live Docker stack.
   It reads the current `/api/evidence`, not a stale capture, and checks the
   model source, the company, the transfer/wait consistency, the follow-up, the
@@ -360,7 +372,8 @@ default, and the line injects the observer token into the page.
 Open <http://localhost:8080> and press **Connect**. The request box drives the
 call plan through the local System 1 model. The sample is the broadband outage;
 try `cancel my wifi`, `Cancel my subscription from airtel`, `My wifi isn't
-working please help`, `My wifi is slow please fix`, `new broadband connection`,
+working please help`, `My wifi is slow please fix`, `My mobile has no signal`,
+`My mobile internet is slow`, `new broadband connection`,
 `upgrade my broadband plan`, `billing dispute about an extra charge`, `what is
 the status of my complaint`, `book an engineer`, `my DTH has no signal`, `change
 my address`, `my Jio broadband is down`, or an unseen request such as `my
@@ -368,7 +381,9 @@ corporate VPN keeps disconnecting`. The three sample requests are three plans:
 the subscription is a retention cancellation (`CANCELLATION`), the
 not-working wifi is a broadband fault with a line test, a complaint, and a
 visit (`COMPLAINT`), and the slow wifi is a speed test and a speed fix
-(`SPEED FIX`). A full broadband call takes about 5:30 to 6:10 with the real
+(`SPEED FIX`). A mobile signal fault is a mobile network fix (`NETWORK FIX`) and
+slow mobile data is a mobile data fix (`DATA FIX`); neither becomes a DTH or a
+Wi-Fi plan. A full broadband call takes about 5:30 to 6:10 with the real
 30 s and 90 s holds; the single-leg plans are shorter. The UI shows the route in the
 keypad, the cast as each role joins, and the labelled outcome with the extra
 credit reference and the follow-up in the result card. The started event
@@ -702,8 +717,9 @@ starting after the spoken message.
 - `tools/model_hillclimb.py` still scores the broadband beats; the
   multi-scenario gate is the live e2e.
 - A line-only `docker compose up -d line` still leaves the caller and care on
-  the old line session. Recreate the three services together; the default
-  one-command compose does.
+  the old line session. Recreate the three services together:
+  `docker compose up -d --force-recreate line caller care`. The default
+  one-command compose starts all three together.
 - The line log and the other side's transcript are checked; the privileged
   observer state is not part of the leak scan because the UI is allowed to see
   the request and tool telemetry.
@@ -725,7 +741,7 @@ just llama-fast                  # 4B on 11435
 just tts                         # Piper on 11500
 just system1                     # System 1 detector on 11502
 just e2e                         # live two-agent test through the line
-# The same gate for another request shape (broadband | cancel | subscription | wifi_fault | wifi_slow | new | billing | status | visit | dth | address | upgrade | generic | jio):
+# The same gate for another request shape (broadband | cancel | subscription | wifi_fault | wifi_slow | mobile_signal | mobile_slow | new | billing | status | visit | dth | address | upgrade | generic | jio):
 #   $env:E2E_SCENARIO="cancel"; cargo test -p seedha-e2e --test two_agent_e2e -- --ignored --nocapture
 # Drive an already-running Docker stack, and include the barge assertions:
 #   $env:E2E_EXTERNAL="1"; $env:E2E_BARGE="1"; $env:E2E_TIMEOUT_S="900"

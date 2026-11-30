@@ -9,7 +9,8 @@ use seedha_core::{
     scenario::{CallPlan, IvrStep},
 };
 use seedha_line_protocol::{
-    AgentRole, ConnectedKind, LineEvent, LineState, RoleBrief, Speaker, TurnContext, TurnReason,
+    AgentRole, ConnectedKind, LineEvent, LineState, ReferenceCheck, RoleBrief, Speaker,
+    TurnContext, TurnReason,
 };
 use serde_json::Value;
 use tokio::time::sleep;
@@ -2128,7 +2129,10 @@ impl Call {
             let confirms = outcome_reference
                 .as_deref()
                 .is_some_and(|reference| caller_confirms(&text, reference));
-            if outcome_done && (caller_closes(&text) || confirms) {
+            if outcome_done
+                && checks_verified(&self.plan.caller.checks, &self.verified_checks)
+                && (caller_closes(&text) || confirms)
+            {
                 self.close_after_care = true;
             }
 
@@ -2491,6 +2495,15 @@ fn caller_confirms(text: &str, reference: &str) -> bool {
     !text.contains('?') && text.to_uppercase().contains(&reference.to_uppercase())
 }
 
+/// A closing line may end the call only after every reference check the brief
+/// asks for has been verified. The caller must not close on the visit while the
+/// complaint reference is still unspoken or unverified.
+fn checks_verified(checks: &[ReferenceCheck], verified: &[String]) -> bool {
+    checks
+        .iter()
+        .all(|check| verified.iter().any(|kind| kind == &check.kind))
+}
+
 fn caller_closes(text: &str) -> bool {
     let text = text.to_lowercase();
     if text.contains('?') {
@@ -2556,7 +2569,28 @@ async fn sleep_until(deadline: Instant) {
 
 #[cfg(test)]
 mod close_tests {
-    use super::{caller_closes, caller_confirms};
+    use super::{caller_closes, caller_confirms, checks_verified};
+    use seedha_line_protocol::ReferenceCheck;
+
+    fn check(kind: &str) -> ReferenceCheck {
+        ReferenceCheck {
+            kind: kind.into(),
+            hash: 0,
+            pair_hash: None,
+        }
+    }
+
+    #[test]
+    fn a_closing_line_waits_for_every_reference_check() {
+        let checks = vec![check("complaint"), check("credit")];
+        assert!(!checks_verified(&checks, &[]));
+        assert!(!checks_verified(&checks, &["complaint".into()]));
+        assert!(checks_verified(
+            &checks,
+            &["complaint".into(), "credit".into()]
+        ));
+        assert!(checks_verified(&[], &[]));
+    }
 
     #[test]
     fn a_natural_sign_off_closes_after_the_credit() {

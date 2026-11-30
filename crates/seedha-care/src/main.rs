@@ -959,6 +959,10 @@ fn tool_needs_phone(name: &str) -> bool {
         "lookup_account"
             | "run_line_test"
             | "run_speed_test"
+            | "check_network_status"
+            | "refresh_network_profile"
+            | "run_data_speed_test"
+            | "apply_data_fix"
             | "apply_speed_fix"
             | "create_complaint"
             | "issue_credit"
@@ -1051,6 +1055,27 @@ fn summarize_for_caller(name: &str, result: &Value) -> String {
             field("plan_speed"),
             field("diagnosis")
         ),
+        "check_network_status" => format!(
+            "The network check shows {}. {}.",
+            field("signal_result"),
+            field("diagnosis")
+        ),
+        "refresh_network_profile" => format!(
+            "The network profile is refreshed: {}. The fix reference is {}.",
+            field("fix"),
+            field("fix_id")
+        ),
+        "run_data_speed_test" => format!(
+            "The data speed test shows {} against the {} plan. {}.",
+            field("data_speed_result"),
+            field("plan_data"),
+            field("diagnosis")
+        ),
+        "apply_data_fix" => format!(
+            "The data fix is applied: {}. The fix reference is {}.",
+            field("fix"),
+            field("fix_id")
+        ),
         "apply_speed_fix" => format!(
             "The fix is applied: {}. The fix reference is {}.",
             field("fix"),
@@ -1100,10 +1125,18 @@ fn summarize_args(name: &str, args: &Value) -> String {
             .to_string()
     };
     match name {
-        "lookup_account" | "run_line_test" | "run_speed_test" | "issue_credit"
-        | "cancel_service" | "create_order" | "check_complaint" | "apply_speed_fix" => {
-            text("phone")
-        }
+        "lookup_account"
+        | "run_line_test"
+        | "run_speed_test"
+        | "issue_credit"
+        | "cancel_service"
+        | "create_order"
+        | "check_complaint"
+        | "apply_speed_fix"
+        | "check_network_status"
+        | "refresh_network_profile"
+        | "run_data_speed_test"
+        | "apply_data_fix" => text("phone"),
         "create_complaint" => format!("{}, {}", text("phone"), text("issue")),
         "book_visit" => format!("{}, {}", text("date"), text("window")),
         "transfer" => text("department"),
@@ -1125,6 +1158,21 @@ fn summarize_result(name: &str, result: &Value) -> String {
             field("plan_speed"),
             field("diagnosis")
         ),
+        "check_network_status" => {
+            format!("{}, {}", field("signal_result"), field("diagnosis"))
+        }
+        "refresh_network_profile" => {
+            format!("{}, {}, {}", field("fix_id"), field("fix"), field("status"))
+        }
+        "run_data_speed_test" => format!(
+            "{}, {}, {}",
+            field("data_speed_result"),
+            field("plan_data"),
+            field("diagnosis")
+        ),
+        "apply_data_fix" => {
+            format!("{}, {}, {}", field("fix_id"), field("fix"), field("status"))
+        }
         "apply_speed_fix" => format!("{}, {}, {}", field("fix_id"), field("fix"), field("status")),
         "create_complaint" => format!("{}, {}", field("complaint_id"), field("status")),
         "book_visit" => format!(
