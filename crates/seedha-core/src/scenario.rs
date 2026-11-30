@@ -28,11 +28,12 @@ pub enum ScenarioId {
     MobilePort,
     AddressChange,
     AppLogin,
+    SlowSpeed,
     GenericSupport,
 }
 
 impl ScenarioId {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::BroadbandOutage,
         Self::CancelBroadband,
         Self::NewConnection,
@@ -46,6 +47,7 @@ impl ScenarioId {
         Self::MobilePort,
         Self::AddressChange,
         Self::AppLogin,
+        Self::SlowSpeed,
         Self::GenericSupport,
     ];
 
@@ -64,6 +66,7 @@ impl ScenarioId {
             Self::MobilePort => "mobile_port",
             Self::AddressChange => "address_change",
             Self::AppLogin => "app_login",
+            Self::SlowSpeed => "slow_speed",
             Self::GenericSupport => "generic_support",
         }
     }
@@ -83,6 +86,7 @@ impl ScenarioId {
             Self::MobilePort => "Mobile port",
             Self::AddressChange => "Address change",
             Self::AppLogin => "App login",
+            Self::SlowSpeed => "Slow broadband",
             Self::GenericSupport => "Generic customer care",
         }
     }
@@ -142,6 +146,10 @@ pub struct OutcomePlan {
 pub struct BargePlan {
     pub care_line: String,
     pub caller_line: String,
+    /// The caller's interjection before the plan's outcome tools have returned.
+    /// The detail question would name a fact the care cannot have yet.
+    #[serde(default)]
+    pub caller_line_early: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -315,9 +323,26 @@ pub fn plan_from_draft(request: &str, draft: &PlanDraft) -> CallPlan {
             scored
         }
     };
-    let service = Service::from_key(&draft.service)
-        .filter(|service| *service != Service::Generic)
-        .unwrap_or_else(|| service_for(id, request));
+    // A generic draft is accepted only when the request supports no named
+    // intent. A model that gives up on a clear cancellation or speed request
+    // must not hide the plan the request plainly supports.
+    let id = if id == ScenarioId::GenericSupport
+        && scored != ScenarioId::GenericSupport
+        && request_supports(scored, request)
+    {
+        scored
+    } else {
+        id
+    };
+    let service = if id == ScenarioId::GenericSupport {
+        // The generic plan may use the service the request names, never a
+        // service the model invented for a request that names none.
+        Service::from_request(request).unwrap_or(Service::Generic)
+    } else {
+        Service::from_key(&draft.service)
+            .filter(|service| *service != Service::Generic)
+            .unwrap_or_else(|| service_for(id, request))
+    };
     let reason = if draft.reason.trim().is_empty() {
         None
     } else {
@@ -336,7 +361,7 @@ pub fn plan_from_draft(request: &str, draft: &PlanDraft) -> CallPlan {
 
 fn scorer_intent(request: &str) -> ScenarioId {
     let lower = request.to_lowercase();
-    if score(&lower, CANCEL_WORDS) >= 6 && !lower.contains("port") {
+    if score(&lower, CANCEL_WORDS) >= 6 && !has_word(&lower, "port") {
         return ScenarioId::CancelBroadband;
     }
     if score(&lower, NEW_STATUS_WORDS) >= 12 {
@@ -351,6 +376,7 @@ fn scorer_intent(request: &str) -> ScenarioId {
         (ScenarioId::BillingDispute, score(&lower, BILLING_WORDS)),
         (ScenarioId::ComplaintStatus, score(&lower, STATUS_WORDS)),
         (ScenarioId::DthNoSignal, score(&lower, DTH_WORDS)),
+        (ScenarioId::SlowSpeed, score(&lower, SLOW_WORDS)),
         (ScenarioId::EngineerVisit, score(&lower, VISIT_WORDS)),
         (ScenarioId::NewConnection, score(&lower, NEW_WORDS)),
         (ScenarioId::BroadbandOutage, score(&lower, OUTAGE_WORDS)),
@@ -371,14 +397,23 @@ fn request_supports(id: ScenarioId, request: &str) -> bool {
     let lower = request.to_lowercase();
     match id {
         ScenarioId::BroadbandOutage => score(&lower, OUTAGE_WORDS) >= 5,
-        ScenarioId::CancelBroadband => score(&lower, CANCEL_WORDS) >= 6 && !lower.contains("port"),
+        ScenarioId::CancelBroadband => {
+            score(&lower, CANCEL_WORDS) >= 6 && !has_word(&lower, "port")
+        }
         ScenarioId::NewConnection => score(&lower, NEW_WORDS) >= 4,
         ScenarioId::NewConnectionStatus => score(&lower, NEW_STATUS_WORDS) >= 12,
         ScenarioId::PlanChange => score(&lower, PLAN_CHANGE_WORDS) >= 6,
         ScenarioId::BillingDispute => score(&lower, BILLING_WORDS) > 0,
         ScenarioId::DuplicateBill => score(&lower, DUPLICATE_WORDS) > 0,
         ScenarioId::ComplaintStatus => score(&lower, STATUS_WORDS) > 0,
-        ScenarioId::EngineerVisit => score(&lower, VISIT_WORDS) >= 3,
+        // An explicit engineer or repair request is a visit, not a speed-only
+        // request, even when the line is also slow.
+        ScenarioId::SlowSpeed => {
+            score(&lower, SLOW_WORDS) >= 5 && score(&lower, VISIT_REQUEST_WORDS) < 5
+        }
+        // A slow line is not a visit request on its own. The model must see an
+        // explicit engineer or repair request, not just the word "slow".
+        ScenarioId::EngineerVisit => score(&lower, VISIT_REQUEST_WORDS) >= 5,
         ScenarioId::DthNoSignal => score(&lower, DTH_WORDS) > 0,
         ScenarioId::MobilePort => score(&lower, PORT_WORDS) > 0,
         ScenarioId::AddressChange => score(&lower, ADDRESS_WORDS) > 0,
@@ -391,8 +426,39 @@ fn is_plan_change_request(request: &str) -> bool {
     score(&request.to_lowercase(), PLAN_CHANGE_WORDS) >= 6
 }
 
+fn is_downgrade_request(request: &str) -> bool {
+    let lower = request.to_lowercase();
+    [
+        "downgrade",
+        "cheaper",
+        "lower plan",
+        "lower-speed",
+        "lower speed",
+    ]
+    .iter()
+    .any(|word| has_word(&lower, word))
+}
+
+fn wants_credit(request: &str) -> bool {
+    let lower = request.to_lowercase();
+    [
+        "credit",
+        "refund",
+        "compensation",
+        "waive",
+        "waiver",
+        "money back",
+        "bill adjustment",
+    ]
+    .iter()
+    .any(|word| has_word(&lower, word))
+}
+
 const CANCEL_WORDS: &[(&str, u32)] = &[
     ("cancel", 6),
+    ("cancel my subscription", 9),
+    ("cancel the subscription", 9),
+    ("subscription", 3),
     ("terminate", 6),
     ("close my account", 6),
     ("close my connection", 6),
@@ -421,6 +487,7 @@ const PLAN_CHANGE_WORDS: &[(&str, u32)] = &[
     ("change the plan", 10),
     ("change my broadband plan", 10),
     ("change my dth plan", 10),
+    ("change my subscription", 9),
     ("higher speed", 8),
     ("higher-speed", 8),
     ("faster plan", 8),
@@ -429,6 +496,16 @@ const PLAN_CHANGE_WORDS: &[(&str, u32)] = &[
     ("upgrade to a higher", 10),
     ("want a faster", 8),
     ("move to a higher", 8),
+    ("downgrade", 8),
+    ("downgrade my", 9),
+    ("downgrade the", 9),
+    ("cheaper", 6),
+    ("cheaper plan", 8),
+    ("lower plan", 8),
+    ("lower speed", 7),
+    ("lower-speed", 7),
+    ("reduce my plan", 8),
+    ("reduce the plan", 8),
 ];
 
 const NEW_STATUS_WORDS: &[(&str, u32)] = &[
@@ -466,6 +543,7 @@ const NEW_WORDS: &[(&str, u32)] = &[
 
 const BILLING_WORDS: &[(&str, u32)] = &[
     ("billing dispute", 7),
+    ("billing", 4),
     ("dispute", 6),
     ("extra charge", 6),
     ("overcharged", 6),
@@ -474,6 +552,16 @@ const BILLING_WORDS: &[(&str, u32)] = &[
     ("duplicate charge", 6),
     ("refund", 4),
     ("bill is wrong", 5),
+    ("bill is higher", 7),
+    ("bill is too high", 7),
+    ("bill is high", 6),
+    ("bill too high", 6),
+    ("higher than the plan", 7),
+    ("too high", 5),
+    ("my bill", 4),
+    ("the bill", 3),
+    ("bill", 2),
+    ("charges", 4),
     ("extra amount", 5),
     ("charged extra", 5),
 ];
@@ -512,18 +600,59 @@ const VISIT_WORDS: &[(&str, u32)] = &[
     ("intermittent", 4),
     ("check my line", 4),
     ("book a visit", 6),
+    ("repaired", 5),
+    ("repair", 4),
+    ("dead", 3),
+];
+
+/// A visit is accepted from the model only on an explicit engineer or repair
+/// request. The word "slow" belongs to the slow-speed plan, not to a visit.
+const VISIT_REQUEST_WORDS: &[(&str, u32)] = &[
+    ("book an engineer", 8),
+    ("send an engineer", 8),
+    ("engineer visit", 8),
+    ("technician", 5),
+    ("visit", 3),
+    ("book a visit", 6),
+    ("check my line", 4),
+    ("repaired", 5),
+    ("repair", 4),
+    ("dead", 3),
+];
+
+const SLOW_WORDS: &[(&str, u32)] = &[
+    ("slow", 5),
+    ("slow speed", 9),
+    ("slow internet", 8),
+    ("slow wifi", 8),
+    ("slow broadband", 8),
+    ("slow connection", 8),
+    ("low speed", 8),
+    ("speed is low", 8),
+    ("speed test", 7),
+    ("speed drops", 7),
+    ("not getting the speed", 8),
+    ("keeps buffering", 6),
+    ("buffering", 5),
 ];
 
 const OUTAGE_WORDS: &[(&str, u32)] = &[
     ("down", 5),
     ("not working", 5),
+    ("isn't working", 5),
+    ("is not working", 5),
+    ("stopped working", 5),
+    ("won't work", 5),
+    ("wont work", 5),
     ("no internet", 5),
+    ("no connection", 5),
+    ("not connecting", 5),
     ("red light", 4),
     ("outage", 5),
     ("dead", 3),
     ("line cut", 5),
-    ("broadband", 2),
-    ("wifi", 2),
+    ("keeps dropping", 5),
+    ("dropping", 4),
 ];
 
 const DTH_WORDS: &[(&str, u32)] = &[
@@ -576,10 +705,31 @@ const APP_WORDS: &[(&str, u32)] = &[
     ("app is not working", 7),
 ];
 
+/// `text.contains` matches "down" inside "downgrade". A word feature must be a
+/// whole word or phrase, so a downgrade cannot score as an outage.
+fn has_word(text: &str, word: &str) -> bool {
+    if word.is_empty() {
+        return false;
+    }
+    let mut rest = text;
+    while let Some(position) = rest.find(word) {
+        let before = rest[..position].chars().next_back();
+        let after = rest[position + word.len()..].chars().next();
+        let starts_clean = !before.is_some_and(char::is_alphanumeric);
+        let ends_clean = !after.is_some_and(char::is_alphanumeric);
+        if starts_clean && ends_clean {
+            return true;
+        }
+        let skip = rest[position..].chars().next().map_or(1, char::len_utf8);
+        rest = &rest[position + skip..];
+    }
+    false
+}
+
 fn score(text: &str, words: &[(&str, u32)]) -> u32 {
     words
         .iter()
-        .filter(|(word, _)| text.contains(word))
+        .filter(|(word, _)| has_word(text, word))
         .map(|(_, weight)| *weight)
         .sum()
 }
@@ -666,12 +816,22 @@ fn service_for(id: ScenarioId, request: &str) -> Service {
         ScenarioId::GenericSupport => {
             return Service::from_request(request).unwrap_or(Service::Generic)
         }
-        ScenarioId::PlanChange => {
+        ScenarioId::PlanChange | ScenarioId::SlowSpeed => {
             return Service::from_request(request).unwrap_or(Service::Broadband)
         }
         _ => {}
     }
     Service::from_request(request).unwrap_or(Service::Broadband)
+}
+
+fn technical_department(company: &str, service: Service) -> String {
+    match service {
+        Service::Broadband => format!("{company} broadband technical"),
+        Service::Landline => format!("{company} landline technical"),
+        Service::Mobile => format!("{company} mobile technical"),
+        Service::Dth => format!("{company} DTH technical"),
+        Service::Generic => format!("{company} customer care"),
+    }
 }
 
 fn base_customer(company: &str, service: Service, status: &str) -> BTreeMap<String, String> {
@@ -1016,6 +1176,9 @@ fn default_route(id: ScenarioId, company: &str, service: Service) -> Vec<IvrStep
         ScenarioId::DthNoSignal => &[("root", '6')],
         ScenarioId::AddressChange => &[("root", '8')],
         ScenarioId::AppLogin => &[("root", '5'), ("technical", '8')],
+        // A speed complaint is a service request, not a fault repair. It takes
+        // its own IVR branch so the call cannot be the outage plan by accident.
+        ScenarioId::SlowSpeed => &[("root", '5'), ("technical", '8')],
         ScenarioId::GenericSupport => &[("root", '2')],
     };
     steps
@@ -1053,6 +1216,7 @@ fn barge(detail: &str) -> BargePlan {
     BargePlan {
         care_line: "Before I finish, can you confirm the registered mobile number with me?".into(),
         caller_line: format!("Wait, before you complete that, can you confirm the {detail}?"),
+        caller_line_early: "Wait, before you complete that, can you confirm the next step?".into(),
     }
 }
 
@@ -1079,25 +1243,27 @@ fn build_plan(
             let complaint = format!("{prefix}-4821");
             let visit_id = "VISIT-4821".to_string();
             let credit = "CR-3DAY-4821".to_string();
-            let facts = facts(
-                company,
-                service,
-                status,
-                &[
-                    (
-                        "issue",
-                        "broadband down for three days, router red light".into(),
-                    ),
-                    ("complaint_id", complaint.clone()),
-                    ("visit_id", visit_id.clone()),
-                    ("visit_date", "29 November 2026".into()),
-                    ("visit_window", "10:00-12:00".into()),
-                    ("credit_id", credit.clone()),
-                    ("credit_days", "3".into()),
-                    ("line_result", "fault".into()),
-                    ("diagnosis", "line cut or ONT fault".into()),
-                ],
-            );
+            let credit_requested = wants_credit(request);
+            let lower = request.to_lowercase();
+            let issue = if lower.contains("three days") || lower.contains("red light") {
+                "broadband down for three days, router red light".to_string()
+            } else {
+                request.to_string()
+            };
+            let mut customer_facts = vec![
+                ("issue", issue.clone()),
+                ("complaint_id", complaint.clone()),
+                ("visit_id", visit_id.clone()),
+                ("visit_date", "29 November 2026".into()),
+                ("visit_window", "10:00-12:00".into()),
+                ("line_result", "fault".into()),
+                ("diagnosis", "line cut or ONT fault".into()),
+            ];
+            if credit_requested {
+                customer_facts.push(("credit_id", credit.clone()));
+                customer_facts.push(("credit_days", "3".into()));
+            }
+            let facts = facts(company, service, status, &customer_facts);
             let front_dept = format!("{company} front office");
             let tech_dept = format!("{company} broadband technical");
             let billing_dept = format!("{company} billing and retention");
@@ -1124,6 +1290,52 @@ fn build_plan(
                 Some(tech_dept.as_str()),
                 0,
             );
+            let tech_task = if credit_requested {
+                "The caller's broadband is down. Use the registered mobile in the known facts for the account lookup and the line test even if the caller does not repeat it. Run the line test, offer an engineer visit, and after the caller agrees create the complaint and book the visit. After the visit is booked, if the caller has asked for a credit at any point, say you are transferring to billing and call transfer. Do not repeat the complaint ID instead of transferring."
+            } else {
+                "The caller's broadband or wifi is not working. Use the registered mobile in the known facts for the account lookup and the line test even if the caller does not repeat it. Run the line test, offer an engineer visit, and after the caller agrees create the complaint and book the visit. Then give the exact complaint ID and the visit details. Do not promise a credit or transfer the call."
+            };
+            let mut tech_tools = vec![
+                mobile_tool("lookup_account", &["check", "look", "account"]),
+                tool(
+                    "run_line_test",
+                    vec![ToolGate::CallerTurn { min: 1 }],
+                    &[],
+                    &["test", "check", "line"],
+                ),
+                tool(
+                    "create_complaint",
+                    vec![ToolGate::CallerTurn { min: 1 }],
+                    &[("issue", issue.clone())],
+                    &["complaint", "raise", "register", "book"],
+                ),
+                tool(
+                    "book_visit",
+                    vec![ToolGate::CallerTurn { min: 1 }],
+                    &[
+                        ("date", "29 November 2026".into()),
+                        ("window", "10:00-12:00".into()),
+                    ],
+                    &["visit", "engineer", "book"],
+                ),
+            ];
+            if credit_requested {
+                tech_tools.push(tool(
+                    "transfer",
+                    vec![
+                        after("book_visit"),
+                        ToolGate::Spoken {
+                            fact: "complaint_id".into(),
+                        },
+                        caller_says(&["credit", "billing", "refund", "compensation", "thanks"]),
+                    ],
+                    &[
+                        ("department", billing_dept.clone()),
+                        ("reason", "the caller asked for the three-day credit".into()),
+                    ],
+                    &["transfer", "hold", "billing", "put you through"],
+                ));
+            }
             let technical = role(
                 "technical",
                 "Priya",
@@ -1131,72 +1343,19 @@ fn build_plan(
                 "priya",
                 false,
                 "a broadband technical support agent",
-                "The caller's broadband is down. Use the registered mobile in the known facts for the account lookup and the line test even if the caller does not repeat it. Run the line test, offer an engineer visit, and after the caller agrees create the complaint and book the visit. After the visit is booked, if the caller has asked for a credit at any point, say you are transferring to billing and call transfer. Do not repeat the complaint ID instead of transferring.",
+                tech_task,
                 &format!("Hello, this is Priya from {company} broadband technical. I'm an AI assistant. Can I have the registered mobile number, and has the router been restarted?"),
-                vec![
-                    mobile_tool("lookup_account", &["check", "look", "account"]),
-                    tool(
-                        "run_line_test",
-                        vec![ToolGate::CallerTurn { min: 1 }],
-                        &[],
-                        &["test", "check", "line"],
-                    ),
-                    tool(
-                        "create_complaint",
-                        vec![ToolGate::CallerTurn { min: 1 }],
-                        &[("issue", "broadband down for three days".into())],
-                        &["complaint", "raise", "register", "book"],
-                    ),
-                    tool(
-                        "book_visit",
-                        vec![ToolGate::CallerTurn { min: 1 }],
-                        &[
-                            ("date", "29 November 2026".into()),
-                            ("window", "10:00-12:00".into()),
-                        ],
-                        &["visit", "engineer", "book"],
-                    ),
-                    tool(
-                        "transfer",
-                        vec![
-                            after("book_visit"),
-                            ToolGate::Spoken {
-                                fact: "complaint_id".into(),
-                            },
-                            caller_says(&["credit", "billing", "thanks"]),
-                        ],
-                        &[
-                            ("department", billing_dept.clone()),
-                            ("reason", "the caller asked for the three-day credit".into()),
-                        ],
-                        &["transfer", "hold", "billing", "put you through"],
-                    ),
-                ],
+                tech_tools,
                 facts.clone(),
                 &[("complaint_id", "create_complaint"), ("visit_id", "book_visit")],
-                Some(billing_dept.as_str()),
+                if credit_requested {
+                    Some(billing_dept.as_str())
+                } else {
+                    None
+                },
                 30,
             );
-            let billing = role(
-                "billing",
-                "Suresh",
-                &billing_dept,
-                "suresh",
-                true,
-                "a human billing and retention agent",
-                "The caller wants a three-day credit for the outage. Wait for the caller to ask, then issue the credit and give the exact reference and amount. Do not promise anything that the tool did not return.",
-                &format!("Hi, this is Suresh from {company} billing and retention."),
-                vec![tool(
-                    "issue_credit",
-                    vec![ToolGate::CallerTurn { min: 1 }],
-                    &[("days", "3".into())],
-                    &["credit", "issue", "approve", "refund"],
-                )],
-                facts.clone(),
-                &[("credit_id", "issue_credit")],
-                None,
-                90,
-            );
+            let mut legs = vec![front, technical];
             let mut outcome = outcome(
                 "COMPLAINT",
                 "create_complaint",
@@ -1205,29 +1364,48 @@ fn build_plan(
                 &["date", "window"],
                 "30 Nov, 11 am",
             );
-            outcome.additional_references = vec![OutcomeReference {
-                label: "credit".into(),
-                tool: "issue_credit".into(),
-                key: "credit_id".into(),
-            }];
-            outcome.required_tools = vec![
-                "create_complaint".into(),
-                "book_visit".into(),
-                "issue_credit".into(),
-            ];
-            let caller = caller_brief(
-                request,
-                company,
-                "get the fault fixed, an engineer visit booked, the complaint ID, and the three-day credit reference.".into(),
-                &facts,
-                vec![
-                    check("complaint", &complaint),
-                    pair_check("credit", &complaint, &credit),
-                ],
-            );
+            let mut checks = vec![check("complaint", &complaint)];
+            let goal = if credit_requested {
+                legs.push(role(
+                    "billing",
+                    "Suresh",
+                    &billing_dept,
+                    "suresh",
+                    true,
+                    "a human billing and retention agent",
+                    "The caller wants a three-day credit for the outage. Wait for the caller to ask, then issue the credit and give the exact reference and amount. Do not promise anything that the tool did not return.",
+                    &format!("Hi, this is Suresh from {company} billing and retention."),
+                    vec![tool(
+                        "issue_credit",
+                        vec![ToolGate::CallerTurn { min: 1 }],
+                        &[("days", "3".into())],
+                        &["credit", "issue", "approve", "refund"],
+                    )],
+                    facts.clone(),
+                    &[("credit_id", "issue_credit")],
+                    None,
+                    90,
+                ));
+                outcome.additional_references = vec![OutcomeReference {
+                    label: "credit".into(),
+                    tool: "issue_credit".into(),
+                    key: "credit_id".into(),
+                }];
+                outcome.required_tools = vec![
+                    "create_complaint".into(),
+                    "book_visit".into(),
+                    "issue_credit".into(),
+                ];
+                checks.push(pair_check("credit", &complaint, &credit));
+                "get the fault fixed, an engineer visit booked, the complaint ID, and the three-day credit reference."
+            } else {
+                outcome.required_tools = vec!["create_complaint".into(), "book_visit".into()];
+                "get the fault fixed, an engineer visit booked, and the complaint ID."
+            };
+            let caller = caller_brief(request, company, goal.into(), &facts, checks);
             (
                 caller,
-                vec![front, technical, billing],
+                legs,
                 outcome,
                 losing_legs(
                     company,
@@ -1320,6 +1498,21 @@ fn build_plan(
         }
         ScenarioId::CancelBroadband => {
             let cancellation = "CANCEL-7788".to_string();
+            let lower = request.to_lowercase();
+            let reason = if [
+                "moving out",
+                "moving to",
+                "relocating",
+                "new home",
+                "new flat",
+            ]
+            .iter()
+            .any(|phrase| lower.contains(phrase))
+            {
+                "the customer is moving out"
+            } else {
+                "the customer asked to cancel the service"
+            };
             let facts = facts(
                 company,
                 service,
@@ -1327,10 +1520,7 @@ fn build_plan(
                 &[
                     (
                         "issue",
-                        format!(
-                            "cancel the {} service because the customer is moving out",
-                            service.as_str()
-                        ),
+                        format!("cancel the {} service: {reason}", service.as_str()),
                     ),
                     ("cancellation_id", cancellation.clone()),
                     ("final_bill_date", "15 December 2026".into()),
@@ -1345,14 +1535,14 @@ fn build_plan(
                 "suresh",
                 true,
                 "a human retention specialist",
-                "The caller wants to cancel the service because they are moving out. Verify the account, confirm the cancellation, cancel the service, and give the cancellation reference and final bill date.",
+                "The caller wants to cancel the service. Verify the account, confirm the cancellation, cancel the service, and give the cancellation reference and final bill date.",
                 &format!("Hi, this is Suresh from {company} retention."),
                 vec![
                     mobile_tool("lookup_account", &["check", "look", "account"]),
                     tool(
                         "cancel_service",
                         vec![ToolGate::Agreement],
-                        &[("reason", "customer is moving out".into())],
+                        &[("reason", reason.into())],
                         &["cancel", "disconnect", "close", "proceed"],
                     ),
                 ],
@@ -1400,7 +1590,7 @@ fn build_plan(
                 Service::Dth => format!("{company} DTH HD"),
                 _ => format!("{company} broadband 300 Mbps"),
             };
-            let facts = facts(
+            let mut facts = facts(
                 company,
                 service,
                 status,
@@ -1415,6 +1605,9 @@ fn build_plan(
                     ("offered_plan", offered.clone()),
                 ],
             );
+            // A new connection has no current plan. The plan the role knows is
+            // the one it is offering, so the model cannot offer the old speed.
+            facts.insert("plan".into(), offered.clone());
             let dept = format!("{company} new connections");
             let sales = role(
                 "sales",
@@ -1491,7 +1684,7 @@ fn build_plan(
                     mobile_tool("lookup_account", &["check", "look", "account"]),
                     tool(
                         "check_order_status",
-                        vec![after("lookup_account"), caller_says(&["status", "order", "installation"])],
+                        vec![caller_says(&["status", "order", "installation"])],
                         &[],
                         &["check", "status", "order"],
                     ),
@@ -1527,17 +1720,36 @@ fn build_plan(
             )
         }
         ScenarioId::PlanChange => {
-            let plan_id = "CHANGE-6642".to_string();
-            let new_plan = format!("{company} broadband 300 Mbps");
+            let downgrade = is_downgrade_request(request);
+            let plan_id = if downgrade {
+                "CHANGE-6643".to_string()
+            } else {
+                "CHANGE-6642".to_string()
+            };
+            let new_plan = if downgrade {
+                format!("{company} broadband 100 Mbps")
+            } else {
+                format!("{company} broadband 300 Mbps")
+            };
+            let (issue, direction, task) = if downgrade {
+                (
+                    "downgrade the broadband plan to a cheaper plan",
+                    "cheaper plan",
+                    format!("The caller wants a cheaper plan on the existing connection at the same address. Verify the account, offer the {new_plan} plan, confirm it, change the plan, and give the exact plan change reference, the new plan, and the effective date. Do not create a new connection or an order."),
+                )
+            } else {
+                (
+                    "upgrade the broadband plan to a higher speed",
+                    "higher-speed plan",
+                    format!("The caller wants a faster plan on the existing connection at the same address. Verify the account, offer the {new_plan} plan, confirm it, change the plan, and give the exact plan change reference, the new plan, and the effective date. Do not create a new connection or an order."),
+                )
+            };
             let facts = facts(
                 company,
                 service,
                 status,
                 &[
-                    (
-                        "issue",
-                        "upgrade the broadband plan to a higher speed".into(),
-                    ),
+                    ("issue", issue.into()),
                     ("plan_id", plan_id.clone()),
                     ("new_plan", new_plan.clone()),
                     ("effective_date", "3 December 2026".into()),
@@ -1551,15 +1763,15 @@ fn build_plan(
                 "suresh",
                 true,
                 "a human plan-change specialist",
-                &format!("The caller wants a faster plan on the existing connection at the same address. Verify the account, offer the {new_plan} plan, confirm it, change the plan, and give the exact plan change reference, the new plan, and the effective date. Do not create a new connection or an order."),
+                &task,
                 &format!("Hi, this is Suresh from {company} plan changes. Can I have the registered mobile number?"),
                 vec![
                     mobile_tool("lookup_account", &["check", "look", "account"]),
                     tool(
                         "change_plan",
-                        vec![after("lookup_account"), ToolGate::Agreement],
+                        vec![ToolGate::Agreement],
                         &[("plan", new_plan.clone())],
-                        &["change", "upgrade", "plan", "proceed"],
+                        &["change", "upgrade", "downgrade", "plan", "proceed"],
                     ),
                 ],
                 facts.clone(),
@@ -1578,7 +1790,7 @@ fn build_plan(
             let caller = caller_brief(
                 request,
                 company,
-                "upgrade to the higher-speed plan and get the plan change reference and the effective date.".into(),
+                format!("move to the {direction} and get the plan change reference and the effective date."),
                 &facts,
                 vec![check("plan", &plan_id)],
             );
@@ -1684,7 +1896,7 @@ fn build_plan(
                     mobile_tool("lookup_account", &["check", "look", "account"]),
                     tool(
                         "send_duplicate_bill",
-                        vec![after("lookup_account"), caller_says(&["duplicate", "copy", "bill"])],
+                        vec![caller_says(&["duplicate", "copy", "bill"])],
                         &[("month", "October 2026".into())],
                         &["duplicate", "copy", "send", "bill"],
                     ),
@@ -1783,12 +1995,18 @@ fn build_plan(
         }
         ScenarioId::EngineerVisit => {
             let visit_id = "VISIT-2210".to_string();
+            let issue = match service {
+                Service::Landline => "landline fault, engineer visit requested".to_string(),
+                Service::Mobile => "mobile fault, engineer visit requested".to_string(),
+                Service::Dth => "DTH fault, engineer visit requested".to_string(),
+                _ => "slow broadband, engineer visit requested".to_string(),
+            };
             let facts = facts(
                 company,
                 service,
                 status,
                 &[
-                    ("issue", "slow broadband, engineer visit requested".into()),
+                    ("issue", issue),
                     ("visit_id", visit_id.clone()),
                     ("visit_date", "30 November 2026".into()),
                     ("visit_window", "14:00-16:00".into()),
@@ -1799,21 +2017,21 @@ fn build_plan(
                     ),
                 ],
             );
-            let dept = format!("{company} broadband technical");
+            let dept = technical_department(company, service);
             let technical = role(
                 "technical-visit",
                 "Priya",
                 &dept,
                 "priya",
                 false,
-                "a broadband technical support agent",
-                "The caller wants an engineer visit for a slow line. Ask for the registered mobile, run a line test, offer the visit window, book the visit after the caller agrees, and give the visit reference and window.",
-                &format!("Hello, this is Priya from {company} broadband technical. I'm an AI assistant. Can I have the registered mobile number?"),
+                "a technical support agent",
+                "The caller wants an engineer visit for a fault or a slow line. Ask for the registered mobile, run a line test, offer the visit window, book the visit after the caller agrees, and give the visit reference and window.",
+                &format!("Hello, this is Priya from {dept}. I'm an AI assistant. Can I have the registered mobile number?"),
                 vec![
                     mobile_tool("lookup_account", &["check", "look", "account"]),
                     tool(
                         "run_line_test",
-                        vec![after("lookup_account")],
+                        vec![ToolGate::CallerTurn { min: 1 }],
                         &[],
                         &["test", "check", "line", "speed"],
                     ),
@@ -1884,7 +2102,7 @@ fn build_plan(
                     mobile_tool("lookup_account", &["check", "look", "account"]),
                     tool(
                         "update_address",
-                        vec![after("lookup_account"), ToolGate::Agreement],
+                        vec![ToolGate::Agreement],
                         &[("address", "Whitefield, Bengaluru".into())],
                         &["address", "update", "change", "confirm"],
                     ),
@@ -1945,7 +2163,7 @@ fn build_plan(
                     mobile_tool("lookup_account", &["check", "look", "account"]),
                     tool(
                         "request_port",
-                        vec![after("lookup_account"), ToolGate::Agreement],
+                        vec![ToolGate::Agreement],
                         &[],
                         &["port", "request", "transfer", "proceed"],
                     ),
@@ -2007,7 +2225,7 @@ fn build_plan(
                     mobile_tool("lookup_account", &["check", "look", "account"]),
                     tool(
                         "reset_app_access",
-                        vec![after("lookup_account"), caller_says(&["app", "login", "log in", "access"])],
+                        vec![caller_says(&["app", "login", "log in", "access"])],
                         &[],
                         &["reset", "access", "app", "login"],
                     ),
@@ -2042,6 +2260,81 @@ fn build_plan(
                 ),
             )
         }
+        ScenarioId::SlowSpeed => {
+            let fix_id = "SPEED-5140".to_string();
+            let fix = "moved the router to the 5 GHz band and changed the channel".to_string();
+            let facts = facts(
+                company,
+                service,
+                status,
+                &[
+                    ("issue", "the wifi is slow".into()),
+                    ("plan_speed", "200 Mbps".into()),
+                    ("speed_result", "42 Mbps on the 2.4 GHz band".into()),
+                    (
+                        "diagnosis",
+                        "Wi-Fi channel congestion on the 2.4 GHz band".into(),
+                    ),
+                    ("fix_id", fix_id.clone()),
+                    ("fix", fix.clone()),
+                    ("recheck", "The speed will be rechecked in 24 hours".into()),
+                ],
+            );
+            let dept = format!("{company} broadband speed support");
+            let technical = role(
+                "speed-support",
+                "Priya",
+                &dept,
+                "priya",
+                false,
+                "a broadband speed specialist",
+                "The caller says the wifi is slow. Use the registered mobile in the known facts for the account lookup and the speed test even if the caller does not repeat it. Run the speed test, tell the caller the measured speed and the diagnosis, offer the channel fix, apply it after the caller agrees, and give the exact fix reference. Do not create a complaint, book a visit, raise a credit, or cancel anything unless the caller asks.",
+                &format!("Hello, this is Priya from {company} broadband speed support. I'm an AI assistant. Can I have the registered mobile number, and are you testing over wifi?"),
+                vec![
+                    mobile_tool("lookup_account", &["check", "look", "account"]),
+                    tool(
+                        "run_speed_test",
+                        vec![ToolGate::CallerTurn { min: 1 }],
+                        &[],
+                        &["speed", "test", "check", "slow"],
+                    ),
+                    tool(
+                        "apply_speed_fix",
+                        vec![after("run_speed_test"), ToolGate::Agreement],
+                        &[("fix", fix.clone())],
+                        &["fix", "apply", "change", "optimise", "optimize", "proceed"],
+                    ),
+                ],
+                facts.clone(),
+                &[("fix_id", "apply_speed_fix")],
+                None,
+                0,
+            );
+            let outcome = outcome(
+                "SPEED FIX",
+                "apply_speed_fix",
+                "fix_id",
+                "apply_speed_fix",
+                &["speed_result", "fix"],
+                "Speed rechecked in 24 hours",
+            );
+            let caller = caller_brief(
+                request,
+                company,
+                "get the slow wifi diagnosed, the speed test result, the speed fix applied, and the fix reference.".into(),
+                &facts,
+                vec![check("fix", &fix_id)],
+            );
+            (
+                caller,
+                vec![technical],
+                outcome,
+                losing_legs(
+                    company,
+                    &[("self-serve", "App", 120), ("care", "General care", 600)],
+                ),
+            )
+        }
         ScenarioId::GenericSupport => {
             let case = "CASE-9000".to_string();
             let facts = facts(
@@ -2071,7 +2364,7 @@ fn build_plan(
                     mobile_tool("lookup_account", &["check", "look", "account"]),
                     tool(
                         "open_case",
-                        vec![after("lookup_account"), ToolGate::CallerTurn { min: 1 }],
+                        vec![ToolGate::CallerTurn { min: 1 }],
                         &[("issue", request.to_string())],
                         &["case", "open", "register", "escalate", "specialist"],
                     ),
@@ -2160,7 +2453,8 @@ fn outcome_detail_label(id: &ScenarioId) -> String {
         ScenarioId::NewConnectionStatus => "installation date".into(),
         ScenarioId::AppLogin => "reset status".into(),
         ScenarioId::CancelBroadband => "final bill date".into(),
-        ScenarioId::GenericSupport => "case status".into(),
+        ScenarioId::SlowSpeed => "speed result".into(),
+        ScenarioId::GenericSupport => "next step".into(),
         _ => "visit window".into(),
     }
 }
@@ -2198,6 +2492,223 @@ mod tests {
         assert_eq!(
             ids("My wifi is slow, please book an engineer."),
             ScenarioId::EngineerVisit
+        );
+    }
+
+    #[test]
+    fn the_three_named_requests_get_three_distinct_plans() {
+        let cancel = route("Cancel my subscription from airtel");
+        let fault = route("My wifi isn't working please help");
+        let slow = route("My wifi is slow please fix");
+        assert_eq!(cancel.id, ScenarioId::CancelBroadband);
+        assert_eq!(fault.id, ScenarioId::BroadbandOutage);
+        assert_eq!(slow.id, ScenarioId::SlowSpeed);
+        let ids = [cancel.id, fault.id, slow.id];
+        assert_eq!(
+            ids.iter()
+                .map(|id| id.as_str())
+                .collect::<std::collections::BTreeSet<_>>()
+                .len(),
+            3
+        );
+        let digits = |plan: &CallPlan| {
+            plan.route
+                .iter()
+                .map(|step| step.digit.to_string())
+                .collect::<String>()
+        };
+        assert_eq!(digits(&cancel), "21");
+        assert_eq!(digits(&fault), "52");
+        assert_eq!(digits(&slow), "58");
+        assert_ne!(cancel.outcome.label, fault.outcome.label);
+        assert_ne!(fault.outcome.label, slow.outcome.label);
+        assert_ne!(cancel.legs[0].department, fault.legs[0].department);
+        assert_ne!(fault.legs[0].department, slow.legs[0].department);
+        assert_ne!(cancel.legs[0].greeting, fault.legs[0].greeting);
+        assert_ne!(fault.legs[0].greeting, slow.legs[0].greeting);
+        let tools = |plan: &CallPlan| {
+            plan.legs
+                .iter()
+                .flat_map(|leg| leg.tools.iter().map(|tool| tool.name.clone()))
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        assert_ne!(tools(&cancel), tools(&fault));
+        assert_ne!(tools(&fault), tools(&slow));
+    }
+
+    #[test]
+    fn a_new_connection_offers_the_new_plan_not_the_old_speed() {
+        let plan = route("I want a new Airtel broadband connection at my new flat.");
+        assert_eq!(plan.id, ScenarioId::NewConnection);
+        assert_eq!(plan.legs[0].facts["plan"], "Airtel broadband 300 Mbps");
+        assert_eq!(plan.caller.facts["plan"], "Airtel broadband 300 Mbps");
+    }
+
+    #[test]
+    fn a_service_only_request_does_not_become_the_outage_plan() {
+        for request in [
+            "I need help with my broadband account",
+            "My broadband is working fine, I just want to know my plan.",
+        ] {
+            let plan = route(request);
+            assert_eq!(plan.id, ScenarioId::GenericSupport, "{request}");
+            assert_eq!(plan.outcome.label, "CASE", "{request}");
+        }
+    }
+
+    #[test]
+    fn a_bill_that_is_higher_than_the_plan_is_a_billing_dispute() {
+        for request in [
+            "My broadband bill is higher than the plan I bought",
+            "Can you explain my broadband charges?",
+        ] {
+            let plan = route(request);
+            assert_eq!(plan.id, ScenarioId::BillingDispute, "{request}");
+            assert_eq!(plan.outcome.label, "CREDIT", "{request}");
+        }
+    }
+
+    #[test]
+    fn a_downgrade_is_a_plan_change_to_a_cheaper_plan() {
+        for request in [
+            "I want to downgrade my plan to a cheaper one.",
+            "I want to move to a cheaper plan.",
+        ] {
+            let plan = route(request);
+            assert_eq!(plan.id, ScenarioId::PlanChange, "{request}");
+            assert!(
+                plan.legs[0].facts["new_plan"].contains("100 Mbps"),
+                "{request}: {:?}",
+                plan.legs[0].facts
+            );
+        }
+    }
+
+    #[test]
+    fn the_word_down_inside_downgrade_is_not_an_outage() {
+        assert!(!has_word("I want to downgrade my plan", "down"));
+        assert!(has_word("my broadband is down", "down"));
+        assert!(has_word("my wifi isn't working", "isn't working"));
+        assert!(!has_word("my wifi isn't working", "not working"));
+    }
+
+    #[test]
+    fn a_slow_request_that_books_an_engineer_is_still_a_visit() {
+        let draft = PlanDraft {
+            intent: "slow_speed".into(),
+            confidence: 0.9,
+            ..PlanDraft::default()
+        };
+        let plan = plan_from_draft(
+            "My Airtel broadband is working but slow. Please book an engineer.",
+            &draft,
+        );
+        assert_eq!(plan.id, ScenarioId::EngineerVisit);
+    }
+
+    #[test]
+    fn a_slow_wifi_request_is_a_speed_test_and_a_speed_fix() {
+        let plan = route("My wifi is slow please fix");
+        assert_eq!(plan.id, ScenarioId::SlowSpeed);
+        assert_eq!(plan.outcome.label, "SPEED FIX");
+        assert_eq!(plan.outcome.reference_key, "fix_id");
+        assert!(plan
+            .legs
+            .iter()
+            .any(|leg| leg.tools.iter().any(|tool| tool.name == "run_speed_test")));
+        assert!(plan
+            .legs
+            .iter()
+            .any(|leg| leg.tools.iter().any(|tool| tool.name == "apply_speed_fix")));
+        assert!(!plan
+            .legs
+            .iter()
+            .any(|leg| leg.tools.iter().any(|tool| tool.name == "create_complaint")));
+    }
+
+    #[test]
+    fn a_wifi_fault_is_a_complaint_and_a_visit_without_an_unasked_credit() {
+        let plan = route("My wifi isn't working please help");
+        assert_eq!(plan.id, ScenarioId::BroadbandOutage);
+        assert_eq!(plan.outcome.label, "COMPLAINT");
+        assert!(plan.outcome.additional_references.is_empty());
+        assert_eq!(
+            plan.outcome.required_tools,
+            vec!["create_complaint".to_string(), "book_visit".to_string()]
+        );
+        assert_eq!(plan.legs.len(), 2);
+        assert_eq!(plan.legs[1].wait_s, 30);
+        assert!(!plan
+            .legs
+            .iter()
+            .any(|leg| leg.tools.iter().any(|tool| tool.name == "issue_credit")));
+    }
+
+    #[test]
+    fn a_landline_repair_gets_a_landline_department() {
+        let plan = route("My BSNL landline is dead and I need it repaired.");
+        assert_eq!(plan.id, ScenarioId::EngineerVisit);
+        assert_eq!(plan.company, "BSNL");
+        assert_eq!(plan.legs[0].department, "BSNL landline technical");
+        assert_eq!(plan.legs[0].facts["service"], "landline");
+    }
+
+    #[test]
+    fn a_lazy_generic_draft_does_not_hide_a_supported_plan() {
+        let draft = PlanDraft {
+            intent: "generic_support".into(),
+            confidence: 0.3,
+            ..PlanDraft::default()
+        };
+        for (request, expected) in [
+            (
+                "Cancel my subscription from airtel",
+                ScenarioId::CancelBroadband,
+            ),
+            (
+                "My wifi isn't working please help",
+                ScenarioId::BroadbandOutage,
+            ),
+            ("My wifi is slow please fix", ScenarioId::SlowSpeed),
+            (
+                "I want to downgrade my plan to a cheaper one.",
+                ScenarioId::PlanChange,
+            ),
+        ] {
+            assert_eq!(plan_from_draft(request, &draft).id, expected, "{request}");
+        }
+        assert_eq!(
+            plan_from_draft("something unusual happened", &draft).id,
+            ScenarioId::GenericSupport
+        );
+    }
+
+    #[test]
+    fn a_generic_plan_does_not_inherit_a_service_the_request_does_not_name() {
+        let draft = PlanDraft {
+            intent: "generic_support".into(),
+            service: "broadband".into(),
+            confidence: 0.6,
+            ..PlanDraft::default()
+        };
+        let plan = plan_from_draft("My corporate VPN keeps disconnecting.", &draft);
+        assert_eq!(plan.id, ScenarioId::GenericSupport);
+        assert_eq!(plan.legs[0].facts["service"], "account");
+        assert!(
+            !plan.legs[0].facts["plan"].contains("Mbps"),
+            "{:?}",
+            plan.legs[0].facts
+        );
+    }
+
+    #[test]
+    fn a_cancellation_does_not_invent_a_move() {
+        let plan = route("Cancel my subscription from airtel");
+        assert_eq!(plan.id, ScenarioId::CancelBroadband);
+        assert!(
+            !plan.legs[0].facts["issue"].contains("moving out"),
+            "{:?}",
+            plan.legs[0].facts
         );
     }
 
@@ -2485,7 +2996,7 @@ mod tests {
             ScenarioId::BroadbandOutage,
             "Airtel",
             Service::Broadband,
-            "broadband down",
+            "broadband down and I want a credit",
             &[],
             None,
             None,
@@ -2629,6 +3140,37 @@ mod tests {
     }
 
     #[test]
+    fn no_outcome_tool_waits_for_the_informational_lookup() {
+        for id in ScenarioId::ALL {
+            let plan = build_plan(
+                id,
+                "Airtel",
+                service_for(id, "broadband"),
+                "test",
+                &[],
+                None,
+                None,
+            );
+            for leg in &plan.legs {
+                for tool in &leg.tools {
+                    if tool.name == "lookup_account" {
+                        continue;
+                    }
+                    assert!(
+                        !tool.requires.iter().any(|gate| matches!(
+                            gate,
+                            ToolGate::After { tool } if tool == "lookup_account"
+                        )),
+                        "{} {} still waits for the informational lookup",
+                        id.as_str(),
+                        tool.name
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn every_required_outcome_tool_is_owned_by_a_role() {
         for id in ScenarioId::ALL {
             let plan = build_plan(
@@ -2674,7 +3216,13 @@ mod tests {
                 id.as_str()
             );
             assert!(!plan.legs.is_empty(), "{} has no cast", id.as_str());
-            assert!(plan.barge.is_some(), "{} has no barge beat", id.as_str());
+            let barge = plan.barge.expect("a barge beat");
+            assert!(
+                !barge.caller_line_early.is_empty(),
+                "{} has no early barge beat",
+                id.as_str()
+            );
+            assert!(!barge.caller_line.is_empty(), "{}", id.as_str());
         }
     }
 
@@ -2783,7 +3331,8 @@ mod tests {
 
     #[test]
     fn the_broadband_plan_requires_the_complaint_visit_and_credit() {
-        let plan = route("My Airtel broadband has been down for three days.");
+        let plan =
+            route("My Airtel broadband has been down for three days and I need a credit note.");
         assert_eq!(
             plan.outcome.required_tools,
             vec![

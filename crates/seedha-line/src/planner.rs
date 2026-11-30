@@ -167,7 +167,7 @@ const SYSTEM_PROMPT: &str = "You are the System 1 router for a phone-call demo. 
 Read the customer's request and return one JSON object. No prose, no markdown. \
 Fields: company (the named company, or an empty string), service (broadband, mobile, dth, landline, generic), \
 intent (broadband_outage, cancel_broadband, new_connection, new_connection_status, plan_change, billing_dispute, \
-duplicate_bill, complaint_status, engineer_visit, dth_no_signal, mobile_port, address_change, app_login, generic_support), \
+duplicate_bill, complaint_status, engineer_visit, dth_no_signal, mobile_port, address_change, app_login, slow_speed, generic_support), \
 confidence (0 to 1), reason (under 20 words), unclear (true when the request names no service or no outcome), \
 route (an array of {menu, digit} objects; menus are root, technical, retention, sales, billing, complaint). \
 An upgrade, a speed increase, or a change to the customer's existing plan is plan_change, never new_connection. \
@@ -206,6 +206,30 @@ fn planner_prompt(request: &str) -> String {
         (
             "My Jio broadband is down and I need a credit.",
             r#"{"company":"Jio","service":"broadband","intent":"broadband_outage","confidence":0.94,"reason":"broadband outage with credit","unclear":false,"route":[{"menu":"root","digit":"5"},{"menu":"technical","digit":"2"}]}"#,
+        ),
+        (
+            "Cancel my subscription from airtel.",
+            r#"{"company":"Airtel","service":"broadband","intent":"cancel_broadband","confidence":0.95,"reason":"cancel the subscription","unclear":false,"route":[{"menu":"root","digit":"2"},{"menu":"retention","digit":"1"}]}"#,
+        ),
+        (
+            "My wifi isn't working please help.",
+            r#"{"company":"Airtel","service":"broadband","intent":"broadband_outage","confidence":0.9,"reason":"wifi not working, needs a fault repair","unclear":false,"route":[{"menu":"root","digit":"5"},{"menu":"technical","digit":"2"}]}"#,
+        ),
+        (
+            "My wifi is slow please fix.",
+            r#"{"company":"Airtel","service":"broadband","intent":"slow_speed","confidence":0.92,"reason":"slow wifi needs a speed test","unclear":false,"route":[{"menu":"root","digit":"5"},{"menu":"technical","digit":"8"}]}"#,
+        ),
+        (
+            "I want to downgrade my plan to a cheaper one.",
+            r#"{"company":"Airtel","service":"broadband","intent":"plan_change","confidence":0.9,"reason":"downgrade to a cheaper plan","unclear":false,"route":[{"menu":"root","digit":"2"},{"menu":"retention","digit":"2"}]}"#,
+        ),
+        (
+            "My broadband bill is higher than the plan I bought.",
+            r#"{"company":"Airtel","service":"broadband","intent":"billing_dispute","confidence":0.9,"reason":"billing complaint about the plan price","unclear":false,"route":[{"menu":"root","digit":"3"},{"menu":"billing","digit":"1"}]}"#,
+        ),
+        (
+            "I need help with my broadband account.",
+            r#"{"company":"Airtel","service":"broadband","intent":"generic_support","confidence":0.7,"reason":"a service request with no named outcome","unclear":false,"route":[{"menu":"root","digit":"2"}]}"#,
         ),
         (
             "Please fix it.",

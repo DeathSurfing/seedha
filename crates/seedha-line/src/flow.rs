@@ -1335,15 +1335,6 @@ impl Call {
                 }
             }
         }
-        let tool = ToolData {
-            name: name.clone(),
-            data,
-        };
-        if agent == "ASSISTANT" {
-            self.caller_tools.push(tool);
-        } else {
-            self.care_tools.push(tool);
-        }
         if name == "run_line_test" && !self.bridged {
             self.bridged = true;
             let phone = self
@@ -1353,13 +1344,37 @@ impl Call {
                 .get("registered_mobile")
                 .cloned()
                 .unwrap_or_default();
+            let result = data
+                .get("result")
+                .and_then(Value::as_str)
+                .unwrap_or("complete");
+            let diagnosis = data.get("diagnosis").and_then(Value::as_str).unwrap_or("");
+            let visit = if self
+                .plan
+                .legs
+                .iter()
+                .any(|leg| leg.tools.iter().any(|tool| tool.name == "book_visit"))
+            {
+                " The engineer visit is next."
+            } else {
+                ""
+            };
             self.app
                 .emit(UiEvent::Bridged {
                     leg: "route".into(),
                     phone,
-                    brief: "Line test: fault. The engineer visit is being booked.".into(),
+                    brief: format!("Line test: {result}. {diagnosis}.{visit}"),
                 })
                 .await;
+        }
+        let tool = ToolData {
+            name: name.clone(),
+            data,
+        };
+        if agent == "ASSISTANT" {
+            self.caller_tools.push(tool);
+        } else {
+            self.care_tools.push(tool);
         }
     }
 
@@ -1533,7 +1548,12 @@ impl Call {
         let Some(barge) = self.plan.barge.clone() else {
             return Ok(None);
         };
-        let Some(generated) = tts::synthesize(&barge.caller_line, "prober").await else {
+        let caller_line = if self.outcome_complete() {
+            barge.caller_line.clone()
+        } else {
+            barge.caller_line_early.clone()
+        };
+        let Some(generated) = tts::synthesize(&caller_line, "prober").await else {
             warn!("the caller barge was skipped because TTS returned no audio");
             return Ok(None);
         };
@@ -1593,7 +1613,7 @@ impl Call {
 
         self.emit_speech(SpeechArgs {
             speaker: "agent",
-            text: &barge.caller_line,
+            text: &caller_line,
             url: Some(barge_url),
             ms: barge_ms,
             at_ms: interrupted_at,
@@ -1619,16 +1639,16 @@ impl Call {
             far_end: false,
             start_ms: interrupted_at,
             end_ms: barge_end,
-            text: barge.caller_line.clone(),
+            text: caller_line.clone(),
             interrupted_ms: 0,
         })
         .await;
-        self.last_caller_text = barge.caller_line.clone();
-        self.caller_lines.push(barge.caller_line.clone());
+        self.last_caller_text = caller_line.clone();
+        self.caller_lines.push(caller_line.clone());
         self.log(LineLog::Transcript {
             at_ms: barge_end,
             speaker: Speaker::Caller,
-            text: barge.caller_line.clone(),
+            text: caller_line.clone(),
         })
         .await;
         let _ = self.send(
@@ -1636,7 +1656,7 @@ impl Call {
             LineEvent::Transcript {
                 at_ms: barge_end,
                 speaker: Speaker::Caller,
-                text: barge.caller_line,
+                text: caller_line,
             },
         );
         self.care_barge_done = true;
@@ -2031,24 +2051,37 @@ impl Call {
             return None;
         }
         let next_leg = &self.plan.legs[next];
-        if !next_leg
+        let credit_leg = next_leg
             .tools
             .iter()
-            .any(|tool| tool.name == "issue_credit")
-        {
-            return None;
+            .any(|tool| tool.name == "issue_credit");
+        if !credit_leg {
+            // The front office exists to hand the fault to technical. A 4B
+            // that answers the issue without calling its transfer must not
+            // strand the call; the plan hands off after the caller's first
+            // substantive turn.
+            if !non_credit_transfer_due(
+                &self.plan,
+                self.leg_index,
+                to,
+                !self.caller_lines.is_empty(),
+            ) {
+                return None;
+            }
+            return Some(TransferRequest {
+                department: to.to_string(),
+                reason: "the front office hands the fault to the technical leg".into(),
+            });
         }
-        let own_done = self.plan.legs[self.leg_index]
-            .tools
-            .iter()
-            .filter(|tool| tool.name != "transfer")
-            .all(|tool| self.care_tools.iter().any(|trace| trace.name == tool.name));
-        if !own_done {
+        // Only the tools the outcome needs gate the credit transfer.
+        // Informational tools such as lookup_account must not strand a call
+        // that already has the complaint and the visit.
+        if !outcome_tools_done(&self.plan, self.leg_index, &self.care_tools) {
             return None;
         }
         let asked = self.caller_lines.iter().any(|line| {
             let lower = line.to_lowercase();
-            ["credit", "billing", "refund", "dispute"]
+            ["credit", "billing", "refund", "dispute", "compensation"]
                 .iter()
                 .any(|word| lower.contains(word))
         });
@@ -2410,6 +2443,48 @@ impl Call {
     }
 }
 
+/// The front office's only job is the handoff. It may hand off as soon as the
+/// caller has stated the issue; the next technical leg is not the credit leg.
+fn non_credit_transfer_due(
+    plan: &CallPlan,
+    leg_index: usize,
+    to: &str,
+    caller_spoke: bool,
+) -> bool {
+    if !caller_spoke {
+        return false;
+    }
+    let Some(next) = plan.legs.iter().position(|leg| {
+        leg.department.eq_ignore_ascii_case(to) || leg.key.eq_ignore_ascii_case(to)
+    }) else {
+        return false;
+    };
+    next > leg_index
+        && !plan.legs[next]
+            .tools
+            .iter()
+            .any(|tool| tool.name == "issue_credit")
+}
+
+/// A leg has finished when every outcome tool it owns has returned. A
+/// diagnostic or lookup tool is not an outcome tool: a 4B that skipped the
+/// account lookup must not block the credit transfer.
+fn outcome_tools_done(plan: &CallPlan, leg_index: usize, care_tools: &[ToolData]) -> bool {
+    let Some(leg) = plan.legs.get(leg_index) else {
+        return false;
+    };
+    leg.tools
+        .iter()
+        .filter(|tool| tool.name != "transfer")
+        .filter(|tool| {
+            plan.outcome
+                .required_tools
+                .iter()
+                .any(|name| name == &tool.name)
+        })
+        .all(|tool| care_tools.iter().any(|trace| trace.name == tool.name))
+}
+
 /// The caller's closing line after the outcome is confirmed. The line closes
 /// the call on a natural sign-off instead of requiring one fixed sentence.
 fn caller_confirms(text: &str, reference: &str) -> bool {
@@ -2508,5 +2583,69 @@ mod close_tests {
             "ORDER-5521"
         ));
         assert!(!caller_confirms("The order is confirmed.", "ORDER-5521"));
+    }
+}
+
+#[cfg(test)]
+mod outcome_tests {
+    use super::{non_credit_transfer_due, outcome_tools_done, ToolData};
+    use serde_json::json;
+
+    fn tool(name: &str) -> ToolData {
+        ToolData {
+            name: name.into(),
+            data: json!({}),
+        }
+    }
+
+    #[test]
+    fn the_front_office_hands_off_after_the_caller_speaks() {
+        let plan = seedha_core::route(
+            "My Airtel broadband has been down for three days and I need a credit note.",
+        );
+        assert_eq!(plan.legs[0].key, "front-office");
+        assert!(non_credit_transfer_due(
+            &plan,
+            0,
+            "Airtel broadband technical",
+            true
+        ));
+        assert!(!non_credit_transfer_due(
+            &plan,
+            0,
+            "Airtel broadband technical",
+            false
+        ));
+        assert!(!non_credit_transfer_due(
+            &plan,
+            1,
+            "Airtel billing and retention",
+            true
+        ));
+    }
+
+    #[test]
+    fn a_missing_lookup_does_not_block_the_credit_transfer() {
+        let plan = seedha_core::route(
+            "My Airtel broadband has been down for three days and I need a credit note.",
+        );
+        assert_eq!(plan.legs[1].key, "technical");
+        let done = vec![tool("create_complaint"), tool("book_visit")];
+        assert!(outcome_tools_done(&plan, 1, &done));
+    }
+
+    #[test]
+    fn a_missing_complaint_or_visit_blocks_the_credit_transfer() {
+        let plan = seedha_core::route(
+            "My Airtel broadband has been down for three days and I need a credit note.",
+        );
+        assert!(!outcome_tools_done(&plan, 1, &[tool("book_visit")]));
+        assert!(!outcome_tools_done(&plan, 1, &[tool("create_complaint")]));
+        let done = vec![
+            tool("lookup_account"),
+            tool("create_complaint"),
+            tool("book_visit"),
+        ];
+        assert!(outcome_tools_done(&plan, 1, &done));
     }
 }

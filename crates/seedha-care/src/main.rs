@@ -556,7 +556,8 @@ impl Runtime {
                     warn!(%error, text = %text, "care guard rejected the model line");
                     break;
                 }
-                if closing_text(&text.to_lowercase())
+                let lower = text.to_lowercase();
+                if (closing_text(&lower) || transfer_text(&lower))
                     && round < MAX_TOOL_ROUNDS
                     && self.complete_missing_reference(brief).await
                 {
@@ -957,6 +958,8 @@ fn tool_needs_phone(name: &str) -> bool {
         name,
         "lookup_account"
             | "run_line_test"
+            | "run_speed_test"
+            | "apply_speed_fix"
             | "create_complaint"
             | "issue_credit"
             | "cancel_service"
@@ -981,6 +984,23 @@ fn closing_text(lower: &str) -> bool {
         "you are welcome",
         "thank you for calling",
         "take care",
+    ]
+    .iter()
+    .any(|phrase| lower.contains(phrase))
+}
+
+/// A 4B that announces a transfer without calling the outcome tool must still
+/// produce the reference. The recovery runs on the announcement, not only on a
+/// closing line, so the transfer gate can open.
+fn transfer_text(lower: &str) -> bool {
+    [
+        "transfer",
+        "put you through",
+        "putting you through",
+        "connect you to",
+        "connecting you to",
+        "send you to",
+        "sending you to",
     ]
     .iter()
     .any(|phrase| lower.contains(phrase))
@@ -1024,6 +1044,17 @@ fn summarize_for_caller(name: &str, result: &Value) -> String {
             "The line test shows {}. {}.",
             field("result"),
             field("diagnosis")
+        ),
+        "run_speed_test" => format!(
+            "The speed test shows {} against the {} plan. {}.",
+            field("speed_result"),
+            field("plan_speed"),
+            field("diagnosis")
+        ),
+        "apply_speed_fix" => format!(
+            "The fix is applied: {}. The fix reference is {}.",
+            field("fix"),
+            field("fix_id")
         ),
         "create_complaint" => format!(
             "I've raised the complaint. The complaint ID is {}.",
@@ -1069,8 +1100,10 @@ fn summarize_args(name: &str, args: &Value) -> String {
             .to_string()
     };
     match name {
-        "lookup_account" | "run_line_test" | "issue_credit" | "cancel_service" | "create_order"
-        | "check_complaint" => text("phone"),
+        "lookup_account" | "run_line_test" | "run_speed_test" | "issue_credit"
+        | "cancel_service" | "create_order" | "check_complaint" | "apply_speed_fix" => {
+            text("phone")
+        }
         "create_complaint" => format!("{}, {}", text("phone"), text("issue")),
         "book_visit" => format!("{}, {}", text("date"), text("window")),
         "transfer" => text("department"),
@@ -1086,6 +1119,13 @@ fn summarize_result(name: &str, result: &Value) -> String {
     match name {
         "lookup_account" => format!("{}, {}, {}", field("name"), field("status"), field("plan")),
         "run_line_test" => format!("{}, {}", field("result"), field("diagnosis")),
+        "run_speed_test" => format!(
+            "{}, {}, {}",
+            field("speed_result"),
+            field("plan_speed"),
+            field("diagnosis")
+        ),
+        "apply_speed_fix" => format!("{}, {}, {}", field("fix_id"), field("fix"), field("status")),
         "create_complaint" => format!("{}, {}", field("complaint_id"), field("status")),
         "book_visit" => format!(
             "{}, {}, {}",
@@ -1179,6 +1219,16 @@ mod tests {
             args: Default::default(),
             say: vec![name.into()],
         }
+    }
+
+    #[test]
+    fn a_transfer_announcement_triggers_the_reference_recovery() {
+        assert!(transfer_text(
+            "I'm transferring you to billing for the credit note."
+        ));
+        assert!(transfer_text("Let me put you through to billing."));
+        assert!(!transfer_text("Have a great day."));
+        assert!(!closing_text("I'm transferring you to billing."));
     }
 
     #[test]

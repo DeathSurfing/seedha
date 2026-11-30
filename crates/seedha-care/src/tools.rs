@@ -64,6 +64,23 @@ pub fn tool_registry() -> Vec<ToolDefinition> {
             &["phone"],
         ),
         tool(
+            "run_speed_test",
+            "Run a speed test on the customer's broadband line. Returns the measured speed, the plan speed, and a short diagnosis.",
+            json!({
+                "phone": {"type": "string", "description": "The registered mobile from the known facts"}
+            }),
+            &["phone"],
+        ),
+        tool(
+            "apply_speed_fix",
+            "Apply the speed-specific fix the caller accepted. Returns the exact fix reference, the fix, and the recheck time. It never creates a complaint or a visit.",
+            json!({
+                "phone": {"type": "string", "description": "The registered mobile from the known facts"},
+                "fix": {"type": "string", "description": "The fix the caller accepted"}
+            }),
+            &["phone", "fix"],
+        ),
+        tool(
             "create_complaint",
             "Create a complaint after the caller agrees to a resolution. Returns the exact complaint ID.",
             json!({
@@ -225,6 +242,27 @@ impl DemoTools {
                     "signal": self.fact("line_result"),
                     "diagnosis": self.fact("diagnosis"),
                     "last_ok": self.fact_or("last_ok", "2026-11-24"),
+                }))
+            }
+            "run_speed_test" => {
+                self.require_phone(&args)?;
+                Ok(json!({
+                    "phone": self.fact("registered_mobile"),
+                    "plan_speed": self.fact_or("plan_speed", &self.fact("plan")),
+                    "speed_result": self.fact("speed_result"),
+                    "diagnosis": self.fact("diagnosis"),
+                }))
+            }
+            "apply_speed_fix" => {
+                self.require_phone(&args)?;
+                required_str(&args, "fix")?;
+                Ok(json!({
+                    "fix_id": self.required_fact("fix_id")?,
+                    "speed_result": self.fact("speed_result"),
+                    "plan_speed": self.fact_or("plan_speed", &self.fact("plan")),
+                    "fix": self.fact("fix"),
+                    "status": "applied",
+                    "recheck": self.fact_or("recheck", "The speed will be rechecked in 24 hours"),
                 }))
             }
             "create_complaint" => {
@@ -449,6 +487,8 @@ mod tests {
         for name in [
             "lookup_account",
             "run_line_test",
+            "run_speed_test",
+            "apply_speed_fix",
             "create_complaint",
             "book_visit",
             "issue_credit",

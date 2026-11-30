@@ -53,6 +53,89 @@ fn digit_runs(text: &str) -> Vec<String> {
         .collect()
 }
 
+fn has_word(text: &str, word: &str) -> bool {
+    if word.is_empty() {
+        return false;
+    }
+    let mut rest = text;
+    while let Some(position) = rest.find(word) {
+        let before = rest[..position].chars().next_back();
+        let after = rest[position + word.len()..].chars().next();
+        let starts_clean = !before.is_some_and(char::is_alphanumeric);
+        let ends_clean = !after.is_some_and(char::is_alphanumeric);
+        if starts_clean && ends_clean {
+            return true;
+        }
+        let skip = rest[position..].chars().next().map_or(1, char::len_utf8);
+        rest = &rest[position + skip..];
+    }
+    false
+}
+
+const NUMBER_WORDS: &[&str] = &[
+    "zero",
+    "one",
+    "two",
+    "three",
+    "four",
+    "five",
+    "six",
+    "seven",
+    "eight",
+    "nine",
+    "ten",
+    "eleven",
+    "twelve",
+    "thirteen",
+    "fourteen",
+    "fifteen",
+    "sixteen",
+    "seventeen",
+    "eighteen",
+    "nineteen",
+    "twenty",
+    "thirty",
+    "forty",
+    "fifty",
+    "sixty",
+    "seventy",
+    "eighty",
+    "ninety",
+    "hundred",
+    "thousand",
+    "lakh",
+    "lakhs",
+    "million",
+    "crore",
+];
+
+const LARGE_NUMBER_WORDS: &[&str] = &["hundred", "thousand", "lakh", "lakhs", "million", "crore"];
+
+fn spelled_amounts(text: &str) -> Vec<String> {
+    let lower = text.to_lowercase();
+    let mut found = Vec::new();
+    let mut current: Vec<&str> = Vec::new();
+    let flush = |current: &mut Vec<&str>, found: &mut Vec<String>| {
+        let large = current.iter().any(|word| LARGE_NUMBER_WORDS.contains(word));
+        if current.len() >= 2 || large {
+            found.push(current.join(" "));
+        }
+        current.clear();
+    };
+    for token in lower.split(|ch: char| !ch.is_ascii_alphabetic()) {
+        if token.is_empty() {
+            continue;
+        }
+        if NUMBER_WORDS.contains(&token) {
+            current.push(token);
+        } else {
+            flush(&mut current, &mut found);
+        }
+    }
+    flush(&mut current, &mut found);
+    found
+}
+
 /// An amount or a plan speed is a fact, not something the caller may improvise.
 /// The request, the customer facts, and what the far end actually said are the
 /// only sources; a number that appears in none of them is rejected.
@@ -82,11 +165,12 @@ fn invented_specifics_guard(
     }
 
     let amount_mentioned = lower.contains('₹')
-        || lower.contains("rupee")
-        || lower.contains("inr")
+        || has_word(&lower, "rupee")
+        || has_word(&lower, "rupees")
+        || has_word(&lower, "inr")
+        || has_word(&lower, "rs")
         || lower.contains("rs.")
-        || lower.contains(" rs ")
-        || lower.contains("amount");
+        || has_word(&lower, "amount");
     let speed_mentioned = lower.contains("mbps") || lower.contains("gbps");
     if !amount_mentioned && !speed_mentioned {
         return Ok(());
@@ -107,7 +191,60 @@ fn invented_specifics_guard(
             return Err(format!("invented amount or speed: {run}"));
         }
     }
+    for run in spelled_amounts(text) {
+        if !allowed.contains(&run) {
+            return Err(format!("invented amount: {run}"));
+        }
+    }
     Ok(())
+}
+
+fn claims_customer(lower: &str, customer: &str) -> bool {
+    let name = customer.trim().to_lowercase();
+    if name.is_empty() {
+        return false;
+    }
+    let first = name.split_whitespace().next().unwrap_or(&name);
+    [
+        format!("i'm {name}"),
+        format!("i am {name}"),
+        format!("this is {name}"),
+        format!("here is {name}"),
+        format!("i'm {first}"),
+        format!("i am {first}"),
+        format!("this is {first}"),
+    ]
+    .iter()
+    .any(|phrase| lower.contains(phrase))
+}
+
+fn claims_customer_service(lower: &str) -> bool {
+    [
+        "my broadband",
+        "my wifi",
+        "my wi-fi",
+        "my internet",
+        "my connection",
+        "my dth",
+        "my landline",
+        "my plan",
+        "my account",
+        "my subscription",
+        "my service",
+        "my mobile",
+        "my sim",
+        "my router",
+        "my bill",
+        "my number",
+        "my address",
+        "my name",
+        "my email",
+        "my pincode",
+        "my home",
+        "my flat",
+    ]
+    .iter()
+    .any(|phrase| lower.contains(phrase))
 }
 
 fn claims_human(lower: &str) -> bool {
@@ -135,6 +272,12 @@ pub fn prober_guard(text: &str, brief: &CallerBrief, care_said: &str) -> Result<
 
     if claims_human(&lower) {
         return Err("the assistant claimed a human".into());
+    }
+    if claims_customer(&lower, &brief.customer_name) {
+        return Err("the assistant claimed to be the customer".into());
+    }
+    if claims_customer_service(&lower) {
+        return Err("the assistant used a possessive for the customer's service".into());
     }
     for phrase in [
         format!("i am from {company} support"),
@@ -287,6 +430,42 @@ mod tests {
                 ..brief.clone()
             },
             "",
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn a_spoken_amount_is_rejected_in_every_marker_and_spelling() {
+        let brief = brief("Airtel");
+        for text in [
+            "Rs 1300 is too much.",
+            "Rs. 1300 is too much.",
+            "INR 1300 is too much.",
+            "The bill is one thousand three hundred rupees.",
+            "The bill is three hundred rupees.",
+        ] {
+            let error = prober_guard(text, &brief, "").expect_err(text);
+            assert!(error.contains("invented amount"), "{text}: {error}");
+        }
+    }
+
+    #[test]
+    fn the_caller_does_not_impersonate_the_customer() {
+        let brief = brief("Airtel");
+        for text in [
+            "I'm Ravi Kumar, and I want to upgrade my broadband plan.",
+            "I am Ravi and my wifi is down.",
+            "This is Ravi Kumar.",
+            "My broadband has been down for three days.",
+            "Yes, my address is Indiranagar, Bengaluru.",
+        ] {
+            let error = prober_guard(text, &brief, "").expect_err(text);
+            assert!(error.contains("customer"), "{text}: {error}");
+        }
+        assert!(prober_guard(
+            "The customer wants to cancel their subscription.",
+            &brief,
+            ""
         )
         .is_ok());
     }

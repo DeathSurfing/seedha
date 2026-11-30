@@ -285,42 +285,49 @@ Docker `/api/evidence` instead.
 
 ### Verification
 
-- `cargo test --workspace` passes. The core has 165 unit tests; the line 17; the
-  caller 16; the care 27; the protocol 4; the e2e 6 independence tests plus the
-  ignored live call. There are 8 ignored tests: seven Postgres and the live
-  two-agent e2e.
+- `cargo test --workspace` passes. The core has 177 unit tests; the line 20; the
+  caller 18; the care 29; the protocol 4; the e2e 6 independence tests and one
+  amount-scanner test, plus the ignored live call. There are 8 ignored tests:
+  seven Postgres and the live two-agent e2e.
 - `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all
   -- --check` are clean.
 - The live e2e ran on the final code. The CPU path used Piper and no barge. The
   GPU path used TADA-3B and qwen3-4b, with the GPU override's
   `LINE_BARGE_IN=1`. Each row passed the full gate: the plan id, the model
   source, the company, the labelled outcome and reference, the detail, the
-  follow-up, the extra credit reference, the verified reference checks, the
-  transfer count, the declared wait, the DTMF digits, the care cast, the initial
-  hold, the closed line log, the interrupts and 500 ms barge turns, zero
-  near/far speech overlaps, every speech source, and every spoken amount.
+  follow-up, the extra credit reference, the verified reference checks, the care
+  tool result, the transfer count, the declared wait, the DTMF digits, the care
+  cast, the first care greeting and first substantive answer, the initial hold,
+  the closed line log, the interrupts and 500 ms barge turns, zero near/far
+  speech overlaps, every speech source, and every spoken amount.
 
   | Scenario | Stack | Holds | Route | Outcome | Wall |
   |---|---|---|---|---|---|
-  | `cancel_broadband` | CPU, Piper | initial | 2, 1 | `CANCELLATION` / `CANCEL-7788` | 127.2 s |
-  | `cancel_broadband` | GPU, TADA-3B | initial | 2, 1 | `CANCELLATION` / `CANCEL-7788` | 122.3 s |
-  | `new_connection` | GPU, TADA-3B | initial | 1, 1 | `ORDER` / `ORDER-5521` | 132.3 s |
-  | `billing_dispute` | GPU, TADA-3B | initial | 3, 1 | `CREDIT` / `CREDIT-9911` | 123.3 s |
-  | `complaint_status` | GPU, TADA-3B | initial | 7, 1 | `STATUS` / `CMP-3391` | 119.8 s |
-  | `engineer_visit` | GPU, TADA-3B | initial | 5, 2 | `VISIT` / `VISIT-2210` | 137.8 s |
-  | `dth_no_signal` | GPU, TADA-3B | initial | 6 | `COMPLAINT` / `AIRTEL-6221` | 102.7 s |
-  | `address_change` | GPU, TADA-3B | initial | 8 | `ADDRESS` / `ADDR-3310` | 107.7 s |
-  | `plan_change` | GPU, TADA-3B | initial | 2, 2 | `PLAN CHANGE` / `CHANGE-6642` | 121.3 s |
-  | `generic_support` | GPU, TADA-3B | initial | 2 | `CASE` / `CASE-9000` | 105.2 s |
-  | `broadband_outage` | GPU, TADA-3B | 30 + 90 s, 1.0 | 5, 2 | `COMPLAINT` / `AIRTEL-4821` + `CR-3DAY-4821` | 323.9 s |
-  | `broadband_outage` | GPU, TADA-3B | 30 + 90 s, 0.05 | 5, 2 | `COMPLAINT` / `AIRTEL-4821` + `CR-3DAY-4821` | 219.8 s |
-  | `broadband_outage` (Jio) | GPU, TADA-3B | 30 + 90 s, 1.0 | 5, 2 | `COMPLAINT` / `JIO-4821` + `CR-3DAY-4821` | 339.9 s |
+  | `cancel_broadband` (subscription) | GPU, TADA-3B | initial | 2, 1 | `CANCELLATION` / `CANCEL-7788` | 126.6 s |
+  | `cancel_broadband` | CPU, Piper | initial | 2, 1 | `CANCELLATION` / `CANCEL-7788` | 165.4 s |
+  | `cancel_broadband` | GPU, TADA-3B | initial | 2, 1 | `CANCELLATION` / `CANCEL-7788` | 112.5 s |
+  | `new_connection` | GPU, TADA-3B | initial | 1, 1 | `ORDER` / `ORDER-5521` | 125.1 s |
+  | `billing_dispute` | GPU, TADA-3B | initial | 3, 1 | `CREDIT` / `CREDIT-9911` | 117.6 s |
+  | `complaint_status` | GPU, TADA-3B | initial | 7, 1 | `STATUS` / `CMP-3391` | 105.0 s |
+  | `engineer_visit` | GPU, TADA-3B | initial | 5, 2 | `VISIT` / `VISIT-2210` | 145.7 s |
+  | `dth_no_signal` | GPU, TADA-3B | initial | 6 | `COMPLAINT` / `AIRTEL-6221` | 141.2 s |
+  | `address_change` | GPU, TADA-3B | initial | 8 | `ADDRESS` / `ADDR-3310` | 109.5 s |
+  | `plan_change` | GPU, TADA-3B | initial | 2, 2 | `PLAN CHANGE` / `CHANGE-6642` | 159.8 s |
+  | `generic_support` | GPU, TADA-3B | initial | 2 | `CASE` / `CASE-9000` | 107.0 s |
+  | `broadband_outage` (wifi fault) | GPU, TADA-3B | 30 s | 5, 2 | `COMPLAINT` / `AIRTEL-4821` + visit | 197.5 s |
+  | `slow_speed` (wifi slow) | GPU, TADA-3B | initial | 5, 8 | `SPEED FIX` / `SPEED-5140` | 140.2 s |
+  | `broadband_outage` (Airtel) | GPU, TADA-3B | 30 + 90 s, 1.0 | 5, 2 | `COMPLAINT` / `AIRTEL-4821` + `CR-3DAY-4821` | 369.4 s |
+  | `broadband_outage` (Airtel repeat) | GPU, TADA-3B | 30 + 90 s, 1.0 | 5, 2 | `COMPLAINT` / `AIRTEL-4821` + `CR-3DAY-4821` | 337.2 s |
+  | `broadband_outage` (Jio) | GPU, TADA-3B | 30 + 90 s, 1.0 | 5, 2 | `COMPLAINT` / `JIO-4821` + `CR-3DAY-4821` | 364.9 s |
+  | `broadband_outage` | GPU, TADA-3B | 30 + 90 s, 0.05 | 5, 2 | `COMPLAINT` / `AIRTEL-4821` + `CR-3DAY-4821` | 224.6 s |
 
-  The broadband rows recorded 2 transfers, 120 s of declared holds, 2
-  interrupts (one per direction), and 2 Barge turns with `gap_ms: 500`. The
-  0.05 run is the fast repeatable gate; the 1.0 runs are the real-hold evidence.
-  The generic row is the unseen request: `CASE` / `CASE-9000`, no loop. The
-  plan-change row is the upgrade: `PLAN CHANGE` / `CHANGE-6642`, not an order.
+  The credit rows recorded 2 transfers, 120 s of declared holds, 2 interrupts
+  (one per direction), and 2 Barge turns with `gap_ms: 500`. The wifi-fault row
+  recorded 1 transfer, 30 s, and no unasked credit. The 0.05 run is the fast
+  repeatable gate; the 1.0 runs are the real-hold evidence. Earlier 1.0 runs on
+  the same transfer code passed at 330.2 s and 340.2 s. The generic row is the
+  unseen request: `CASE` / `CASE-9000`, no loop. The plan-change row is the
+  upgrade: `PLAN CHANGE` / `CHANGE-6642`, not an order.
 - `python tools/independence_smoke.py` passes against the live Docker stack.
   It reads the current `/api/evidence`, not a stale capture, and checks the
   model source, the company, the transfer/wait consistency, the follow-up, the
@@ -352,12 +359,17 @@ default, and the line injects the observer token into the page.
 
 Open <http://localhost:8080> and press **Connect**. The request box drives the
 call plan through the local System 1 model. The sample is the broadband outage;
-try `cancel my wifi`, `new broadband connection`, `upgrade my broadband plan`,
-`billing dispute about an extra charge`, `what is the status of my complaint`,
-`book an engineer`, `my DTH has no signal`, `change my address`, `my Jio
-broadband is down`, or an unseen request such as `my corporate VPN keeps
-disconnecting`. A full broadband call takes about 5:30 with the real 30 s and
-90 s holds; the single-leg plans are shorter. The UI shows the route in the
+try `cancel my wifi`, `Cancel my subscription from airtel`, `My wifi isn't
+working please help`, `My wifi is slow please fix`, `new broadband connection`,
+`upgrade my broadband plan`, `billing dispute about an extra charge`, `what is
+the status of my complaint`, `book an engineer`, `my DTH has no signal`, `change
+my address`, `my Jio broadband is down`, or an unseen request such as `my
+corporate VPN keeps disconnecting`. The three sample requests are three plans:
+the subscription is a retention cancellation (`CANCELLATION`), the
+not-working wifi is a broadband fault with a line test, a complaint, and a
+visit (`COMPLAINT`), and the slow wifi is a speed test and a speed fix
+(`SPEED FIX`). A full broadband call takes about 5:30 to 6:10 with the real
+30 s and 90 s holds; the single-leg plans are shorter. The UI shows the route in the
 keypad, the cast as each role joins, and the labelled outcome with the extra
 credit reference and the follow-up in the result card. The started event
 carries the chosen plan, the company, the model the planner used, and the model
@@ -498,7 +510,7 @@ The status pill shows the detected line state: `IVR`, `TRANSFERRING`, `HOLD
 m:ss`, `OTHER SPEAKING`, `LISTENING`, `WAITING`, `YOUR TURN`, `SPEAKING`, `AI
 CONNECTED`, `HUMAN CONNECTED`, and `ENDED`.
 
-A full call takes about 5:30 to 5:45 with the real 30 s and 90 s holds. The dev-only
+A full call takes about 5:30 to 6:10 with the real 30 s and 90 s holds. The dev-only
 `DEMO_HOLD_SCALE=0` and `DEMO_NO_AUDIO=1` bypass the detector; the line logs
 that. `DEMO_DETECTOR=off` (or `LINE_DETECTOR=off`) is for unit tests only. A
 live run logs that the detector was on. `LINE_HOLD_SILENT=1` and
@@ -510,19 +522,20 @@ grants each interrupted agent a turn after 500 ms of silence.
 
 ```powershell
 cargo build -p seedha-line -p seedha-caller -p seedha-care
-$env:E2E_SCENARIO = "cancel"   # broadband | cancel | new | billing | status | visit | dth | address | upgrade | generic | jio
+$env:E2E_SCENARIO = "cancel"   # broadband | cancel | subscription | wifi_fault | wifi_slow | new | billing | status | visit | dth | address | upgrade | generic | jio
 cargo test -p seedha-e2e --test two_agent_e2e -- --ignored --nocapture
 ```
 
 It starts the line on `18080` and the two agents on `18091`/`18092`, drives the
 line's observer API, and asserts the plan id, the model source, the company, the
 labelled outcome and reference, the detail, the follow-up, the extra credit
-reference, the verified reference checks, the transfer count, the declared wait,
-the DTMF digits, the care cast, the closed line log, the holds, the barge
-interrupts and 500 ms turns, and zero speech overlaps. It also fails on any
-`guard` or `scripted` speech source, requires every agent line to be model
-generated, and rejects a spoken rupee amount or plan speed that no tool result
-or the request contains. It uses the real line protocol; it never calls into an
+reference, the verified reference checks, the care tool results, the transfer
+count, the declared wait, the DTMF digits, the care cast, the first care
+greeting and the first substantive care answer, the closed line log, the holds,
+the barge interrupts and 500 ms turns, and zero speech overlaps. It also fails
+on any `guard` or `scripted` speech source, requires every agent line to be
+model generated, and rejects a spoken rupee amount or plan speed that no tool
+result or the request contains, including `Rs`, `INR`, and a spelled amount. It uses the real line protocol; it never calls into an
 agent. To drive an already-running stack instead, set `E2E_EXTERNAL=1` (default
 `http://127.0.0.1:8080`, `dev-observer-token`); `E2E_LINE` and `E2E_OBSERVER`
 override them. Set `E2E_BARGE=1` when the stack runs with `LINE_BARGE_IN=1`,
@@ -643,9 +656,13 @@ starting after the spoken message.
   plan opens a specialist case with a case reference, not an invented complaint
   ID. Adding a new intent means adding a builder arm and, when needed, a care
   tool.
-- Both guards reject a spoken amount, rupee figure, or plan speed that is not
-  in the request, the plan facts, or a tool result. A four-digit invented rupee
-  figure is caught even though it is shorter than the six-digit reference scan.
+- Both guards reject a spoken amount or plan speed that is not in the request,
+  the plan facts, or a tool result. The markers are `₹`, `Rs`, `INR`, `amount`,
+  Mbps, and Gbps; a spelled amount ("one thousand three hundred rupees") is
+  rejected too. A four-digit invented rupee figure is caught even though it is
+  shorter than the six-digit reference scan. The caller guard also rejects an
+  identity claim ("I'm Ravi Kumar") and a possessive for the customer's
+  service or address ("my broadband", "my address").
 - The care cast is selected from the plan, not generated at runtime. The role
   prompt is generated from the `RoleBrief`.
 - The caller verifies a reference it actually heard with a deterministic
@@ -653,11 +670,17 @@ starting after the spoken message.
   model. The caller's model has only the lookup tool, so it cannot leak a tool
   name into a line.
 - The plan's credit handoff has a line-level safety net: if the technical model
-  has finished its own tools and the caller asked for the credit but the model
-  did not issue the transfer, the line executes the plan's credit transfer. The
-  transfer is held until the caller verifies the complaint reference, and the
-  care role completes a missing reference tool before it closes, then speaks the
-  result from its model. The role still talks; the plan owns the action.
+  has finished the outcome tools and the caller asked for the credit but the
+  model did not issue the transfer, the line executes the plan's credit transfer.
+  Only outcome tools gate that transfer; a skipped account lookup or line test
+  does not. The transfer is held until the caller verifies the complaint
+  reference. The care role completes a missing reference tool before it closes
+  or announces a transfer, then speaks the result from its model. The role still
+  talks; the plan owns the action.
+- The front office has the same plan handoff: after the caller's first
+  substantive turn, if the model did not call its transfer and the next leg is
+  not the credit leg, the line transfers to technical. The technical leg then
+  runs the line test, the complaint, and the visit.
 - The barge is plan-driven and detector-timed for every plan. The line
   synthesizes the interjection in the current role's voice, waits for the
   detector's speech frames, cuts the other side, and grants the interrupted
@@ -675,6 +698,12 @@ starting after the spoken message.
   instead of producing an outcome.
 - If the model is unreachable, the scripted fallback follows the plan's gates
   and speaks the plan's references; it is a safety net, not the verified path.
+  The live e2e fails any `guard` or `scripted` speech line.
+- `tools/model_hillclimb.py` still scores the broadband beats; the
+  multi-scenario gate is the live e2e.
+- A line-only `docker compose up -d line` still leaves the caller and care on
+  the old line session. Recreate the three services together; the default
+  one-command compose does.
 - The line log and the other side's transcript are checked; the privileged
   observer state is not part of the leak scan because the UI is allowed to see
   the request and tool telemetry.
@@ -696,7 +725,7 @@ just llama-fast                  # 4B on 11435
 just tts                         # Piper on 11500
 just system1                     # System 1 detector on 11502
 just e2e                         # live two-agent test through the line
-# The same gate for another request shape (broadband | cancel | new | billing | status | visit | dth | address | upgrade | generic | jio):
+# The same gate for another request shape (broadband | cancel | subscription | wifi_fault | wifi_slow | new | billing | status | visit | dth | address | upgrade | generic | jio):
 #   $env:E2E_SCENARIO="cancel"; cargo test -p seedha-e2e --test two_agent_e2e -- --ignored --nocapture
 # Drive an already-running Docker stack, and include the barge assertions:
 #   $env:E2E_EXTERNAL="1"; $env:E2E_BARGE="1"; $env:E2E_TIMEOUT_S="900"

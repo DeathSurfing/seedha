@@ -59,6 +59,92 @@ fn digit_runs(text: &str) -> Vec<String> {
         .collect()
 }
 
+fn has_word(text: &str, word: &str) -> bool {
+    if word.is_empty() {
+        return false;
+    }
+    let mut rest = text;
+    while let Some(position) = rest.find(word) {
+        let before = rest[..position].chars().next_back();
+        let after = rest[position + word.len()..].chars().next();
+        let starts_clean = !before.is_some_and(char::is_alphanumeric);
+        let ends_clean = !after.is_some_and(char::is_alphanumeric);
+        if starts_clean && ends_clean {
+            return true;
+        }
+        let skip = rest[position..].chars().next().map_or(1, char::len_utf8);
+        rest = &rest[position + skip..];
+    }
+    false
+}
+
+const NUMBER_WORDS: &[&str] = &[
+    "zero",
+    "one",
+    "two",
+    "three",
+    "four",
+    "five",
+    "six",
+    "seven",
+    "eight",
+    "nine",
+    "ten",
+    "eleven",
+    "twelve",
+    "thirteen",
+    "fourteen",
+    "fifteen",
+    "sixteen",
+    "seventeen",
+    "eighteen",
+    "nineteen",
+    "twenty",
+    "thirty",
+    "forty",
+    "fifty",
+    "sixty",
+    "seventy",
+    "eighty",
+    "ninety",
+    "hundred",
+    "thousand",
+    "lakh",
+    "lakhs",
+    "million",
+    "crore",
+];
+
+const LARGE_NUMBER_WORDS: &[&str] = &["hundred", "thousand", "lakh", "lakhs", "million", "crore"];
+
+/// A spelled amount ("one thousand three hundred rupees") has no digit run.
+/// A run of two or more number words, or any hundred/thousand word, is an
+/// amount the allowed facts must contain.
+fn spelled_amounts(text: &str) -> Vec<String> {
+    let lower = text.to_lowercase();
+    let mut found = Vec::new();
+    let mut current: Vec<&str> = Vec::new();
+    let flush = |current: &mut Vec<&str>, found: &mut Vec<String>| {
+        let large = current.iter().any(|word| LARGE_NUMBER_WORDS.contains(word));
+        if current.len() >= 2 || large {
+            found.push(current.join(" "));
+        }
+        current.clear();
+    };
+    for token in lower.split(|ch: char| !ch.is_ascii_alphabetic()) {
+        if token.is_empty() {
+            continue;
+        }
+        if NUMBER_WORDS.contains(&token) {
+            current.push(token);
+        } else {
+            flush(&mut current, &mut found);
+        }
+    }
+    flush(&mut current, &mut found);
+    found
+}
+
 /// The tool result and the plan facts are the only sources for an amount or a
 /// plan speed. A four-digit rupee figure the tool never returned is rejected;
 /// the generic six-digit scan never saw it.
@@ -69,11 +155,12 @@ fn invented_amount_guard(
 ) -> Result<(), String> {
     let lower = text.to_lowercase();
     let mentioned = lower.contains('₹')
-        || lower.contains("rupee")
-        || lower.contains("inr")
+        || has_word(&lower, "rupee")
+        || has_word(&lower, "rupees")
+        || has_word(&lower, "inr")
+        || has_word(&lower, "rs")
         || lower.contains("rs.")
-        || lower.contains(" rs ")
-        || lower.contains("amount")
+        || has_word(&lower, "amount")
         || lower.contains("mbps")
         || lower.contains("gbps");
     if !mentioned {
@@ -92,6 +179,11 @@ fn invented_amount_guard(
     for run in digit_runs(text) {
         if !allowed.contains(&run) {
             return Err(format!("invented amount or speed: {run}"));
+        }
+    }
+    for run in spelled_amounts(text) {
+        if !allowed.contains(&run) {
+            return Err(format!("invented amount: {run}"));
         }
     }
     Ok(())
@@ -325,6 +417,27 @@ mod tests {
             "",
         )
         .is_ok());
+    }
+
+    #[test]
+    fn a_spoken_amount_is_rejected_in_every_marker_and_spelling() {
+        for text in [
+            "Rs 1300 is the credit.",
+            "Rs. 1300 is the credit.",
+            "INR 1300 is the credit.",
+            "The credit is one thousand three hundred rupees.",
+            "The credit is three hundred rupees.",
+        ] {
+            let error = care_guard(
+                text,
+                &brief(false),
+                &done("issue_credit"),
+                &["{\"credit_amount\":\"3-day credit\"}".to_string()],
+                "",
+            )
+            .expect_err(text);
+            assert!(error.contains("invented amount"), "{text}: {error}");
+        }
     }
 
     #[test]

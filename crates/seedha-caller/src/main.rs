@@ -458,28 +458,38 @@ impl Runtime {
         let mut messages = self.agent.messages.clone();
         messages.push(AgentMessage::assistant(rejected));
         messages.push(AgentMessage::user(format!(
-            "Your last line was rejected: {error}. Say one short neutral sentence asking the agent to continue. Do not state a reference, number, amount, speed, move, date, or promise. No tool calls."
+            "Your last line was rejected: {error}. Say one short neutral sentence asking the agent to continue. Use the third person: never say 'my' and never say 'I'm <customer name>'. Do not state a reference, number, amount, speed, move, date, or promise. No tool calls."
         )));
-        let reply = match model
-            .agent_reply_constrained(&self.agent.system, &messages)
-            .await
-        {
-            Ok(reply) => reply,
-            Err(error) => {
-                warn!(%error, "caller repair failed");
-                return None;
+        let mut last = String::new();
+        for attempt in 0..2 {
+            if attempt == 1 {
+                messages.push(AgentMessage::assistant(&last));
+                messages.push(AgentMessage::user(
+                    "That line still fails. Reply with one neutral third-person sentence only, for example: \"Could you please continue with the verification?\" Do not use 'my' or name the customer.",
+                ));
             }
-        };
-        let text = strip_expression_tags(reply.content.trim());
-        if text.is_empty()
-            || text.chars().count() > MAX_REPLY_CHARS
-            || !reply.tool_calls.is_empty()
-            || prober_guard(&text, brief, &self.care_said).is_err()
-        {
-            warn!(text = %text, "caller repair did not pass the guard");
-            return None;
+            let reply = match model
+                .agent_reply_constrained(&self.agent.system, &messages)
+                .await
+            {
+                Ok(reply) => reply,
+                Err(error) => {
+                    warn!(%error, "caller repair failed");
+                    return None;
+                }
+            };
+            let text = strip_expression_tags(reply.content.trim());
+            if !text.is_empty()
+                && text.chars().count() <= MAX_REPLY_CHARS
+                && reply.tool_calls.is_empty()
+                && prober_guard(&text, brief, &self.care_said).is_ok()
+            {
+                return Some((text, reply.source, reply.latency_ms));
+            }
+            warn!(text = %text, attempt, "caller repair did not pass the guard");
+            last = text;
         }
-        Some((text, reply.source, reply.latency_ms))
+        None
     }
 
     async fn generate(&mut self) -> (String, String, u32) {
@@ -532,7 +542,7 @@ impl Runtime {
                     if round < MAX_TOOL_ROUNDS {
                         self.agent.messages.push(AgentMessage::assistant(&text));
                         self.agent.messages.push(AgentMessage::user(format!(
-                            "Your last line was rejected: {error}. Answer again in plain speech, with no tool syntax. Do not state a reference, a number, an amount, a speed, a move, or a promise. Ask the agent for the value instead."
+                            "Your last line was rejected: {error}. Answer again in plain speech, with no tool syntax. Use the third person: never say 'my' and never say 'I'm <customer name>'; say 'the customer' and 'the customer's service'. Do not state a reference, a number, an amount, a speed, a move, or a promise. Ask the agent for the value instead."
                         )));
                         continue;
                     }
