@@ -88,7 +88,7 @@ impl Speech for SarvamSpeech {
         let body = self
             .http
             .transcribe(TranscribeRequest {
-                audio: chunk.bytes,
+                audio: chunk.wav_bytes(),
                 model: TRANSCRIBE_MODEL.into(),
                 mode: TRANSCRIBE_MODE.into(),
                 language: None,

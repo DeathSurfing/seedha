@@ -4,7 +4,7 @@ use std::time::Duration;
 use chrono::{DateTime, NaiveDate, Utc};
 use seedha_adapters::model::ModelClient;
 use seedha_adapters::speech::{Speech, Voice};
-use seedha_adapters::telephony::{AudioChunk, LegHandle, Telephony, TelephonyEvent};
+use seedha_adapters::telephony::{AudioChunk, Denoiser, LegHandle, Telephony, TelephonyEvent};
 use seedha_core::{
     classify_department_reply, classify_turn, consent_gate, extract_outcome, fast_path,
     generate_brief, parse_menu, AgentOutcome, CallAgent, ConsentRecord, Decision, EndReason,
@@ -242,6 +242,7 @@ impl LegRunner {
             machine,
             agent: CallAgent::new(goal),
             events: telephony_events,
+            denoiser: Denoiser::new(),
             last_menu_prompt: None,
             last_at_ms: 0,
             started,
@@ -285,6 +286,7 @@ struct ActiveLeg {
     machine: LegStateMachine,
     agent: CallAgent,
     events: broadcast::Receiver<TelephonyEvent>,
+    denoiser: Denoiser,
     last_menu_prompt: Option<String>,
     last_at_ms: u64,
     started: time::Instant,
@@ -451,6 +453,8 @@ impl ActiveLeg {
     }
 
     async fn on_media(&mut self, chunk: AudioChunk) -> Option<LegOutcome> {
+        let (chunk, activity) = self.denoiser.process(chunk);
+
         let transcript = match self.speech.transcribe(chunk.clone()).await {
             Ok(transcript) => transcript,
             Err(error) => return Some(self.failed(error.to_string())),
@@ -462,11 +466,11 @@ impl ActiveLeg {
             return self.on_bridged_media(&transcript.text);
         }
 
-        let turn = classify_turn(&transcript.text, chunk.speech, chunk.music);
+        let turn = classify_turn(&transcript.text, activity.speech, activity.music);
 
         let actions = self.machine.on_event(LegEvent::AudioWindow {
-            speech: chunk.speech,
-            music: chunk.music,
+            speech: activity.speech,
+            music: activity.music,
             transcript: transcript.text.clone(),
         });
         if let Some(outcome) = self.execute_actions(actions).await {

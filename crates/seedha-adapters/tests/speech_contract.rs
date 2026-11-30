@@ -1,11 +1,13 @@
 use seedha_adapters::speech::mock::MockSpeech;
 use seedha_adapters::speech::{Speech, SpeechError, Transcript, Voice};
-use seedha_adapters::telephony::{AudioChunk, AudioClip};
+use seedha_adapters::telephony::{AudioChunk, AudioClip, AudioEncoding};
 
 fn chunk(text: &str) -> AudioChunk {
     AudioChunk {
         bytes: text.as_bytes().to_vec(),
         sample_rate: 8_000,
+        channels: 1,
+        encoding: AudioEncoding::Text,
         at_ms: 0,
         speech: 1.0,
         music: 0.0,

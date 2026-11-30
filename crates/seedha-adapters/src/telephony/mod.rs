@@ -7,9 +7,13 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
+pub mod denoise;
 pub mod mock;
+pub mod pcm;
 pub mod trace;
 pub mod twilio;
+
+pub use denoise::{Activity, Denoiser};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -37,10 +41,20 @@ impl std::fmt::Display for LegHandle {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AudioEncoding {
+    Text,
+    Wav,
+    Pcm16Le,
+    Mulaw8,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct AudioChunk {
     pub bytes: Vec<u8>,
     pub sample_rate: u32,
+    pub channels: u8,
+    pub encoding: AudioEncoding,
     pub at_ms: u64,
     pub speech: f32,
     pub music: f32,

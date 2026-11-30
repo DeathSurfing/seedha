@@ -201,6 +201,8 @@ async fn run_leg(
                 machine.on_event(LegEvent::HoldStarted);
             }
             TelephonyEvent::Media { chunk, .. } => {
+                // Text replay carries no PCM, so the denoiser would pass it
+                // through unchanged and the fixture levels would stay intact.
                 let transcript = speech
                     .transcribe(chunk.clone())
                     .await

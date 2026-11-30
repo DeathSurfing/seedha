@@ -91,6 +91,26 @@ and production. The states are `IVR`, `TRANSFERRING`, `HOLD`, `OTHER_SPEAKING`,
 The old hand-authored `classify(transcript, speech, music)` path remains as a
 `TurnClassifier` implementation for the recorded trace tests.
 
+### Far-end denoising (adapter path)
+
+The production adapter path cleans inbound far-end audio before transcription
+and turn classification. `ActiveLeg::on_media` runs `Denoiser::process` first:
+8 kHz mono PCM16 is resampled to 48 kHz, cleaned with `nnnoiseless` (a BSD-3
+RNNoise port), and resampled back. Mu-law is decoded to PCM; a valid 8 kHz mono
+PCM16 WAV is parsed and rebuilt. RNNoise's VAD replaces the chunk's speech level
+with the 90th-percentile frame probability, gated below 0.5 to 0; music is
+preserved. Text, other rates, other channel counts, and the 4-byte fake RIFF
+pass through unchanged, so the demo and replay fixtures keep their hand-authored
+levels.
+
+On the 23.9 s `crates/seedha-adapters/tests/fixtures/ivr-root-8k.wav` with
+deterministic white noise at 5 dB SNR, the quiet-frame noise floor fell 13.07 dB
+and speech RMS fell 0.75 dB. A noisy 2 s speech chunk scored 0.998 on the VAD;
+quiet and loud noise-only chunks both scored 0.0. The demo plays one-way audio
+and has no inbound PCM, so this stage does not change the demo. The live Twilio
+media path and the 20 ms chunker are not built; the denoiser expects
+utterance-sized chunks and does not carry FIR state across frames.
+
 ### The System 1 audio layer
 
 `tools/system1` is a free local Python sidecar on `11502`, in its own venv.
