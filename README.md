@@ -761,6 +761,7 @@ python tools/realism_eval.py --state <state.json> --hold-evidence <holds.json>
 
 ## Documents
 
+- [Pitch deck](deck/seedha-pitch.pdf) ([HTML source](deck/seedha-deck.html), [renderer](deck/render.py))
 - [Architecture and implementation plan](docs/plans/2026-11-27_182951-seedha-architecture.md)
 - [Navigation design, the single turn](docs/design/navigation.md)
 - [Agentic loop, the call](docs/design/agentic-loop.md)
