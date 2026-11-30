@@ -16,6 +16,7 @@ pub mod fast_path;
 pub mod guard;
 pub mod plan;
 pub mod prompt;
+pub mod verify;
 
 const LOW_BUDGET_TURNS: u8 = 3;
 

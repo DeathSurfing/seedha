@@ -129,18 +129,11 @@ impl TwilioTelephony {
             .cloned()
             .ok_or(TelephonyError::UnknownLeg(*handle))
     }
-}
 
-#[async_trait]
-impl Telephony for TwilioTelephony {
-    async fn dial(
-        &self,
-        _request_id: Uuid,
-        entry: &EntryPoint,
-    ) -> Result<LegHandle, TelephonyError> {
+    async fn place_call(&self, to: String) -> Result<LegHandle, TelephonyError> {
         let handle = LegHandle::new(Uuid::new_v4());
         let call = CreateCall {
-            to: self.number_for(&entry.channel)?,
+            to,
             from: self.from_number.clone(),
             url: format!("{}/twilio/voice?leg={handle}", self.webhook_base_url),
             status_callback: format!("{}/twilio/status?leg={handle}", self.webhook_base_url),
@@ -154,6 +147,27 @@ impl Telephony for TwilioTelephony {
             .insert(handle, call_sid);
 
         Ok(handle)
+    }
+}
+
+#[async_trait]
+impl Telephony for TwilioTelephony {
+    async fn dial(
+        &self,
+        _request_id: Uuid,
+        entry: &EntryPoint,
+    ) -> Result<LegHandle, TelephonyError> {
+        self.place_call(self.number_for(&entry.channel)?).await
+    }
+
+    async fn dial_user(&self, _request_id: Uuid, phone: &str) -> Result<LegHandle, TelephonyError> {
+        if phone.trim().is_empty() {
+            return Err(TelephonyError::Message(
+                "twilio: the user phone is empty".into(),
+            ));
+        }
+
+        self.place_call(phone.to_string()).await
     }
 
     async fn press(&self, handle: &LegHandle, digit: char) -> Result<(), TelephonyError> {

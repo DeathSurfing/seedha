@@ -151,6 +151,11 @@
     color: var(--amber); border: 1px solid rgba(210,153,34,0.35); border-radius: 999px;
     padding: 3px 7px; white-space: nowrap;
   }
+  .verified {
+    font-family: var(--mono); font-size: 9.5px; letter-spacing: 0.06em; text-transform: uppercase;
+    color: var(--green); border: 1px solid rgba(63,185,80,0.4); border-radius: 999px;
+    padding: 3px 7px; white-space: nowrap;
+  }
   .detail { font-size: 13px; color: var(--muted); line-height: 1.45; min-height: 38px; overflow-wrap: anywhere; }
   .timer { margin-top: auto; font-family: var(--mono); font-size: 22px; letter-spacing: 0.04em; }
   .leg[data-state="human"] .timer { color: var(--green); }
@@ -158,6 +163,12 @@
   .sub { font-family: var(--mono); font-size: 10px; color: var(--dim); overflow-wrap: anywhere; }
 
   .log-panel { margin-top: 14px; }
+  .brief-panel { margin-top: 14px; }
+  .brief-text { margin: 0; font-size: 15px; line-height: 1.5; color: var(--text); }
+  .outcome-panel { margin-top: 14px; border-color: rgba(63,185,80,0.35); }
+  .outcome-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; }
+  .outcome-grid .label { display: block; margin-bottom: 5px; }
+  .outcome-value { font-size: 15px; color: var(--text); font-weight: 650; overflow-wrap: anywhere; }
   .log { height: 250px; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; }
   .log-row {
     display: flex; align-items: baseline; gap: 8px;
@@ -270,6 +281,31 @@
         </section>
       </div>
 
+      <section class="panel brief-panel" id="brief-panel" hidden aria-labelledby="brief-title">
+        <div class="panel-head">
+          <h2 id="brief-title">Call brief</h2>
+          <span class="pill" data-tone="human">played before the bridge</span>
+        </div>
+        <p class="brief-text" id="brief-text"></p>
+      </section>
+
+      <section class="panel outcome-panel" id="outcome-panel" hidden aria-labelledby="outcome-title">
+        <div class="panel-head">
+          <h2 id="outcome-title">Outcome</h2>
+          <span class="pill" data-tone="human" id="outcome-pill">captured</span>
+        </div>
+        <div class="outcome-grid">
+          <div>
+            <span class="label">Complaint id</span>
+            <div class="outcome-value mono" id="outcome-id">unknown</div>
+          </div>
+          <div>
+            <span class="label">Promised by</span>
+            <div class="outcome-value mono" id="outcome-date">unknown</div>
+          </div>
+        </div>
+      </section>
+
       <div class="section-head">
         <h2 class="label">Call legs</h2>
         <span class="mono" id="legs-count"></span>
@@ -338,13 +374,14 @@
     "use strict";
 
     const $ = (id) => document.getElementById(id);
-    const TERMINAL = new Set(["human_reached", "ended", "cancelled", "no_plan"]);
+    const TERMINAL = new Set(["human_reached", "bridged", "ended", "cancelled", "no_plan"]);
     const HUMAN_STATES = new Set(["human_detected", "verifying_department", "bridging", "bridged"]);
     const LEVELS = { front_line: "front line", nodal: "nodal", appellate: "appellate" };
     const STATUS_TONES = {
       queued: "live",
       running: "live",
       human_reached: "human",
+      bridged: "human",
       ended: "idle",
       cancelled: "bad",
       no_plan: "warn"
@@ -563,10 +600,10 @@
         case "pressing": return "Sending digits.";
         case "awaiting_user": return "Waiting for a user detail.";
         case "holding": return "On hold. Waiting for a human.";
-        case "human_detected": return "Human detected. Verification pending.";
+        case "human_detected": return "Human detected. Asking the department.";
         case "verifying_department": return "Verifying the department. Not confirmed.";
-        case "bridging": return "Bridging the user into the call.";
-        case "bridged": return "Bridged. Verification still pending.";
+        case "bridging": return "Department verified. Bridging the user into the call.";
+        case "bridged": return "Bridged. You are with the department.";
         case "ended": return "Ended.";
         case "failed": return "Failed.";
         default: return humanize(leg.state) + ".";
@@ -613,11 +650,15 @@
       const badge = document.createElement("span");
       badge.className = "badge";
       badge.textContent = stateLabel(leg.state);
+      const verified = document.createElement("span");
+      verified.className = "verified";
+      verified.textContent = "verified";
+      verified.hidden = !leg.verified;
       const pending = document.createElement("span");
       pending.className = "pending";
       pending.textContent = "Verification pending";
-      pending.hidden = !HUMAN_STATES.has(leg.state);
-      top.append(dot, dept, badge, pending);
+      pending.hidden = !HUMAN_STATES.has(leg.state) || Boolean(leg.verified);
+      top.append(dot, dept, badge, verified, pending);
 
       const detail = document.createElement("div");
       detail.className = "detail";
@@ -635,6 +676,7 @@
         el: el,
         deptEl: dept,
         badgeEl: badge,
+        verifiedEl: verified,
         pendingEl: pending,
         detailEl: detail,
         timerEl: timer,
@@ -643,6 +685,8 @@
         channel: channel,
         state: leg.state || "queued",
         detail: initialDetail(leg),
+        verified: Boolean(leg.verified),
+        verificationResolved: Boolean(leg.verified),
         startedMs: parseTime(leg.started_at),
         fixedSeconds: fixedSeconds(leg)
       };
@@ -658,6 +702,10 @@
         record.channel = leg.channel;
         record.subEl.textContent = leg.channel + " · leg " + record.legId.slice(0, 8);
       }
+      if (leg.verified) {
+        record.verified = true;
+        record.verificationResolved = true;
+      }
       if (!record.startedMs) record.startedMs = parseTime(leg.started_at);
       if (record.fixedSeconds == null) {
         const fixed = fixedSeconds(leg);
@@ -672,7 +720,8 @@
       record.el.dataset.state = cardTone(record.state);
       record.badgeEl.textContent = stateLabel(record.state);
       record.detailEl.textContent = record.detail;
-      record.pendingEl.hidden = !HUMAN_STATES.has(record.state);
+      record.verifiedEl.hidden = !record.verified;
+      record.pendingEl.hidden = record.verificationResolved || !HUMAN_STATES.has(record.state);
       if (record.fixedSeconds != null) {
         record.timerEl.textContent = formatClock(record.fixedSeconds);
       }
@@ -697,11 +746,31 @@
       hint.textContent = state.plan.length + " entry points ranked. " + dialed + " dialed in parallel.";
     }
 
+    function renderBrief(text) {
+      const panel = $("brief-panel");
+      if (!text) {
+        panel.hidden = true;
+        return;
+      }
+      $("brief-text").textContent = text;
+      panel.hidden = false;
+    }
+
+    function renderOutcome(outcome) {
+      const panel = $("outcome-panel");
+      if (!outcome) {
+        panel.hidden = true;
+        return;
+      }
+      $("outcome-id").textContent = outcome.complaint_id || "not captured";
+      $("outcome-date").textContent = outcome.promised_at || "not stated";
+      panel.hidden = false;
+    }
+
     function renderPlan(entries) {
       state.plan = Array.isArray(entries) ? entries : [];
       const body = $("plan-body");
       body.replaceChildren();
-
       for (const entry of state.plan) {
         const row = document.createElement("tr");
         const channel = document.createElement("td");
@@ -807,6 +876,32 @@
           if (Number.isFinite(data.elapsed_s)) record.fixedSeconds = data.elapsed_s;
           break;
         }
+        case "verified": {
+          record.verificationResolved = true;
+          record.verified = data.ok === true;
+          record.detail = record.verified
+            ? "Department verified: " + (data.department || data.target_department || record.department) + "."
+            : "Wrong department. " + (data.reason === "unclear twice"
+              ? "The answer stayed unclear. Asking for a transfer."
+              : "Asking for a transfer.");
+          break;
+        }
+        case "bridged": {
+          record.verificationResolved = true;
+          record.verified = true;
+          record.detail = "Bridged. You are with " + (data.department || record.department) + ".";
+          break;
+        }
+        case "brief": {
+          renderBrief(data.text);
+          record.detail = "Brief played to you before the bridge.";
+          break;
+        }
+        case "outcome": {
+          renderOutcome(data.outcome || data);
+          record.detail = "Outcome captured. The complaint id and promise date are on the card.";
+          break;
+        }
         case "ended": {
           record.detail = "Ended: " + humanize(data.reason || "ended") + ".";
           if (Number.isFinite(data.elapsed_s)) record.fixedSeconds = data.elapsed_s;
@@ -833,6 +928,8 @@
       $("request-id").textContent = view.request.id;
       renderPlan(view.plan ? view.plan.entries : []);
       renderLegs(legs, false);
+      renderBrief(view.brief);
+      renderOutcome(view.outcome);
       setStatus(view.request.status);
 
       if (legs.length === 0) {
@@ -979,6 +1076,11 @@
       setStatus(null);
       hide($("request-error"));
       hide($("request-note"));
+      hide($("brief-panel"));
+      $("brief-text").textContent = "";
+      hide($("outcome-panel"));
+      $("outcome-id").textContent = "unknown";
+      $("outcome-date").textContent = "unknown";
       $("legs-hint").hidden = false;
       $("legs-count").textContent = "";
       $("plan-hint").textContent = "Submit a request to see its route plan.";

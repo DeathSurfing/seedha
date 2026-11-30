@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
 use seedha_adapters::model::ModelClient;
-use seedha_adapters::speech::Speech;
+use seedha_adapters::speech::{Speech, Voice};
 use seedha_adapters::telephony::Telephony;
-use seedha_core::EntryPoint;
+use seedha_core::{consent_gate, disclosure, ConsentRecord, EntryPoint, Outcome};
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
@@ -26,6 +26,13 @@ impl LegSpec {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct CallContext {
+    pub request_id: Uuid,
+    pub user_phone: String,
+    pub consent: Option<ConsentRecord>,
+}
+
 #[derive(Debug)]
 pub struct SupervisorResult {
     pub winner: Option<LegOutcome>,
@@ -34,13 +41,23 @@ pub struct SupervisorResult {
 }
 
 impl SupervisorResult {
-    pub fn reached_human(&self) -> bool {
-        self.winner.is_some()
+    pub fn bridged(&self) -> bool {
+        matches!(self.winner, Some(LegOutcome::Bridged { .. }))
+    }
+
+    pub fn outcome(&self) -> Option<&Outcome> {
+        match &self.winner {
+            Some(LegOutcome::Bridged {
+                outcome: Some(outcome),
+                ..
+            }) => Some(outcome),
+            _ => None,
+        }
     }
 }
 
 pub async fn supervise(
-    request_id: Uuid,
+    call: CallContext,
     legs: Vec<LegSpec>,
     telephony: Arc<dyn Telephony>,
     speech: Arc<dyn Speech>,
@@ -48,6 +65,28 @@ pub async fn supervise(
     cancel: CancellationToken,
     events: Option<mpsc::UnboundedSender<CallEventRecord>>,
 ) -> SupervisorResult {
+    let CallContext {
+        request_id,
+        user_phone,
+        consent,
+    } = call;
+
+    if let Err(error) = consent_gate(consent.as_ref()) {
+        return failed_before_dial(legs, format!("consent gate: {error}"));
+    }
+
+    let user_leg = match telephony.dial_user(request_id, &user_phone).await {
+        Ok(handle) => handle,
+        Err(error) => {
+            return failed_before_dial(legs, format!("user dial failed: {error}"));
+        }
+    };
+
+    if let Err(error) = speak_disclosure(&*telephony, &*speech, user_leg).await {
+        telephony.hangup(&user_leg).await.ok();
+        return failed_before_dial(legs, format!("disclosure failed: {error}"));
+    }
+
     let mut tasks = JoinSet::new();
 
     for leg in legs.into_iter().take(MAX_LEGS) {
@@ -56,11 +95,16 @@ pub async fn supervise(
         let model = model.clone();
         let events = events.clone();
         let leg_cancel = cancel.child_token();
+        let consent = consent.clone();
+        let user_phone = user_phone.clone();
 
         tasks.spawn(async move {
             let mut runner = LegRunner::new(
                 request_id, leg.leg_id, leg.entry, telephony, speech, model, leg_cancel,
-            );
+            )
+            .with_user_leg(user_leg)
+            .with_consent(consent)
+            .with_user_phone(user_phone);
             if let Some(events) = events {
                 runner = runner.with_events(events);
             }
@@ -75,7 +119,7 @@ pub async fn supervise(
     while let Some(joined) = tasks.join_next().await {
         match joined {
             Ok(outcome) => {
-                if outcome.is_human() && winner.is_none() {
+                if outcome.is_bridged() && winner.is_none() {
                     winner = Some(outcome.clone());
                     cancel.cancel();
                 }
@@ -85,6 +129,10 @@ pub async fn supervise(
                 tracing::error!(error = %error, "a leg task failed to join");
             }
         }
+    }
+
+    if winner.is_none() {
+        telephony.hangup(&user_leg).await.ok();
     }
 
     let cancelled = outcomes
@@ -97,4 +145,38 @@ pub async fn supervise(
         outcomes,
         cancelled,
     }
+}
+
+fn failed_before_dial(legs: Vec<LegSpec>, error: String) -> SupervisorResult {
+    let outcomes = legs
+        .into_iter()
+        .take(MAX_LEGS)
+        .map(|leg| LegOutcome::Failed {
+            leg: None,
+            entry: leg.entry,
+            error: error.clone(),
+        })
+        .collect();
+
+    SupervisorResult {
+        winner: None,
+        outcomes,
+        cancelled: 0,
+    }
+}
+
+async fn speak_disclosure(
+    telephony: &dyn Telephony,
+    speech: &dyn Speech,
+    user_leg: seedha_adapters::telephony::LegHandle,
+) -> Result<(), String> {
+    let clip = speech
+        .synthesize(disclosure(), Voice::default())
+        .await
+        .map_err(|error| error.to_string())?;
+
+    telephony
+        .speak(&user_leg, clip)
+        .await
+        .map_err(|error| error.to_string())
 }

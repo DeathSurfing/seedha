@@ -7,8 +7,8 @@ use seedha_adapters::speech::{mock::MockSpeech, Speech};
 use seedha_adapters::store::{CallLeg, Store};
 use seedha_adapters::telephony::mock::MockTelephony;
 use seedha_adapters::telephony::trace::Trace;
-use seedha_core::{EntryPoint, LegState};
-use seedha_worker::supervisor::{supervise, LegSpec};
+use seedha_core::{ConsentRecord, EntryPoint, LegState, Outcome};
+use seedha_worker::supervisor::{supervise, CallContext, LegSpec};
 use seedha_worker::writer::{CallEventKind, CallEventRecord};
 use serde::Serialize;
 use serde_json::Value;
@@ -27,6 +27,7 @@ pub enum RequestStatus {
     Queued,
     Running,
     HumanReached,
+    Bridged,
     Ended,
     Cancelled,
     NoPlan,
@@ -38,6 +39,7 @@ impl RequestStatus {
             Self::Queued => "queued",
             Self::Running => "running",
             Self::HumanReached => "human_reached",
+            Self::Bridged => "bridged",
             Self::Ended => "ended",
             Self::Cancelled => "cancelled",
             Self::NoPlan => "no_plan",
@@ -47,7 +49,7 @@ impl RequestStatus {
     pub fn is_terminal(self) -> bool {
         matches!(
             self,
-            Self::HumanReached | Self::Ended | Self::Cancelled | Self::NoPlan
+            Self::HumanReached | Self::Bridged | Self::Ended | Self::Cancelled | Self::NoPlan
         )
     }
 }
@@ -113,6 +115,7 @@ pub struct LegView {
     pub channel: Option<String>,
     pub department: Option<String>,
     pub state: LegState,
+    pub verified: bool,
     pub started_at: Option<DateTime<Utc>>,
     pub human_at: Option<DateTime<Utc>>,
     pub ended_at: Option<DateTime<Utc>>,
@@ -127,6 +130,7 @@ impl From<&CallLeg> for LegView {
             channel: None,
             department: None,
             state: leg.state,
+            verified: false,
             started_at: Some(leg.started_at),
             human_at: leg.human_at,
             ended_at: leg.ended_at,
@@ -141,6 +145,8 @@ pub struct RequestRuntime {
     pub cancel: CancellationToken,
     legs: Mutex<Vec<LegView>>,
     status: Mutex<RequestStatus>,
+    brief: Mutex<Option<String>>,
+    outcome: Mutex<Option<Outcome>>,
 }
 
 impl RequestRuntime {
@@ -153,6 +159,7 @@ impl RequestRuntime {
                 channel: Some(leg.entry.channel.clone()),
                 department: Some(leg.entry.department.clone()),
                 state: LegState::Queued,
+                verified: false,
                 started_at: None,
                 human_at: None,
                 ended_at: None,
@@ -166,11 +173,21 @@ impl RequestRuntime {
             cancel: CancellationToken::new(),
             legs: Mutex::new(legs),
             status: Mutex::new(RequestStatus::Queued),
+            brief: Mutex::new(None),
+            outcome: Mutex::new(None),
         }
     }
 
     pub fn legs(&self) -> Vec<LegView> {
         self.legs.lock().expect("runtime legs").clone()
+    }
+
+    pub fn brief(&self) -> Option<String> {
+        self.brief.lock().expect("runtime brief").clone()
+    }
+
+    pub fn outcome(&self) -> Option<Outcome> {
+        self.outcome.lock().expect("runtime outcome").clone()
     }
 
     pub fn status(&self) -> RequestStatus {
@@ -186,37 +203,64 @@ impl RequestRuntime {
     }
 
     pub fn apply(&self, record: &CallEventRecord) {
-        let mut legs = self.legs.lock().expect("runtime legs");
-        let Some(leg) = legs.iter_mut().find(|leg| leg.leg_id == record.leg_id) else {
-            return;
-        };
-
-        if let Some(state) = record
-            .payload
-            .get("state")
-            .and_then(|value| serde_json::from_value::<LegState>(value.clone()).ok())
         {
-            leg.state = state;
+            let mut legs = self.legs.lock().expect("runtime legs");
+            if let Some(leg) = legs.iter_mut().find(|leg| leg.leg_id == record.leg_id) {
+                if let Some(state) = record
+                    .payload
+                    .get("state")
+                    .and_then(|value| serde_json::from_value::<LegState>(value.clone()).ok())
+                {
+                    leg.state = state;
+                }
+
+                match record.kind {
+                    CallEventKind::Answered => leg.started_at = Some(record.at),
+                    CallEventKind::HumanDetected => leg.human_at = Some(record.at),
+                    CallEventKind::Verified => {
+                        leg.verified = record
+                            .payload
+                            .get("ok")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false);
+                    }
+                    CallEventKind::Ended => {
+                        leg.state = LegState::Ended;
+                        leg.ended_at = Some(record.at);
+                        leg.end_reason = record
+                            .payload
+                            .get("reason")
+                            .and_then(Value::as_str)
+                            .map(str::to_string);
+                    }
+                    _ => {}
+                }
+            }
         }
 
-        match record.kind {
-            CallEventKind::Answered => leg.started_at = Some(record.at),
-            CallEventKind::HumanDetected => leg.human_at = Some(record.at),
-            CallEventKind::Ended => {
-                leg.state = LegState::Ended;
-                leg.ended_at = Some(record.at);
-                leg.end_reason = record
-                    .payload
-                    .get("reason")
-                    .and_then(Value::as_str)
-                    .map(str::to_string);
+        if record.kind == CallEventKind::Brief {
+            if let Some(text) = record.payload.get("text").and_then(Value::as_str) {
+                *self.brief.lock().expect("runtime brief") = Some(text.to_string());
             }
-            _ => {}
+        }
+
+        if record.kind == CallEventKind::Outcome {
+            if let Some(value) = record.payload.get("outcome") {
+                if let Ok(outcome) = serde_json::from_value::<Outcome>(value.clone()) {
+                    *self.outcome.lock().expect("runtime outcome") = Some(outcome);
+                }
+            }
         }
     }
 }
 
-pub async fn run_request(state: AppState, runtime: Arc<RequestRuntime>, legs: Vec<LegSpec>) {
+pub async fn run_request(
+    state: AppState,
+    runtime: Arc<RequestRuntime>,
+    legs: Vec<LegSpec>,
+    user_phone: String,
+    consent: ConsentRecord,
+) {
     let request_id = runtime.request_id;
     let (sender, mut receiver) = mpsc::unbounded_channel();
     let bus = state.bus.clone();
@@ -235,7 +279,11 @@ pub async fn run_request(state: AppState, runtime: Arc<RequestRuntime>, legs: Ve
     ));
 
     let result = supervise(
-        request_id,
+        CallContext {
+            request_id,
+            user_phone,
+            consent: Some(consent),
+        },
         legs,
         telephony,
         state.speech.clone(),
@@ -249,8 +297,18 @@ pub async fn run_request(state: AppState, runtime: Arc<RequestRuntime>, legs: Ve
         tracing::error!(error = %error, "the event pump task failed");
     }
 
-    let status = if result.reached_human() {
-        RequestStatus::HumanReached
+    if let Some(outcome) = result.outcome() {
+        if let Err(error) = state.store.save_outcome(request_id, outcome).await {
+            tracing::error!(
+                request = %request_id,
+                error = %error,
+                "failed to persist the outcome"
+            );
+        }
+    }
+
+    let status = if result.bridged() {
+        RequestStatus::Bridged
     } else if runtime.cancel.is_cancelled() {
         RequestStatus::Cancelled
     } else {

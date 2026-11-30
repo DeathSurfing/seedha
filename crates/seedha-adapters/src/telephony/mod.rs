@@ -92,6 +92,7 @@ impl TelephonyEvent {
 pub trait Telephony: Send + Sync {
     async fn dial(&self, request_id: Uuid, entry: &EntryPoint)
         -> Result<LegHandle, TelephonyError>;
+    async fn dial_user(&self, request_id: Uuid, phone: &str) -> Result<LegHandle, TelephonyError>;
     async fn press(&self, handle: &LegHandle, digit: char) -> Result<(), TelephonyError>;
     async fn speak(&self, handle: &LegHandle, clip: AudioClip) -> Result<(), TelephonyError>;
     async fn bridge(&self, agent: &LegHandle, user: &LegHandle) -> Result<(), TelephonyError>;

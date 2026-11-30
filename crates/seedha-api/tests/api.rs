@@ -30,6 +30,8 @@ const TRACE: &str = r#"
 {"leg":"airtel:bb-tech","at_ms":1500,"kind":"media","text":"All our agents are busy. Please stay on the line.","speech":0.9,"music":0.1}
 {"leg":"airtel:bb-tech","at_ms":3000,"kind":"media","text":"Hello, this is Rahul. How can I help you?","speech":1.0,"music":0.0}
 {"leg":"airtel:bb-tech","at_ms":3200,"kind":"media","text":"Yes, speaking. How can I help?","speech":1.0,"music":0.0}
+{"leg":"airtel:bb-tech","at_ms":3300,"kind":"media","text":"Yes, this is Rahul from broadband technical. How can I help?","speech":1.0,"music":0.0}
+{"leg":"airtel:bb-tech","at_ms":3400,"kind":"media","text":"Your complaint id is AIRTEL-4821. We will fix it by 2026-11-29.","speech":1.0,"music":0.0}
 {"leg":"airtel:bb-tech","at_ms":3500,"kind":"ended","reason":"completed"}
 {"leg":"airtel:care","at_ms":200,"kind":"answered"}
 {"leg":"airtel:care","at_ms":300,"kind":"prompt","text":"For billing press 1. For broadband plans press 2. For general care press 0.","options":[{"digit":"1","label":"billing"},{"digit":"2","label":"broadband plans"},{"digit":"0","label":"general care"}]}
@@ -74,6 +76,10 @@ impl FakeStore {
 
     fn request_count(&self) -> usize {
         self.state.lock().expect("fake store").requests.len()
+    }
+
+    fn clear_outcome(&self, id: Uuid) {
+        self.state.lock().expect("fake store").outcomes.remove(&id);
     }
 }
 
@@ -314,7 +320,10 @@ async fn wait_for_terminal(app: &axum::Router, id: &str) -> Value {
     loop {
         let (_, body) = call(app, Method::GET, &format!("/api/requests/{id}"), None).await;
         let status = body["request"]["status"].as_str().unwrap_or_default();
-        if matches!(status, "human_reached" | "ended" | "cancelled" | "no_plan") {
+        if matches!(
+            status,
+            "human_reached" | "bridged" | "ended" | "cancelled" | "no_plan"
+        ) {
             return body;
         }
 
@@ -495,7 +504,7 @@ async fn cancel_stops_every_leg() {
 #[tokio::test]
 async fn the_event_stream_is_ordered_and_resumes() {
     let store = FakeStore::with_entry_points(airtel_entries());
-    let app = app(store, 100.0);
+    let app = app(store.clone(), 100.0);
 
     let (status, created) = call(
         &app,
@@ -511,7 +520,7 @@ async fn the_event_stream_is_ordered_and_resumes() {
         .to_string();
 
     let finished = wait_for_terminal(&app, &id).await;
-    assert_eq!(finished["request"]["status"], "human_reached");
+    assert_eq!(finished["request"]["status"], "bridged");
 
     let legs = finished["legs"].as_array().expect("legs");
     let winner = legs
@@ -519,11 +528,32 @@ async fn the_event_stream_is_ordered_and_resumes() {
         .find(|leg| leg["channel"] == "airtel:bb-tech")
         .expect("the technical leg");
     assert_eq!(winner["department"], "broadband technical");
+    assert_eq!(winner["state"], "bridged");
+    assert_eq!(winner["verified"], true);
     assert!(winner["human_at"].is_string());
     for leg in legs.iter().filter(|leg| leg["channel"] != "airtel:bb-tech") {
         assert_eq!(leg["state"], "ended");
         assert_eq!(leg["end_reason"], "cancelled");
     }
+
+    assert_eq!(finished["outcome"]["complaint_id"], "AIRTEL-4821");
+    assert_eq!(finished["outcome"]["promised_at"], "2026-11-29");
+    assert_eq!(
+        finished["brief"],
+        "Airtel broadband outage. Broadband technical. Ask for a line test and a credit note."
+    );
+
+    store.clear_outcome(Uuid::parse_str(&id).expect("the request id"));
+    let (status, view) = call(&app, Method::GET, &format!("/api/requests/{id}"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        view["outcome"]["complaint_id"], "AIRTEL-4821",
+        "the request view must fall back to the runtime outcome"
+    );
+    assert_eq!(
+        view["brief"],
+        "Airtel broadband outage. Broadband technical. Ask for a line test and a credit note."
+    );
 
     let (status, body) = call(
         &app,
@@ -555,10 +585,30 @@ async fn the_event_stream_is_ordered_and_resumes() {
         "action",
         "hold",
         "human_detected",
+        "verified",
+        "brief",
+        "bridged",
+        "outcome",
         "ended",
     ] {
         assert!(kinds.contains(&kind), "missing {kind} in {kinds:?}");
     }
+
+    let brief = events
+        .iter()
+        .find(|event| event["kind"] == "brief")
+        .expect("a brief event");
+    assert_eq!(
+        brief["data"]["text"],
+        "Airtel broadband outage. Broadband technical. Ask for a line test and a credit note."
+    );
+
+    let outcome = events
+        .iter()
+        .find(|event| event["kind"] == "outcome")
+        .expect("an outcome event");
+    assert_eq!(outcome["data"]["outcome"]["complaint_id"], "AIRTEL-4821");
+    assert_eq!(outcome["data"]["outcome"]["promised_at"], "2026-11-29");
 
     let human = kinds
         .iter()

@@ -18,6 +18,7 @@ pub use agent::fast_path::fast_path;
 pub use agent::guard::{guard, guard_decision, operator_or_wait, Guarded};
 pub use agent::plan::{CallPlan, Subgoal, SubgoalStatus};
 pub use agent::prompt::strategist_prompt;
+pub use agent::verify::{classify_department_reply, Verification};
 pub use agent::{AgentOutcome, CallAgent};
 pub use brief::generate_brief;
 pub use consent::{disclosure, gate as consent_gate, ConsentError, ConsentRecord};

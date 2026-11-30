@@ -98,3 +98,44 @@ async fn the_mock_rejects_an_unknown_leg() {
         seedha_adapters::telephony::TelephonyError::UnknownLeg(unknown)
     );
 }
+
+#[tokio::test]
+async fn the_mock_dials_the_user_without_a_trace() {
+    let telephony = MockTelephony::from_jsonl("contract", TRACE, 1_000.0).expect("valid trace");
+    let mut events = telephony.subscribe();
+
+    let user = telephony
+        .dial_user(Uuid::new_v4(), "+919812345678")
+        .await
+        .expect("a user handle");
+
+    assert_eq!(
+        telephony.user_legs(),
+        vec![(user, "+919812345678".to_string())]
+    );
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(50), events.recv())
+            .await
+            .is_err()
+    );
+
+    telephony
+        .speak(
+            &user,
+            AudioClip {
+                bytes: b"hello".to_vec(),
+                sample_rate: 8_000,
+            },
+        )
+        .await
+        .expect("speak to the user");
+    assert_eq!(telephony.spoken_clips(&user).len(), 1);
+
+    let agent = telephony
+        .dial(Uuid::new_v4(), &entry())
+        .await
+        .expect("the agent leg");
+    telephony.bridge(&agent, &user).await.expect("bridge");
+
+    assert_eq!(telephony.bridges(), vec![(agent, user)]);
+}

@@ -42,6 +42,7 @@ pub struct RequestView {
     pub request: Request,
     pub plan: RoutePlan,
     pub legs: Vec<LegView>,
+    pub brief: Option<String>,
     pub outcome: Option<Outcome>,
 }
 
@@ -123,8 +124,10 @@ pub async fn create(
     } else {
         let task_state = state.clone();
         let task_runtime = runtime.clone();
+        let user_phone = request.user_phone.clone();
+        let consent = request.consent.clone();
         tokio::spawn(async move {
-            run_request(task_state, task_runtime, specs).await;
+            run_request(task_state, task_runtime, specs, user_phone, consent).await;
         });
     }
 
@@ -151,7 +154,11 @@ pub async fn get_one(
 
     let outcome = state.store.get_outcome(id).await?;
 
-    let (plan, legs) = match state.runtimes.get(id) {
+    let runtime = state.runtimes.get(id);
+    let outcome = outcome.or_else(|| runtime.as_ref().and_then(|runtime| runtime.outcome()));
+    let brief = runtime.as_ref().and_then(|runtime| runtime.brief());
+
+    let (plan, legs) = match runtime {
         Some(runtime) => (
             RoutePlan {
                 request_id: id,
@@ -190,6 +197,7 @@ pub async fn get_one(
         request,
         plan,
         legs,
+        brief,
         outcome,
     }))
 }
