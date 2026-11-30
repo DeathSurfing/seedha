@@ -38,6 +38,20 @@ const CONFIRMATION_MARKERS: &[&str] = &[
     "do you want to proceed",
 ];
 
+pub trait TurnClassifier {
+    fn classify(&self, transcript: &str, speech: f32, music: f32) -> TurnKind;
+}
+
+/// The hand-authored level path kept for the recorded trace tests.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct HandAuthoredLevels;
+
+impl TurnClassifier for HandAuthoredLevels {
+    fn classify(&self, transcript: &str, speech: f32, music: f32) -> TurnKind {
+        classify(transcript, speech, music)
+    }
+}
+
 pub fn classify(transcript: &str, speech: f32, music: f32) -> TurnKind {
     let text = transcript.trim();
     let lowered = text.to_lowercase();
@@ -165,4 +179,26 @@ fn is_dead_text(text: &str) -> bool {
         stripped,
         "beep" | "beep beep" | "beeper" | "dead air" | "silence"
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_hand_authored_path_is_a_trait_implementation() {
+        let classifier = HandAuthoredLevels;
+        assert!(matches!(
+            classifier.classify("For billing press 1. For broadband press 2.", 1.0, 0.0),
+            TurnKind::Menu
+        ));
+        assert!(matches!(
+            classifier.classify("Hello, this is Priya. How can I help you?", 1.0, 0.0),
+            TurnKind::Human
+        ));
+        assert!(matches!(
+            classifier.classify("Your call is important. Please continue to hold.", 0.1, 0.9),
+            TurnKind::Hold
+        ));
+    }
 }

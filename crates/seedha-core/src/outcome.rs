@@ -130,7 +130,7 @@ fn complaint_id_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         Regex::new(
-            r"(?i)(?:complaint|reference|ticket|docket)(?:\s+(?:id|number|no\.?|ref(?:erence)?))?\s*(?:is|:)?\s*([A-Za-z]{2,}[-/]?\d{3,}|\d{5,})",
+            r"(?i)(?:complaint|reference|ticket|docket)[^.\n]{0,40}?\b([A-Za-z]{2,}[-/]?\d{3,}|\d{5,})\b",
         )
         .expect("valid complaint id regex")
     })
@@ -209,6 +209,17 @@ mod tests {
         assert_eq!(outcome.promised_at, Some(date(2026, 11, 29)));
         assert_eq!(outcome.resolution, None);
         assert_eq!(outcome.follow_up_at, None);
+    }
+
+    #[test]
+    fn extracts_a_complaint_id_after_a_raised_complaint() {
+        let outcome = extract_outcome(
+            "Your complaint has been raised with ID AIRTEL-4821, and our engineer will visit you on 29 November.",
+            now(),
+        );
+
+        assert_eq!(outcome.complaint_id.as_deref(), Some("AIRTEL-4821"));
+        assert_eq!(outcome.promised_at, Some(date(2026, 11, 29)));
     }
 
     #[test]

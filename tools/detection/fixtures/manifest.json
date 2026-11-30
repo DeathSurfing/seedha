@@ -1,0 +1,746 @@
+{
+  "frozen_at": "2026-11-28T20:31:29Z",
+  "sample_rate": 16000,
+  "segments": [
+    {
+      "id": "hold-1",
+      "file": "hold-1.wav",
+      "kind": "hold",
+      "condition": "hold",
+      "speech": [],
+      "music": [
+        {
+          "start_ms": 0,
+          "end_ms": 4000
+        }
+      ],
+      "turn_expected": false,
+      "near_speech": [],
+      "note": "hold music from the music bed"
+    },
+    {
+      "id": "hold-2",
+      "file": "hold-2.wav",
+      "kind": "hold",
+      "condition": "hold",
+      "speech": [],
+      "music": [
+        {
+          "start_ms": 0,
+          "end_ms": 8000
+        }
+      ],
+      "turn_expected": false,
+      "near_speech": [],
+      "note": "hold music from the music bed"
+    },
+    {
+      "id": "hold-3",
+      "file": "hold-3.wav",
+      "kind": "hold",
+      "condition": "hold",
+      "speech": [],
+      "music": [
+        {
+          "start_ms": 0,
+          "end_ms": 12000
+        }
+      ],
+      "turn_expected": false,
+      "near_speech": [],
+      "note": "hold music from the music bed"
+    },
+    {
+      "id": "ivr-root",
+      "file": "ivr-root.wav",
+      "kind": "speech",
+      "condition": "speech",
+      "speech": [
+        {
+          "start_ms": 300,
+          "end_ms": 24071
+        }
+      ],
+      "music": [],
+      "turn_expected": true,
+      "near_speech": [],
+      "note": "recorded root menu"
+    },
+    {
+      "id": "ivr-technical",
+      "file": "ivr-technical.wav",
+      "kind": "speech",
+      "condition": "speech",
+      "speech": [
+        {
+          "start_ms": 300,
+          "end_ms": 22946
+        }
+      ],
+      "music": [],
+      "turn_expected": true,
+      "near_speech": [],
+      "note": "recorded technical menu"
+    },
+    {
+      "id": "speech-neha-greeting",
+      "file": "speech-neha-greeting.wav",
+      "kind": "speech",
+      "condition": "speech",
+      "speech": [
+        {
+          "start_ms": 300,
+          "end_ms": 6532
+        }
+      ],
+      "music": [],
+      "turn_expected": true,
+      "near_speech": [],
+      "note": "generated neha-greeting"
+    },
+    {
+      "id": "speech-priya-greeting",
+      "file": "speech-priya-greeting.wav",
+      "kind": "speech",
+      "condition": "speech",
+      "speech": [
+        {
+          "start_ms": 300,
+          "end_ms": 9226
+        }
+      ],
+      "music": [],
+      "turn_expected": true,
+      "near_speech": [],
+      "note": "generated priya-greeting"
+    },
+    {
+      "id": "speech-suresh-first",
+      "file": "speech-suresh-first.wav",
+      "kind": "speech",
+      "condition": "speech",
+      "speech": [
+        {
+          "start_ms": 300,
+          "end_ms": 3257
+        }
+      ],
+      "music": [],
+      "turn_expected": true,
+      "near_speech": [],
+      "note": "generated suresh-first"
+    },
+    {
+      "id": "speech-suresh-second",
+      "file": "speech-suresh-second.wav",
+      "kind": "speech",
+      "condition": "speech",
+      "speech": [
+        {
+          "start_ms": 300,
+          "end_ms": 6449
+        }
+      ],
+      "music": [],
+      "turn_expected": true,
+      "near_speech": [],
+      "note": "generated suresh-second"
+    },
+    {
+      "id": "speech-caller-issue",
+      "file": "speech-caller-issue.wav",
+      "kind": "speech",
+      "condition": "speech",
+      "speech": [
+        {
+          "start_ms": 300,
+          "end_ms": 6498
+        }
+      ],
+      "music": [],
+      "turn_expected": true,
+      "near_speech": [],
+      "note": "generated caller-issue"
+    },
+    {
+      "id": "speech-caller-mobile",
+      "file": "speech-caller-mobile.wav",
+      "kind": "speech",
+      "condition": "speech",
+      "speech": [
+        {
+          "start_ms": 300,
+          "end_ms": 7522
+        }
+      ],
+      "music": [],
+      "turn_expected": true,
+      "near_speech": [],
+      "note": "generated caller-mobile"
+    },
+    {
+      "id": "speech-caller-credit",
+      "file": "speech-caller-credit.wav",
+      "kind": "speech",
+      "condition": "speech",
+      "speech": [
+        {
+          "start_ms": 300,
+          "end_ms": 3015
+        }
+      ],
+      "music": [],
+      "turn_expected": true,
+      "near_speech": [],
+      "note": "generated caller-credit"
+    },
+    {
+      "id": "speech-caller-thanks",
+      "file": "speech-caller-thanks.wav",
+      "kind": "speech",
+      "condition": "speech",
+      "speech": [
+        {
+          "start_ms": 300,
+          "end_ms": 3130
+        }
+      ],
+      "music": [],
+      "turn_expected": true,
+      "near_speech": [],
+      "note": "generated caller-thanks"
+    },
+    {
+      "id": "speech-barge",
+      "file": "speech-barge.wav",
+      "kind": "speech",
+      "condition": "speech",
+      "speech": [
+        {
+          "start_ms": 300,
+          "end_ms": 2267
+        }
+      ],
+      "music": [],
+      "turn_expected": true,
+      "near_speech": [],
+      "note": "generated barge"
+    },
+    {
+      "id": "speech-care-line-test",
+      "file": "speech-care-line-test.wav",
+      "kind": "speech",
+      "condition": "speech",
+      "speech": [
+        {
+          "start_ms": 300,
+          "end_ms": 7488
+        }
+      ],
+      "music": [],
+      "turn_expected": true,
+      "near_speech": [],
+      "note": "generated care-line-test"
+    },
+    {
+      "id": "silence-plain",
+      "file": "silence-plain.wav",
+      "kind": "silence",
+      "condition": "silence",
+      "speech": [],
+      "music": [],
+      "turn_expected": false,
+      "near_speech": [],
+      "note": ""
+    },
+    {
+      "id": "silence-short",
+      "file": "silence-short.wav",
+      "kind": "silence",
+      "condition": "silence",
+      "speech": [],
+      "music": [],
+      "turn_expected": false,
+      "near_speech": [],
+      "note": ""
+    },
+    {
+      "id": "noise-low",
+      "file": "noise-low.wav",
+      "kind": "silence",
+      "condition": "silence",
+      "speech": [],
+      "music": [],
+      "turn_expected": false,
+      "near_speech": [],
+      "note": ""
+    },
+    {
+      "id": "noise-mid",
+      "file": "noise-mid.wav",
+      "kind": "silence",
+      "condition": "silence",
+      "speech": [],
+      "music": [],
+      "turn_expected": false,
+      "near_speech": [],
+      "note": ""
+    },
+    {
+      "id": "hum",
+      "file": "hum.wav",
+      "kind": "silence",
+      "condition": "silence",
+      "speech": [],
+      "music": [],
+      "turn_expected": false,
+      "near_speech": [],
+      "note": ""
+    },
+    {
+      "id": "turn-600",
+      "file": "turn-600.wav",
+      "kind": "speech",
+      "condition": "speech",
+      "speech": [
+        {
+          "start_ms": 200,
+          "end_ms": 6398
+        },
+        {
+          "start_ms": 6998,
+          "end_ms": 14220
+        }
+      ],
+      "music": [],
+      "turn_expected": true,
+      "near_speech": [],
+      "note": "600 ms mid-turn pause"
+    },
+    {
+      "id": "turn-1200",
+      "file": "turn-1200.wav",
+      "kind": "speech",
+      "condition": "speech",
+      "speech": [
+        {
+          "start_ms": 200,
+          "end_ms": 9126
+        },
+        {
+          "start_ms": 10326,
+          "end_ms": 17548
+        }
+      ],
+      "music": [],
+      "turn_expected": true,
+      "near_speech": [],
+      "note": "1.2 s turn gap"
+    },
+    {
+      "id": "human-pause",
+      "file": "human-pause.wav",
+      "kind": "speech",
+      "condition": "speech",
+      "speech": [
+        {
+          "start_ms": 200,
+          "end_ms": 3157
+        },
+        {
+          "start_ms": 3957,
+          "end_ms": 10106
+        }
+      ],
+      "music": [],
+      "turn_expected": true,
+      "near_speech": [],
+      "note": "human greeting with an 800 ms mid-turn pause"
+    },
+    {
+      "id": "hold-to-speech",
+      "file": "hold-to-speech.wav",
+      "kind": "hold",
+      "condition": "hold",
+      "speech": [
+        {
+          "start_ms": 4000,
+          "end_ms": 10232
+        }
+      ],
+      "music": [
+        {
+          "start_ms": 0,
+          "end_ms": 4000
+        }
+      ],
+      "turn_expected": false,
+      "near_speech": [],
+      "note": "hold music then a greeting"
+    },
+    {
+      "id": "speech-to-hold",
+      "file": "speech-to-hold.wav",
+      "kind": "hold",
+      "condition": "hold",
+      "speech": [
+        {
+          "start_ms": 200,
+          "end_ms": 2915
+        }
+      ],
+      "music": [
+        {
+          "start_ms": 2915,
+          "end_ms": 6915
+        }
+      ],
+      "turn_expected": false,
+      "near_speech": [],
+      "note": "speech then hold music"
+    },
+    {
+      "id": "barge-in",
+      "file": "barge-in.wav",
+      "kind": "speech",
+      "condition": "barge-in",
+      "speech": [
+        {
+          "start_ms": 1000,
+          "end_ms": 2967
+        }
+      ],
+      "music": [],
+      "turn_expected": false,
+      "near_speech": [
+        {
+          "start_ms": 200,
+          "end_ms": 3200
+        }
+      ],
+      "note": "far-end barge-in over a near-end line"
+    },
+    {
+      "id": "hold-silence",
+      "file": "hold-silence.wav",
+      "kind": "hold",
+      "condition": "hold",
+      "speech": [],
+      "music": [
+        {
+          "start_ms": 0,
+          "end_ms": 3000
+        }
+      ],
+      "turn_expected": false,
+      "near_speech": [],
+      "note": "hold music then silence"
+    },
+    {
+      "id": "speech-noise",
+      "file": "speech-noise.wav",
+      "kind": "speech",
+      "condition": "speech",
+      "speech": [
+        {
+          "start_ms": 200,
+          "end_ms": 3030
+        }
+      ],
+      "music": [],
+      "turn_expected": true,
+      "near_speech": [],
+      "note": "speech over low noise"
+    },
+    {
+      "id": "long-gap",
+      "file": "long-gap.wav",
+      "kind": "speech",
+      "condition": "speech",
+      "speech": [
+        {
+          "start_ms": 200,
+          "end_ms": 7388
+        }
+      ],
+      "music": [],
+      "turn_expected": true,
+      "near_speech": [],
+      "note": "long trailing silence"
+    },
+    {
+      "id": "two-holds",
+      "file": "two-holds.wav",
+      "kind": "hold",
+      "condition": "hold",
+      "speech": [],
+      "music": [
+        {
+          "start_ms": 0,
+          "end_ms": 3000
+        },
+        {
+          "start_ms": 4000,
+          "end_ms": 7000
+        }
+      ],
+      "turn_expected": false,
+      "near_speech": [],
+      "note": "two hold runs"
+    },
+    {
+      "id": "quiet-speech",
+      "file": "quiet-speech.wav",
+      "kind": "speech",
+      "condition": "speech",
+      "speech": [
+        {
+          "start_ms": 200,
+          "end_ms": 3157
+        }
+      ],
+      "music": [],
+      "turn_expected": true,
+      "near_speech": [],
+      "note": "quiet human speech"
+    },
+    {
+      "id": "speech-then-no-turn",
+      "file": "speech-then-no-turn.wav",
+      "kind": "speech",
+      "condition": "speech",
+      "speech": [
+        {
+          "start_ms": 200,
+          "end_ms": 7422
+        }
+      ],
+      "music": [],
+      "turn_expected": true,
+      "near_speech": [],
+      "note": "one caller turn"
+    },
+    {
+      "id": "hard-speech-over-music",
+      "file": "hard-speech-over-music.wav",
+      "kind": "hold",
+      "condition": "speech-over-music",
+      "speech": [
+        {
+          "start_ms": 1200,
+          "end_ms": 8388
+        }
+      ],
+      "music": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        }
+      ],
+      "turn_expected": true,
+      "near_speech": [],
+      "note": "care speech over the hold music bed"
+    },
+    {
+      "id": "hard-music-vocals",
+      "file": "hard-music-vocals.wav",
+      "kind": "hold",
+      "condition": "music-vocals",
+      "speech": [
+        {
+          "start_ms": 1200,
+          "end_ms": 5178
+        }
+      ],
+      "music": [
+        {
+          "start_ms": 0,
+          "end_ms": 6000
+        }
+      ],
+      "turn_expected": false,
+      "near_speech": [],
+      "note": "hold music with a synthetic vocal line"
+    },
+    {
+      "id": "hard-quiet-18db",
+      "file": "hard-quiet-18db.wav",
+      "kind": "speech",
+      "condition": "quiet-18db",
+      "speech": [
+        {
+          "start_ms": 300,
+          "end_ms": 6498
+        }
+      ],
+      "music": [],
+      "turn_expected": true,
+      "near_speech": [],
+      "note": "speech at about -18 dBFS"
+    },
+    {
+      "id": "hard-clipped",
+      "file": "hard-clipped.wav",
+      "kind": "speech",
+      "condition": "clipped",
+      "speech": [
+        {
+          "start_ms": 300,
+          "end_ms": 9226
+        }
+      ],
+      "music": [],
+      "turn_expected": true,
+      "near_speech": [],
+      "note": "hard-clipped speech"
+    },
+    {
+      "id": "hard-backchannel-300",
+      "file": "hard-backchannel-300.wav",
+      "kind": "speech",
+      "condition": "backchannel-300",
+      "speech": [
+        {
+          "start_ms": 200,
+          "end_ms": 6398
+        },
+        {
+          "start_ms": 6698,
+          "end_ms": 6998
+        },
+        {
+          "start_ms": 7298,
+          "end_ms": 14520
+        }
+      ],
+      "music": [],
+      "turn_expected": true,
+      "near_speech": [],
+      "note": "300 ms backchannel followed by a continuation"
+    },
+    {
+      "id": "hard-human-pause-600",
+      "file": "hard-human-pause-600.wav",
+      "kind": "speech",
+      "condition": "human-pause-600",
+      "speech": [
+        {
+          "start_ms": 200,
+          "end_ms": 3157
+        },
+        {
+          "start_ms": 3757,
+          "end_ms": 9906
+        }
+      ],
+      "music": [],
+      "turn_expected": true,
+      "near_speech": [],
+      "note": "human pause at 600 ms"
+    },
+    {
+      "id": "hard-human-pause-900",
+      "file": "hard-human-pause-900.wav",
+      "kind": "speech",
+      "condition": "human-pause-900",
+      "speech": [
+        {
+          "start_ms": 200,
+          "end_ms": 3157
+        },
+        {
+          "start_ms": 4057,
+          "end_ms": 10206
+        }
+      ],
+      "music": [],
+      "turn_expected": true,
+      "near_speech": [],
+      "note": "human pause at 900 ms"
+    },
+    {
+      "id": "hard-human-pause-1200",
+      "file": "hard-human-pause-1200.wav",
+      "kind": "speech",
+      "condition": "human-pause-1200",
+      "speech": [
+        {
+          "start_ms": 200,
+          "end_ms": 3157
+        },
+        {
+          "start_ms": 4357,
+          "end_ms": 10506
+        }
+      ],
+      "music": [],
+      "turn_expected": true,
+      "near_speech": [],
+      "note": "human pause at 1200 ms"
+    },
+    {
+      "id": "hard-dtmf",
+      "file": "hard-dtmf.wav",
+      "kind": "silence",
+      "condition": "dtmf",
+      "speech": [],
+      "music": [],
+      "turn_expected": false,
+      "near_speech": [],
+      "note": "200 ms DTMF tone"
+    },
+    {
+      "id": "hard-crossfade-200",
+      "file": "hard-crossfade-200.wav",
+      "kind": "hold",
+      "condition": "crossfade-200",
+      "speech": [
+        {
+          "start_ms": 2800,
+          "end_ms": 9988
+        }
+      ],
+      "music": [
+        {
+          "start_ms": 0,
+          "end_ms": 3000
+        }
+      ],
+      "turn_expected": true,
+      "near_speech": [],
+      "note": "music-to-speech crossfade with a 200 ms overlap"
+    },
+    {
+      "id": "hard-noise-burst",
+      "file": "hard-noise-burst.wav",
+      "kind": "silence",
+      "condition": "noise-burst",
+      "speech": [],
+      "music": [],
+      "turn_expected": false,
+      "near_speech": [],
+      "note": "300 ms noise burst"
+    },
+    {
+      "id": "hard-barge-in-2",
+      "file": "hard-barge-in-2.wav",
+      "kind": "speech",
+      "condition": "barge-in-2",
+      "speech": [
+        {
+          "start_ms": 1000,
+          "end_ms": 8188
+        }
+      ],
+      "music": [],
+      "turn_expected": false,
+      "near_speech": [
+        {
+          "start_ms": 200,
+          "end_ms": 3200
+        }
+      ],
+      "note": "second far-end barge-in over a near-end line"
+    }
+  ]
+}

@@ -1,0 +1,197 @@
+name: seedha
+
+x-rust: &rust
+  build:
+    context: .
+    dockerfile: deploy/Containerfile
+  image: seedha-rust:local
+  restart: "no"
+
+x-llm-env: &llm-env
+  LLM_TEMPERATURE: "${LLM_TEMPERATURE:-}"
+  LLM_MAX_TOKENS: "${LLM_MAX_TOKENS:-}"
+  LLM_TOP_P: "${LLM_TOP_P:-}"
+  LLM_TOP_K: "${LLM_TOP_K:-}"
+  LLM_MIN_P: "${LLM_MIN_P:-}"
+  LLM_REPEAT_PENALTY: "${LLM_REPEAT_PENALTY:-}"
+
+services:
+  line:
+    <<: *rust
+    command: ["/usr/local/bin/seedha-line"]
+    ports:
+      - "8080:8080"
+    # The caller and care join the line's session at startup. Restarting only
+    # this service leaves them on the old session; recreate line, caller, and
+    # care together (the default one-command compose does).
+    environment:
+      OBSERVER_TOKEN: "${OBSERVER_TOKEN:-}"
+      DEMO_HOLD_SCALE: "${DEMO_HOLD_SCALE:-0.1}"
+      LINE_DETECTOR: "${LINE_DETECTOR:-on}"
+      LINE_BARGE_IN: "${LINE_BARGE_IN:-}"
+      RUST_LOG: "${RUST_LOG:-info}"
+      SYSTEM1_URL: "${SYSTEM1_URL:-http://system1:11502}"
+      LLAMA_BASE_URL: "${LLAMA_BASE_URL:-http://llm:11435}"
+      LLAMA_MODEL: "${LLAMA_MODEL:-qwen3-4b}"
+      TTS_URL: "${TTS_URL:-http://tts:11500}"
+      SYSTEM1_PLANNER: "${SYSTEM1_PLANNER:-on}"
+      SYSTEM1_TIMEOUT_MS: "${SYSTEM1_TIMEOUT_MS:-30000}"
+      LINE_URL: "${LINE_URL:-http://line:8080}"
+    depends_on:
+      system1:
+        condition: service_healthy
+      tts:
+        condition: service_healthy
+      llm:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+
+  caller:
+    <<: *rust
+    command: ["/usr/local/bin/seedha-caller"]
+    environment:
+      <<: *llm-env
+      LINE_URL: "${LINE_URL:-http://line:8080}"
+      TTS_URL: "${TTS_URL:-http://tts:11500}"
+      LLAMA_BASE_URL: "${LLAMA_BASE_URL:-http://llm:11435}"
+      RUST_LOG: "${RUST_LOG:-info}"
+    depends_on:
+      line:
+        condition: service_healthy
+      tts:
+        condition: service_healthy
+      llm:
+        condition: service_healthy
+
+  care:
+    <<: *rust
+    command: ["/usr/local/bin/seedha-care"]
+    environment:
+      <<: *llm-env
+      LINE_URL: "${LINE_URL:-http://line:8080}"
+      TTS_URL: "${TTS_URL:-http://tts:11500}"
+      LLAMA_BASE_URL: "${LLAMA_BASE_URL:-http://llm:11435}"
+      RUST_LOG: "${RUST_LOG:-info}"
+    depends_on:
+      line:
+        condition: service_healthy
+      tts:
+        condition: service_healthy
+      llm:
+        condition: service_healthy
+
+  system1:
+    build:
+      context: ./tools/system1
+      dockerfile: Dockerfile
+    image: seedha-system1:local
+    environment:
+      SYSTEM1_HOP_MS: "${SYSTEM1_HOP_MS:-240}"
+      SYSTEM1_MUSIC_CONFIDENCE: "${SYSTEM1_MUSIC_CONFIDENCE:-0.2}"
+      SYSTEM1_MUSIC_WINDOWS: "${SYSTEM1_MUSIC_WINDOWS:-2}"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:11502/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 120s
+    restart: unless-stopped
+
+  tts:
+    build:
+      context: ./tools/piper
+      dockerfile: Dockerfile
+    image: seedha-tts:local
+    environment:
+      PIPER_PORT: "${PIPER_PORT:-11500}"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:11500/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+    restart: unless-stopped
+
+  # First run downloads a 2.5 GB GGUF into ./models and reuses it afterwards.
+  # Set MODEL_URL to use a different file. The agents wait for the model to be
+  # healthy before they start, so the first call uses the real model.
+  model-init:
+    image: curlimages/curl:8.10.1
+    user: "0:0"
+    environment:
+      MODEL_URL: "${MODEL_URL:-https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/main/Qwen3-4B-Instruct-2507-Q4_K_M.gguf}"
+      MODEL_PATH: "/models/model.gguf"
+    volumes:
+      - ./models:/models
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        set -eu
+        if [ -s "$$MODEL_PATH" ]; then
+          echo "model already present: $$(stat -c %s "$$MODEL_PATH") bytes"
+          exit 0
+        fi
+        mkdir -p /models
+        echo "downloading model to $$MODEL_PATH"
+        echo "source: $$MODEL_URL"
+        curl -fL --retry 8 --retry-delay 5 --retry-all-errors \
+          -C - -o "$$MODEL_PATH.part" "$$MODEL_URL"
+        mv "$$MODEL_PATH.part" "$$MODEL_PATH"
+        echo "model ready: $$(stat -c %s "$$MODEL_PATH") bytes"
+    restart: "no"
+
+  llm:
+    image: ghcr.io/ggml-org/llama.cpp:server
+    volumes:
+      - ./models:/models:ro
+    command:
+      - "-m"
+      - "/models/model.gguf"
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "11435"
+      - "-c"
+      - "4096"
+      - "-np"
+      - "1"
+      - "--alias"
+      - "${LLAMA_MODEL:-qwen3-4b}"
+      - "--jinja"
+    depends_on:
+      model-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:11435/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 120s
+    restart: "no"
+
+  # Optional Postgres for the production API, not the demo.
+  postgres:
+    profiles: ["db"]
+    image: docker.io/library/postgres:16-alpine
+    environment:
+      POSTGRES_DB: seedha
+      POSTGRES_USER: seedha
+      POSTGRES_HOST_AUTH_METHOD: "trust"
+    ports:
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U seedha -d seedha"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  pgdata:

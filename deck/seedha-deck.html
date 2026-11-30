@@ -1,0 +1,572 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Seedha — pitch deck</title>
+<style>
+  @page { size: 13.333in 7.5in; margin: 0; }
+  :root{
+    --bg:#04070c; --ink:#e9f1f5; --body:#a7b7c4; --muted:#8292a3; --dim:#5d6d7c;
+    --cyan:#56e0cf; --cyan-soft:rgba(86,224,207,.13); --amber:#ffb26b;
+    --line:rgba(158,190,210,.14); --line-strong:rgba(158,190,210,.26);
+    --mono:"Cascadia Code","SF Mono",Consolas,monospace;
+    --display:"Segoe UI Variable Display","Bahnschrift","Aptos Display",sans-serif;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{background:var(--bg)}
+  body{font-family:var(--display);color:var(--ink);-webkit-font-smoothing:antialiased}
+  .slide{
+    position:relative;width:1280px;height:720px;overflow:hidden;
+    padding:58px 68px 52px;background:var(--bg);
+    page-break-after:always;break-after:page;
+  }
+  .slide:last-child{page-break-after:auto;break-after:auto}
+  .slide::before{
+    content:"";position:absolute;inset:0;pointer-events:none;
+    background:
+      radial-gradient(900px 520px at 84% 4%,rgba(86,224,207,.09),transparent 62%),
+      radial-gradient(760px 520px at 4% 102%,rgba(255,178,107,.055),transparent 62%);
+  }
+  .slide::after{
+    content:"";position:absolute;inset:0;pointer-events:none;opacity:.5;
+    background-image:
+      linear-gradient(rgba(158,190,210,.032) 1px,transparent 1px),
+      linear-gradient(90deg,rgba(158,190,210,.032) 1px,transparent 1px);
+    background-size:80px 80px;
+    mask-image:radial-gradient(circle at 50% 45%,#000 30%,transparent 88%);
+  }
+  .slide > *{position:relative;z-index:2}
+
+  .kicker{
+    font-family:var(--mono);font-size:10px;font-weight:700;letter-spacing:.24em;
+    text-transform:uppercase;color:var(--cyan);display:flex;align-items:center;gap:12px;
+  }
+  .kicker .rule{display:inline-block;width:34px;height:1px;background:var(--cyan);opacity:.55}
+  h1{font-size:48px;line-height:1.06;letter-spacing:-.018em;font-weight:600;margin-top:20px;max-width:1050px}
+  h1.tight{max-width:940px}
+  h1 .accent{color:var(--cyan)}
+  h1 .warm{color:var(--amber)}
+  .lede{font-size:18px;line-height:1.6;color:var(--body);margin-top:20px;max-width:680px}
+  .lede + .lede{margin-top:14px}
+  .lede strong{color:var(--ink);font-weight:600}
+  em{font-style:normal;color:var(--ink)}
+
+  .foot{
+    position:absolute;left:68px;right:68px;bottom:26px;z-index:3;
+    display:flex;justify-content:space-between;align-items:center;
+    font-family:var(--mono);font-size:9px;letter-spacing:.16em;color:var(--dim);
+  }
+  .foot .dot{color:var(--cyan)}
+
+  /* ---------- cover ---------- */
+  .cover{display:grid;grid-template-columns:1fr 400px;align-items:center;gap:36px;padding-top:64px}
+  .cover h1{font-size:104px;line-height:.92;letter-spacing:-.035em;margin-top:26px;font-weight:600}
+  .cover .sub{font-size:22px;line-height:1.45;color:var(--ink);margin-top:22px;max-width:560px;font-weight:400}
+  .cover .desc{font-size:14.5px;line-height:1.68;color:var(--muted);margin-top:18px;max-width:540px}
+  .cover .meta{display:flex;gap:26px;margin-top:34px;font-family:var(--mono);font-size:9.5px;letter-spacing:.14em;color:var(--dim)}
+  .cover .meta b{color:var(--body);font-weight:500}
+  .orb-wrap{display:flex;align-items:center;justify-content:center;height:100%}
+  .orb{
+    width:300px;height:300px;border-radius:50%;position:relative;
+    background:
+      radial-gradient(circle at 36% 30%,#e6fffb 0%,#9dfbf0 8%,#56e0cf 24%,#1f9d95 46%,#0a3d44 68%,#051319 84%,#04070c 100%);
+    box-shadow:0 0 90px rgba(86,224,207,.26),0 0 220px rgba(86,224,207,.10),inset 0 0 70px rgba(4,7,12,.85);
+  }
+  .orb::before,.orb::after{content:"";position:absolute;border-radius:50%}
+  .orb::before{inset:-20px;border:1px solid rgba(86,224,207,.20)}
+  .orb::after{inset:-46px;border:1px solid rgba(86,224,207,.09)}
+  .orb .ring{
+    position:absolute;inset:26px;border-radius:50%;
+    background:conic-gradient(from 210deg,transparent 0deg,rgba(217,255,249,.30) 40deg,transparent 95deg,transparent 360deg);
+    filter:blur(1px);opacity:.8;
+  }
+  .orb .core{
+    position:absolute;left:50%;top:50%;width:72px;height:72px;transform:translate(-50%,-50%);
+    border-radius:50%;background:radial-gradient(circle at 42% 38%,#ffffff,#d9fff9 40%,#8ff5e9 70%,rgba(143,245,233,0) 100%);
+    filter:blur(2px);opacity:.9;
+  }
+  .orb-label{
+    position:absolute;bottom:62px;left:50%;transform:translateX(-50%);
+    font-family:var(--mono);font-size:8.5px;letter-spacing:.26em;color:var(--muted);white-space:nowrap;
+  }
+
+  /* ---------- shared blocks ---------- */
+  .cols{display:grid;gap:34px}
+  .two{grid-template-columns:1fr 1fr}
+  .three{grid-template-columns:repeat(3,1fr)}
+  .split{display:grid;grid-template-columns:0.95fr 1.05fr;gap:48px;align-items:start;margin-top:12px}
+  .hair{height:1px;background:var(--line);width:100%}
+  .card{border:1px solid var(--line);background:rgba(9,18,26,.55);padding:20px 22px}
+  .card .n{font-family:var(--mono);font-size:9px;letter-spacing:.18em;color:var(--cyan)}
+  .card h3{font-size:16px;font-weight:600;margin-top:8px;letter-spacing:-.01em}
+  .card p{font-size:13.2px;line-height:1.55;color:var(--muted);margin-top:7px}
+
+  .chain{display:flex;flex-direction:column;gap:9px}
+  .chain .node{
+    display:grid;grid-template-columns:30px 1fr;gap:12px;align-items:center;
+    border:1px solid var(--line);padding:15px 14px;background:rgba(9,18,26,.5);
+  }
+  .chain .node .idx{font-family:var(--mono);font-size:8.5px;color:var(--dim);letter-spacing:.1em}
+  .chain .node .txt{font-size:13.2px;color:var(--body)}
+  .chain .node.bad{border-color:rgba(255,178,107,.28)}
+  .chain .node.bad .idx{color:var(--amber)}
+  .chain .node.good{border-color:rgba(86,224,207,.30)}
+  .chain .node.good .idx{color:var(--cyan)}
+  .chain .arrow{font-family:var(--mono);font-size:9px;color:var(--dim);padding-left:14px;letter-spacing:.1em}
+
+  .metric{border-top:1px solid var(--line-strong);padding-top:12px}
+  .metric .v{font-family:var(--mono);font-size:30px;letter-spacing:-.02em;color:var(--ink)}
+  .metric .v small{font-size:13px;color:var(--muted);letter-spacing:0}
+  .metric .k{font-family:var(--mono);font-size:8.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--dim);margin-top:6px}
+
+  table{width:100%;border-collapse:collapse;font-size:13.6px}
+  thead th{
+    font-family:var(--mono);font-size:8.2px;font-weight:600;letter-spacing:.13em;text-transform:uppercase;
+    color:var(--dim);text-align:left;padding:0 10px 9px 0;border-bottom:1px solid var(--line-strong);
+  }
+  tbody td{padding:15px 10px 15px 0;border-bottom:1px solid var(--line);vertical-align:top;color:var(--body);line-height:1.35}
+  tbody td.req{color:var(--ink)}
+  tbody td.mono{font-family:var(--mono);font-size:10px;letter-spacing:-.01em}
+  tbody td .ref{color:var(--amber)}
+  tbody td .plan{color:var(--cyan)}
+
+  .chip-row{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+  .chip{
+    font-family:var(--mono);font-size:8.5px;letter-spacing:.03em;color:var(--muted);
+    border:1px solid var(--line);padding:5px 7px;background:rgba(9,18,26,.45);
+  }
+
+  .matrix{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:18px}
+  .cell{
+    border:1px solid var(--line);padding:11px 10px;background:rgba(9,18,26,.5);
+    display:flex;justify-content:space-between;align-items:center;gap:6px;
+  }
+  .cell .l{font-family:var(--mono);font-size:8.8px;letter-spacing:.02em;color:var(--body);line-height:1.25}
+  .cell .c{color:var(--cyan);font-size:10px;flex:none}
+
+  .callout{
+    border-left:2px solid var(--cyan);background:rgba(86,224,207,.06);
+    padding:13px 16px;font-size:12px;line-height:1.6;color:var(--body);
+  }
+  .callout b{color:var(--ink);font-weight:600}
+
+  .owners{display:grid;grid-template-columns:repeat(4,1fr);gap:22px;margin-top:18px;border-top:1px solid var(--line);padding-top:12px}
+  .owners .o .k{font-family:var(--mono);font-size:8px;letter-spacing:.16em;text-transform:uppercase;color:var(--cyan)}
+  .owners .o .t{font-size:12.4px;color:var(--body);margin-top:4px;line-height:1.45}
+
+  .note{font-family:var(--mono);font-size:8.5px;line-height:1.6;letter-spacing:.03em;color:var(--dim)}
+
+  .band{
+    position:absolute;left:68px;right:68px;bottom:62px;
+    border-top:1px solid var(--line);padding-top:13px;
+    display:grid;gap:30px;
+  }
+  .band.three{grid-template-columns:repeat(3,1fr)}
+  .band.four{grid-template-columns:repeat(4,1fr)}
+  .band .b .k{
+    font-family:var(--mono);font-size:8px;letter-spacing:.16em;text-transform:uppercase;color:var(--dim);
+  }
+  .band .b .v{font-size:13.2px;line-height:1.5;color:var(--body);margin-top:4px}
+  .band .b .v b{color:var(--ink);font-weight:600}
+  .band .b .n{font-family:var(--mono);font-size:23px;letter-spacing:-.02em;color:var(--ink);margin-top:1px}
+  .band .b .n small{font-size:12px;color:var(--muted);letter-spacing:0}
+  .pull{
+    position:absolute;left:68px;right:68px;bottom:62px;border-top:1px solid var(--line);
+    padding-top:14px;font-size:21px;line-height:1.36;color:var(--ink);letter-spacing:-.012em;
+  }
+  .pull span{color:var(--muted)}
+
+  .fields{font-family:var(--mono);font-size:10.5px;line-height:1.95;color:var(--muted)}
+  .fields b{color:var(--ink);font-weight:500}
+  .fields .k{color:var(--cyan)}
+
+  /* ---------- architecture ---------- */
+  .pipe{display:grid;grid-template-columns:1fr 26px 1.05fr 26px 1.15fr;align-items:stretch;gap:0;margin-top:14px}
+  .pipe .box{border:1px solid var(--line);background:rgba(9,18,26,.55);padding:17px 16px;min-height:156px;display:flex;flex-direction:column}
+  .pipe .box .fl{margin-top:auto;padding-top:10px;border-top:1px solid var(--line);font-family:var(--mono);font-size:7.6px;letter-spacing:.12em;color:var(--dim)}
+  .pipe .box .t{font-family:var(--mono);font-size:8px;letter-spacing:.15em;color:var(--dim);text-transform:uppercase}
+  .pipe .box .h{font-size:14px;font-weight:600;margin-top:6px}
+  .pipe .box .d{font-size:11px;line-height:1.5;color:var(--muted);margin-top:6px}
+  .pipe .gap{display:flex;align-items:center;justify-content:center;color:var(--dim);font-family:var(--mono);font-size:11px}
+  .under{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
+  .under .u{border:1px dashed rgba(158,190,210,.20);padding:8px 12px;font-family:var(--mono);font-size:8.5px;color:var(--dim);letter-spacing:.04em}
+  .under .u b{color:var(--body);font-weight:500}
+
+  .states{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:14px}
+  .state{font-family:var(--mono);font-size:8.2px;letter-spacing:.04em;color:var(--body);border:1px solid var(--line);padding:6px 8px;background:rgba(9,18,26,.5)}
+  .state.hot{border-color:rgba(86,224,207,.35);color:var(--cyan)}
+  .state.warm{border-color:rgba(255,178,107,.32);color:var(--amber)}
+  .sarrow{font-family:var(--mono);font-size:8px;color:var(--dim)}
+
+  .real{display:grid;grid-template-columns:1fr 1fr;gap:30px;margin-top:26px}
+  .real h3{font-family:var(--mono);font-size:9px;letter-spacing:.18em;text-transform:uppercase;padding-bottom:8px;border-bottom:1px solid var(--line-strong)}
+  .real h3.a{color:var(--cyan)}
+  .real h3.b{color:var(--amber)}
+  .real ul{list-style:none;margin-top:4px}
+  .real li{font-size:12.8px;line-height:1.55;color:var(--body);padding:10px 0;border-bottom:1px solid var(--line);display:grid;grid-template-columns:14px 1fr;gap:8px}
+  .real li .m{font-family:var(--mono);font-size:8px;color:var(--dim);padding-top:2px}
+
+  .close-title{font-size:92px;letter-spacing:-.04em;line-height:.95;margin-top:18px;font-weight:600}
+  .close-grid{display:grid;grid-template-columns:1fr 330px;gap:48px;align-items:center}
+  .repo{border:1px solid var(--line);background:rgba(9,18,26,.55);padding:18px 20px}
+  .repo .l{font-family:var(--mono);font-size:8px;letter-spacing:.16em;color:var(--dim);text-transform:uppercase}
+  .repo .v{font-family:var(--mono);font-size:12px;color:var(--ink);margin-top:6px;letter-spacing:.01em}
+  .repo .h{height:1px;background:var(--line);margin:14px 0}
+  .repo .s{font-size:11px;line-height:1.55;color:var(--muted)}
+</style>
+</head>
+<body>
+
+<!-- 1 cover -->
+<section class="slide cover">
+  <div>
+    <div class="kicker"><span class="rule"></span>Hackathon demo · 30 November 2026</div>
+    <h1>Seedha</h1>
+    <div class="sub">A voice agent that plans the call before it makes it.</div>
+    <div class="desc">Request-driven routing for Indian customer support. Two independent agents, one line broker, and a typed plan that decides the route, the desk, the tools, and the outcome.</div>
+    <div class="meta">
+      <span><b>github.com/DeathSurfing/seedha</b></span>
+      <span>localhost<b>:8080</b></span>
+    </div>
+  </div>
+  <div class="orb-wrap">
+    <div class="orb"><div class="ring"></div><div class="core"></div><div class="orb-label">SEEDHA · TRANSFER CALL STUDY</div></div>
+  </div>
+  <div class="foot"><span>Seedha <span class="dot">·</span> request-driven call plan</span><span>01</span></div>
+</section>
+
+<!-- 2 problem -->
+<section class="slide">
+  <div class="kicker"><span class="rule"></span>01 · The problem</div>
+  <h1>The queue is visible.<br>The misroute is the <span class="warm">real cost</span>.</h1>
+  <div class="split">
+    <div>
+      <p class="lede">The failure is usually described as a waiting problem, because the wait is what the customer can see. The more damaging failure is the misroute. The menu asks the customer to classify a problem before anyone has heard it, the first desk cannot resolve it, and the transfer restarts the conversation with less context than before.</p>
+      <p class="lede">A product that shortens the queue but preserves the misroute has improved the experience without fixing the outcome. The call still ends without a reference, a commitment, or a reason to believe it will not happen again.</p>
+    </div>
+    <div class="chain">
+      <div class="node bad"><span class="idx">01</span><span class="txt">The IVR asks the customer to choose a department.</span></div>
+      <div class="arrow">↓</div>
+      <div class="node bad"><span class="idx">02</span><span class="txt">The first desk cannot resolve the request.</span></div>
+      <div class="arrow">↓</div>
+      <div class="node bad"><span class="idx">03</span><span class="txt">The transfer repeats the story, with less context.</span></div>
+      <div class="arrow">↓</div>
+      <div class="node bad"><span class="idx">04</span><span class="txt">The call ends without a reference or a commitment.</span></div>
+    </div>
+  </div>
+  <div class="band three">
+    <div class="b"><div class="k">The wait</div><div class="v">Visible, measurable, and already addressed by callbacks.</div></div>
+    <div class="b"><div class="k">The misroute</div><div class="v">Silent, repeated, and owned by nobody.</div></div>
+    <div class="b"><div class="k">The outcome</div><div class="v">The only part of the call the customer keeps.</div></div>
+  </div>
+  <div class="foot"><span>Seedha <span class="dot">·</span> the problem</span><span>02</span></div>
+</section>
+
+<!-- 3 insight -->
+<section class="slide">
+  <div class="kicker"><span class="rule"></span>02 · The insight</div>
+  <h1 class="tight">Route from the <span class="accent">request</span>,<br>not from the menu.</h1>
+  <div class="split">
+    <div>
+      <p class="lede">An IVR begins with a classification the customer is not qualified to make. The customer knows the symptom, not the department. If the system reads the request first, it can infer the service, the intent, the company, and the desk that owns the fix, and it can choose the questions and tools that desk will need.</p>
+      <p class="lede">The plan is therefore the product. The conversation is how the plan is executed, and the line is where the plan is enforced.</p>
+    </div>
+    <div>
+      <div class="chain">
+        <div class="node"><span class="idx">BEFORE</span><span class="txt">Request → menu → guess → transfer → repeat</span></div>
+        <div class="node good"><span class="idx">AFTER</span><span class="txt">Request → plan → right desk → reference</span></div>
+      </div>
+      <div class="callout" style="margin-top:16px"><b>The plan is the unit of control.</b> It carries the intent, the route, the cast, the tools, the facts, the holds, and the outcome keys. The dialogue is generated inside those constraints, not around them.</div>
+    </div>
+  </div>
+  <div class="band three">
+    <div class="b"><div class="k">Read</div><div class="v">The request, in the customer's own words.</div></div>
+    <div class="b"><div class="k">Decide</div><div class="v">Company, service, intent, and the owning desk.</div></div>
+    <div class="b"><div class="k">Execute</div><div class="v">Route, cast, tools, holds, and the reference.</div></div>
+  </div>
+  <div class="foot"><span>Seedha <span class="dot">·</span> the insight</span><span>03</span></div>
+</section>
+
+<!-- 4 two agents -->
+<section class="slide">
+  <div class="kicker"><span class="rule"></span>03 · The build</div>
+  <h1>Two agents that cannot see each other.</h1>
+  <div class="split">
+    <div>
+      <p class="lede">The caller is an AI assistant phoning on the customer's behalf. The care side plays whichever role the line casts for the current leg: front office, technical, retention, or billing. They share no crate except the wire protocol, so neither can read the other's prompt, tools, history, model output, or future lines.</p>
+      <p class="lede">The line owns what both sides are allowed to know: the request, the plan, the media path, the IVR, the holds, the detector, and the transcript. Independence is not a diagram convention; the dependency graph and a smoke test enforce it.</p>
+    </div>
+    <div class="cols three" style="gap:10px;margin-top:4px">
+      <div class="card"><div class="n">PROCESS 01</div><h3>Caller</h3><p>States the request. Verifies references it actually heard. Never sees the care prompt or the plan's tool order.</p></div>
+      <div class="card" style="border-color:rgba(86,224,207,.30)"><div class="n" style="color:var(--cyan)">BROKER</div><h3>Line</h3><p>Dials, navigates the IVR, detects speech and music, runs holds, bridges roles, timestamps every transition.</p></div>
+      <div class="card"><div class="n" style="color:var(--amber)">PROCESS 02</div><h3>Care</h3><p>Plays the cast role. Gets a brief with its persona, task, tools, and facts, and nothing about the caller.</p></div>
+    </div>
+  </div>
+  <div class="note" style="margin-top:22px">SHARED SURFACE&nbsp;&nbsp; seedha-line-protocol only&nbsp;&nbsp;·&nbsp;&nbsp;cargo tree -p seedha-caller / -p seedha-care&nbsp;&nbsp;·&nbsp;&nbsp;independence smoke</div>
+  <div class="band three">
+    <div class="b"><div class="k">Prompts</div><div class="v">Separate. Neither agent can read the other's brief.</div></div>
+    <div class="b"><div class="k">Tools</div><div class="v">Separate. The caller holds a lookup; care holds the role's set.</div></div>
+    <div class="b"><div class="k">History</div><div class="v">Separate. No transcript, model output, or future line crosses.</div></div>
+  </div>
+  <div class="foot"><span>Seedha <span class="dot">·</span> the build</span><span>04</span></div>
+</section>
+
+<!-- 5 architecture -->
+<section class="slide">
+  <div class="kicker"><span class="rule"></span>04 · Architecture</div>
+  <h1 class="tight" style="margin-bottom:4px">The line is the only place that knows the call.</h1>
+  <p class="lede" style="max-width:980px;font-size:14px;margin-top:8px">The broker is not a prompt wrapper. It plays the disclosure, walks the validated route with DTMF, starts the hold only after two consecutive music windows, bridges the next role, and records every state change.</p>
+
+  <div class="pipe" style="margin-top:18px">
+    <div class="box"><div class="t">Input</div><div class="h">Request</div><div class="d">Company, service, intent, and the customer's own words.</div><div class="fl">ONE INPUT · NO MENU FIRST</div></div>
+    <div class="gap">→</div>
+    <div class="box" style="border-color:rgba(86,224,207,.28)"><div class="t" style="color:var(--cyan)">System 1</div><div class="h">Plan</div><div class="d">Local Qwen draft → validated schema → route, cast, tools, facts, holds, outcome.</div><div class="fl">17 INTENTS · ONE SHAPE</div></div>
+    <div class="gap">→</div>
+    <div class="box" style="border-color:rgba(158,190,210,.24)"><div class="t">Broker</div><div class="h">Line</div><div class="d">IVR and DTMF · detector-gated turns · holds · 500 ms barge · transcript · outcome gate.</div><div class="fl">EVERY EVENT TIMESTAMPED</div></div>
+  </div>
+
+  <div class="under">
+    <div class="u"><b>Caller agent</b> · request and facts only · model-generated speech</div>
+    <div class="u"><b>Care agent</b> · one role per leg · model-generated speech</div>
+  </div>
+
+  <div class="states" style="margin-top:16px">
+    <span class="state">IVR</span><span class="sarrow">→</span>
+    <span class="state">TRANSFERRING</span><span class="sarrow">→</span>
+    <span class="state hot">HOLD</span><span class="sarrow">→</span>
+    <span class="state">OTHER_SPEAKING</span><span class="sarrow">→</span>
+    <span class="state">LISTENING</span><span class="sarrow">→</span>
+    <span class="state hot">YOUR_TURN</span><span class="sarrow">→</span>
+    <span class="state">SPEAKING</span><span class="sarrow">→</span>
+    <span class="state warm">ENDED</span>
+  </div>
+  <div class="note" style="margin-top:10px">EVERY TRANSITION IS AN EVENT WITH A TIMESTAMP. NO SLEEP DECIDES A STATE.</div>
+  <div class="owners">
+    <div class="o"><div class="k">Media</div><div class="t">Playback pace and the far-end tap.</div></div>
+    <div class="o"><div class="k">Control</div><div class="t">IVR digits, holds, and transfers.</div></div>
+    <div class="o"><div class="k">Detection</div><div class="t">Speech ends and music windows.</div></div>
+    <div class="o"><div class="k">Record</div><div class="t">Events, transcript, and outcome.</div></div>
+  </div>
+  <div class="band three">
+    <div class="b"><div class="k">Early turn</div><div class="v">An overlap.</div></div>
+    <div class="b"><div class="k">Hold without music</div><div class="v">A silent transfer.</div></div>
+    <div class="b"><div class="k">Barge on the wrong side</div><div class="v">A dead line.</div></div>
+  </div>
+  <div class="foot"><span>Seedha <span class="dot">·</span> architecture</span><span>05</span></div>
+</section>
+
+<!-- 6 plan -->
+<section class="slide">
+  <div class="kicker"><span class="rule"></span>05 · System 1</div>
+  <h1 class="tight">A fast decision,<br>with a schema that can refuse it.</h1>
+  <div class="split" style="grid-template-columns:.98fr 1.02fr;gap:42px">
+    <div>
+      <p class="lede">The line asks a local Qwen model for a small JSON draft: company, service, intent, and route. The draft is validated against a typed plan, and the builder derives the route, the cast, the tools, the facts, the holds, and the outcome keys. If the model is unreachable, or if the request does not support the intent it returned, the deterministic scorer builds a request-supported plan instead.</p>
+      <p class="lede">The model supplies the reflex; the schema supplies the constraints. An unseen request becomes generic care with a case reference, not the broadband outage by default.</p>
+      <div class="chip-row">
+        <span class="chip">broadband_outage</span><span class="chip">cancel_broadband</span><span class="chip">slow_speed</span>
+        <span class="chip">mobile_no_signal</span><span class="chip">mobile_data_slow</span><span class="chip">new_connection</span>
+        <span class="chip">plan_change</span><span class="chip">billing_dispute</span><span class="chip">complaint_status</span>
+        <span class="chip">engineer_visit</span><span class="chip">dth_no_signal</span><span class="chip">address_change</span>
+        <span class="chip">app_login</span><span class="chip">mobile_port</span><span class="chip">duplicate_bill</span>
+        <span class="chip">new_connection_status</span><span class="chip">generic_support</span>
+      </div>
+    </div>
+    <div class="card" style="padding:20px 22px">
+      <div class="n">CALLPLAN · TYPED</div>
+      <div class="fields" style="margin-top:10px">
+        <div><span class="k">id</span>&nbsp;&nbsp;<b>slow_speed</b></div>
+        <div><span class="k">company</span>&nbsp;&nbsp;<b>Airtel</b></div>
+        <div><span class="k">route</span>&nbsp;&nbsp;<b>5 → 8</b></div>
+        <div><span class="k">cast</span>&nbsp;&nbsp;<b>Priya · broadband speed support · AI</b></div>
+        <div><span class="k">tools</span>&nbsp;&nbsp;<b>lookup · speed test · channel fix</b></div>
+        <div><span class="k">holds</span>&nbsp;&nbsp;<b>30 s / 90 s declared</b></div>
+        <div><span class="k">outcome</span>&nbsp;&nbsp;<b>SPEED FIX · SPEED-5140</b></div>
+      </div>
+      <div class="hair" style="margin:12px 0"></div>
+      <div class="note">17 INTENTS · ONE VALIDATED SHAPE · ONE SAFE FALLBACK</div>
+    </div>
+  </div>
+  <div class="foot"><span>Seedha <span class="dot">·</span> system 1</span><span>06</span></div>
+</section>
+
+<!-- 7 call -->
+<section class="slide">
+  <div class="kicker"><span class="rule"></span>06 · The call</div>
+  <h1>No sleep decides a turn.</h1>
+  <div class="split" style="grid-template-columns:1.08fr .92fr;gap:44px">
+    <div>
+      <p class="lede">Every state change is an event. The far end stops speaking, the turn gap passes, and only then does the caller receive a turn. The gap is 650 ms for an AI voice and 1050 ms for a human, because the two pause differently. If the detector cannot confirm the hold music, the transfer never advances.</p>
+      <p class="lede">A barge-in stops the speaker, records the interrupt, waits 500 ms of silence, and returns the turn with the interruption transcript. The agents answer from their models; the line decides when speaking is legal.</p>
+      <div class="callout" style="margin-top:16px"><b>Silero VAD + YAMNet, local.</b> 960 ms window, 240 ms hop, two consecutive music windows before <span style="font-family:var(--mono);font-size:10px;color:var(--cyan)">HOLD</span>. The detector is the gate, not a post-hoc label.</div>
+    </div>
+    <div>
+      <div class="metric"><div class="v">1.000</div><div class="k">Turn-decision F1 · 27 true positives</div></div>
+      <div class="metric" style="margin-top:16px"><div class="v">0</div><div class="k">False-early turns · near/far overlaps</div></div>
+      <div class="metric" style="margin-top:16px"><div class="v">1.2 <small>s</small></div><div class="k">Hold start p95 · target under 2 s</div></div>
+      <div class="metric" style="margin-top:16px"><div class="v">20 <small>ms</small></div><div class="k">Turn-decision p95 after speech end</div></div>
+      <div class="metric" style="margin-top:16px"><div class="v">44/44</div><div class="k">Frozen segments · 100% on the set</div></div>
+    </div>
+  </div>
+  <div class="band four">
+    <div class="b"><div class="k">No speech end</div><div class="v">No turn.</div></div>
+    <div class="b"><div class="k">No music windows</div><div class="v">No hold.</div></div>
+    <div class="b"><div class="k">No 500 ms silence</div><div class="v">No barge turn.</div></div>
+    <div class="b"><div class="k">No outcome reference</div><div class="v">No close.</div></div>
+  </div>
+  <div class="foot"><span>Seedha <span class="dot">·</span> the call</span><span>07</span></div>
+</section>
+
+<!-- 8 scenarios -->
+<section class="slide">
+  <div class="kicker"><span class="rule"></span>07 · The demo</div>
+  <h1 style="font-size:40px">The request changes the plan, not just the script.</h1>
+  <p class="note" style="margin-top:12px;max-width:1040px">FIVE LIVE REQUESTS · SAME INTAKE · SAME BROKER · DIFFERENT ROUTE, DEPARTMENT, TOOLS, FIRST ANSWER, AND REFERENCE</p>
+  <table style="margin-top:14px">
+    <thead><tr><th style="width:31%">Request</th><th style="width:18%">Plan</th><th style="width:9%">Route</th><th style="width:20%">Care</th><th style="width:22%">Outcome</th></tr></thead>
+    <tbody>
+      <tr><td class="req">Cancel my subscription from airtel</td><td class="mono plan">cancel_broadband</td><td class="mono">2 → 1</td><td>Retention · Suresh</td><td class="mono"><span class="ref">CANCELLATION</span> · CANCEL-7788</td></tr>
+      <tr><td class="req">My wifi isn't working please help</td><td class="mono plan">broadband_outage</td><td class="mono">5 → 2</td><td>Neha → Priya · technical</td><td class="mono"><span class="ref">COMPLAINT</span> · AIRTEL-4821 + visit</td></tr>
+      <tr><td class="req">My wifi is slow please fix</td><td class="mono plan">slow_speed</td><td class="mono">5 → 8</td><td>Priya · speed support</td><td class="mono"><span class="ref">SPEED FIX</span> · SPEED-5140</td></tr>
+      <tr><td class="req">My mobile has no signal.</td><td class="mono plan">mobile_no_signal</td><td class="mono">5 → 1</td><td>Mobile network support</td><td class="mono"><span class="ref">NETWORK FIX</span> · AIRTEL-NET-6221</td></tr>
+      <tr><td class="req">My mobile internet is slow.</td><td class="mono plan">mobile_data_slow</td><td class="mono">5 → 1</td><td>Mobile data support</td><td class="mono"><span class="ref">DATA FIX</span> · AIRTEL-DATA-5140</td></tr>
+    </tbody>
+  </table>
+  <p class="lede" style="font-size:14.5px;max-width:1060px;margin-top:20px">The difference is not only the wording. The route, the department, the tool set, the first substantive answer, and the reference all change with the request.</p>
+  <div class="band three">
+    <div class="b"><div class="k">Retention</div><div class="v">Verifies the account before it cancels.</div></div>
+    <div class="b"><div class="k">Technical</div><div class="v">Runs the line test, then books the complaint and visit.</div></div>
+    <div class="b"><div class="k">Speed support</div><div class="v">Reports the measurement, then applies the channel fix.</div></div>
+  </div>
+  <div class="foot"><span>Seedha <span class="dot">·</span> the demo</span><span>08</span></div>
+</section>
+
+<!-- 9 evidence -->
+<section class="slide">
+  <div class="kicker"><span class="rule"></span>08 · Evidence</div>
+  <h1>18 live rows. Five named outcomes.</h1>
+  <div class="split" style="grid-template-columns:1fr 1fr;gap:34px;margin-top:14px">
+    <div>
+      <p class="lede" style="font-size:14px;margin-top:0">The matrix runs the full stack: the detector, the model planner, the TADA voice, the 500 ms barge, and the real transfer holds. Each row asserts the plan id, the route digits, the cast, the tools, the first substantive answer, the outcome reference, the speech source, and zero near/far overlaps.</p>
+      <div class="callout" style="margin-top:14px"><b>Default Airtel call, full hold scale.</b> Two transfers, 120 s of declared holds, a complaint and a credit, both reference checks, two interruptions, zero overlaps. 344.5 s and 359.8 s across two runs; the invariants did not vary.</div>
+      <div class="note" style="margin-top:12px">189 CORE UNIT TESTS · 6 INDEPENDENCE TESTS · 2 GATE TESTS · CPU AND GPU PATHS</div>
+      <p class="lede" style="font-size:13.5px;max-width:460px;margin-top:14px">The rows cover 13 request types, two companies, five named outcomes, and both the CPU and GPU stacks.</p>
+    </div>
+    <div class="matrix">
+      <div class="cell"><span class="l">01 cancel</span><span class="c">✓</span></div>
+      <div class="cell"><span class="l">02 wifi fault</span><span class="c">✓</span></div>
+      <div class="cell"><span class="l">03 wifi slow</span><span class="c">✓</span></div>
+      <div class="cell"><span class="l">04 mobile signal</span><span class="c">✓</span></div>
+      <div class="cell"><span class="l">05 mobile slow</span><span class="c">✓</span></div>
+      <div class="cell"><span class="l">06 new</span><span class="c">✓</span></div>
+      <div class="cell"><span class="l">07 billing</span><span class="c">✓</span></div>
+      <div class="cell"><span class="l">08 status</span><span class="c">✓</span></div>
+      <div class="cell"><span class="l">09 visit</span><span class="c">✓</span></div>
+      <div class="cell"><span class="l">10 dth</span><span class="c">✓</span></div>
+      <div class="cell"><span class="l">11 address</span><span class="c">✓</span></div>
+      <div class="cell"><span class="l">12 upgrade</span><span class="c">✓</span></div>
+      <div class="cell"><span class="l">13 generic</span><span class="c">✓</span></div>
+      <div class="cell"><span class="l">14 Airtel 1.0</span><span class="c">✓</span></div>
+      <div class="cell"><span class="l">15 Jio 1.0</span><span class="c">✓</span></div>
+      <div class="cell"><span class="l">16 Airtel 0.05</span><span class="c">✓</span></div>
+      <div class="cell"><span class="l">17 cancel CPU</span><span class="c">✓</span></div>
+      <div class="cell"><span class="l">18 cancel GPU</span><span class="c">✓</span></div>
+    </div>
+  </div>
+  <div class="band four">
+    <div class="b"><div class="n">2</div><div class="k" style="margin-top:4px">Transfers · full-scale call</div></div>
+    <div class="b"><div class="n">120 <small>s</small></div><div class="k" style="margin-top:4px">Declared holds</div></div>
+    <div class="b"><div class="n">2</div><div class="k" style="margin-top:4px">Interruptions · 500 ms</div></div>
+    <div class="b"><div class="n">0</div><div class="k" style="margin-top:4px">Near / far overlaps</div></div>
+  </div>
+  <div class="foot"><span>Seedha <span class="dot">·</span> evidence</span><span>09</span></div>
+</section>
+
+<!-- 10 limits -->
+<section class="slide">
+  <div class="kicker"><span class="rule"></span>09 · Boundaries</div>
+  <h1 class="tight">The demo is honest about its edges.</h1>
+  <p class="lede" style="max-width:980px;font-size:15px">The build is a working control loop, not a telephony deployment. The far end is a simulated tap that feeds recorded and generated audio to the detector at playback pace. No carrier media stream is involved, and no call leaves the machine.</p>
+  <div class="real">
+    <div>
+      <h3 class="a">Real in the build</h3>
+      <ul>
+        <li><span class="m">01</span><span>Two independent agent processes on a real broker.</span></li>
+        <li><span class="m">02</span><span>Event-driven state machine with detector-gated turns.</span></li>
+        <li><span class="m">03</span><span>Recorded and generated IVR, hold music, and DTMF.</span></li>
+        <li><span class="m">04</span><span>Local models: Qwen planner and agents, TADA voice.</span></li>
+        <li><span class="m">05</span><span>Docker one-command stack, no cloud keys, 18 live rows.</span></li>
+      </ul>
+    </div>
+    <div>
+      <h3 class="b">Synthetic, and labelled</h3>
+      <ul>
+        <li><span class="m">01</span><span>The far end is simulated, not a carrier media stream.</span></li>
+        <li><span class="m">02</span><span>No live telephony; no call leaves the machine.</span></li>
+        <li><span class="m">03</span><span>Detector accuracy is 100% on a frozen set of 44 segments, not universal.</span></li>
+        <li><span class="m">04</span><span>Human versus AI is read from the greeting, because audio alone cannot separate them.</span></li>
+        <li><span class="m">05</span><span>Hold labels declare 30/90 s; the demo default plays 3/9 s. <span style="font-family:var(--mono);font-size:9px">DEMO_HOLD_SCALE=1.0</span> restores the real waits.</span></li>
+      </ul>
+    </div>
+  </div>
+  <div class="band three">
+    <div class="b"><div class="k" style="color:var(--cyan)">Proved</div><div class="v">The routing and control loop, on 18 live rows.</div></div>
+    <div class="b"><div class="k" style="color:var(--amber)">Not proved</div><div class="v">Carrier media, production telephony, universal detector accuracy.</div></div>
+    <div class="b"><div class="k">Next</div><div class="v">A SIP trunk, a media gateway, and a carrier-recorded eval set.</div></div>
+  </div>
+  <div class="foot"><span>Seedha <span class="dot">·</span> boundaries</span><span>10</span></div>
+</section>
+
+<!-- 11 why -->
+<section class="slide">
+  <div class="kicker"><span class="rule"></span>10 · Why it matters</div>
+  <h1 class="tight">The unit is a resolved call,<br>not a minute of chat.</h1>
+  <div class="split" style="grid-template-columns:1fr 1fr;gap:44px">
+    <div>
+      <p class="lede">If the plan is right, three things change. The customer tells the story once. The care agent receives a call that already knows which desk it needs and which facts it may use. The operator gets a record: plan, route, tools, references, and the point of failure when something goes wrong.</p>
+      <p class="lede">That record is the basis for improvement. A misroute becomes a plan bug with a trace, rather than a vague complaint about the bot. The product improves by adding intents and tools, not by rewriting prompts and hoping.</p>
+    </div>
+    <div class="cols" style="gap:10px">
+      <div class="card"><div class="n">CUSTOMER</div><h3>One telling</h3><p>The request is stated once, at intake, and the plan carries it across every leg.</p></div>
+      <div class="card"><div class="n">CARE</div><h3>A briefed desk</h3><p>The receiving role gets the persona, task, tools, and known facts for that leg, and nothing else.</p></div>
+      <div class="card"><div class="n">OPERATOR</div><h3>A trace</h3><p>Every plan, route, tool call, reference, hold, interrupt, and turn gap is recorded and checkable.</p></div>
+    </div>
+  </div>
+  <div class="foot"><span>Seedha <span class="dot">·</span> why it matters</span><span>11</span></div>
+</section>
+
+<!-- 12 close -->
+<section class="slide">
+  <div class="close-grid">
+    <div>
+      <div class="kicker"><span class="rule"></span>11 · Close</div>
+      <div class="close-title">Seedha</div>
+      <p class="lede" style="max-width:620px;font-size:15.5px">The queue is not the problem worth demonstrating. The wrong desk is. Seedha plans the call from the request, then lets two independent agents carry it out on a line that hears every turn.</p>
+      <p class="lede" style="max-width:620px;font-size:15.5px">The next step is real telephony: a SIP trunk, a media gateway, and the same plan and state machine behind it. The routing logic does not depend on the demo's synthetic audio.</p>
+      <div class="note" style="margin-top:20px">BUILT FOR THE HACKATHON · 30 NOVEMBER 2026</div>
+    </div>
+    <div>
+      <div class="repo">
+        <div class="l">Repository</div>
+        <div class="v">github.com/DeathSurfing/seedha</div>
+        <div class="h"></div>
+        <div class="l">Run</div>
+        <div class="v">docker compose up</div>
+        <div class="h"></div>
+        <div class="l">Open</div>
+        <div class="v">http://localhost:8080</div>
+        <div class="h"></div>
+        <div class="s">Two agents. One line. A typed plan. No cloud keys.</div>
+      </div>
+    </div>
+  </div>
+  <div class="band three">
+    <div class="b"><div class="k">The demo</div><div class="v">18 live rows, five named outcomes, CPU and GPU.</div></div>
+    <div class="b"><div class="k">The code</div><div class="v">28,245 lines of Rust, one Docker command, no cloud keys.</div></div>
+    <div class="b"><div class="k">The next step</div><div class="v">Real telephony behind the same plan and state machine.</div></div>
+  </div>
+  <div class="foot"><span>Seedha <span class="dot">·</span> thank you</span><span>12</span></div>
+</section>
+
+</body>
+</html>

@@ -1,0 +1,7 @@
+numpy
+soundfile
+soxr
+silero-vad
+tensorflow-cpu
+tensorflow-hub
+panns-inference

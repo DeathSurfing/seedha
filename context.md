@@ -1,257 +1,351 @@
 # Handover context
 
-Last updated: 27 November 2026, from the Windows PC with the RTX 4080 Super.
+Last updated: 29 November 2026, from the Windows PC with the RTX 4080 Super.
+The request-driven build is on `feat/recorded-demo`, based on `1bb7c1b`.
 
-This is the first file to read on the Windows PC. It covers what exists, what does not, how to run the offline demo, and what to build next.
+This is the first file to read on the Windows PC. It covers what exists, how
+to run it, what was measured, and what is still open.
 
 ## What Seedha is
 
-A paid voice routing service for India. You tell it the company and the problem. It finds the right department, calls several entry points in parallel, navigates the IVR, waits through hold music, and bridges you to a human who can actually fix it.
+A paid voice routing service for India. You tell it the company and the
+problem. It finds the right department, calls several entry points in
+parallel, navigates the IVR, waits through hold music, and bridges you to a
+human who can actually fix it. The promise is not that the queue disappears.
+It is that you never sit in it, and you never get bounced to the wrong desk.
 
-The promise is not that the queue disappears. It is that you never sit in it, and you never get bounced to the wrong desk.
+The business is per-call routing, not a cut of a refund. Start with Airtel
+broadband, because the TRAI escalation ladder is public and the pain is
+universal.
 
-The business is per-call routing, not a cut of a refund. Start with Airtel broadband, because the TRAI escalation ladder is public and the pain is universal.
+## The dynamic call plan
+
+The request is the input to a typed plan. `seedha-core/src/scenario.rs` is the
+System 1 router: a small, local, deterministic classifier that returns one of
+six scenarios. The plan owns the desired outcome, the IVR route, the winning
+department, the ordered care cast, the tools and facts per role, and the
+outcome the line captures. The line executes the plan; the caller gets a
+`CallerBrief` with the customer's goal and hashed reference checks; the care
+process gets a `RoleBrief` per leg with its persona, task, tools, facts, and
+transfer target. The request is no longer just an intake string.
+
+The six scenarios are broadband outage, cancel broadband, new connection,
+billing dispute, complaint status, and engineer visit. The first three take
+different IVR routes and departments. The live gate for each is
+`E2E_SCENARIO=<broadband|cancel|new|billing|status|visit> cargo test -p
+seedha-e2e --test two_agent_e2e -- --ignored --nocapture`; `E2E_EXTERNAL=1`
+drives an already-running Docker stack.
 
 ## Current state
 
-### Works
+### The two agents and the line
 
-- `seedha-core` has 160 tests across routing, menu parsing, the turn classifier, the leg state machine, the human detector, the call belief, the plan, the guard, the fast path, the ask registry, the brief, outcome extraction, consent, department verification, and the navigation eval.
-- `seedha-adapters` and `seedha-worker` have 40 tests across the mock telephony and speech contracts, the Twilio and Sarvam adapters, the leg runner, the supervisor, the event writer, and the replay. The Airtel trace replays to 3 legs, 2 humans, first human at 90 s, one transfer, and zero wrong departments.
-- `seedha-demo` has 8 tests, serves a live view at `http://localhost:8080`, runs the whole Airtel call, and streams events over SSE.
-- `seedha-api` serves request intake, the live request view, SSE with `Last-Event-ID` resume, and the graph routes. It owns Postgres, the supervisor, the event bus, and the in-memory runtime. It has 9 integration tests and 3 unit tests; the integration tests use a fake store.
-- The live view is one offline HTML page served by the API. It has the request form with consent, the plan, three leg cards fed by SSE, the human panel that changes from verification pending to verified, the brief, the outcome card, the event log, and the graph admin. A request deep link survives a refresh.
-- Postgres has the seven-table schema, the Airtel seed with five broadband outage entry points, a `PostgresStore` that ranks by the observed p50 wait, and the consent fields from migration 0003. Seven integration tests run with `just test-db`.
-- The Twilio and Sarvam adapters are behind transport traits with fakes and a recorded Sarvam cassette. The tests never touch the network. The Twilio adapter resolves the opaque graph channel to an E.164 number through its config.
-- The demo was verified end to end on this PC with a live llama.cpp server and `Qwen3.5-4B-Q4_K_M`: 32 events, two strategist decisions (544 ms and 819 ms), a human, a verification, a bridge, and an outcome.
-- The model client speaks the OpenAI-compatible API at `/v1/chat/completions`, reads the loaded model from `/v1/models`, constrains the digit with a JSON schema, and falls back to the scripted model when llama.cpp is unreachable.
-- llama.cpp build `b12814` (Windows CUDA 12.4) is installed at `C:\Users\vikk\llama.cpp\b12814` and detects the 4080 with 15,061 MiB free.
-- The compose file and the `Containerfile` exist and the YAML validates. The compose file no longer has an Ollama service.
-- The entire workspace compiles with `cargo check --workspace`.
+The demo is three processes plus the services:
 
-### Not done yet
+| Process | Port | Role |
+|---|---|---|
+| `seedha-line` | 8080 | line broker, UI, observer API, DTMF, holds, transfers, state machine |
+| `seedha-caller` | 8091 debug | the AI assistant calling on the customer's behalf |
+| `seedha-care` | 8092 debug | the role the plan casts for the current leg |
+| `tools/system1/server.py` | 11502 | Silero VAD + YAMNet detector |
+| llama.cpp | 11435 | Docker default `qwen3-4b` (Qwen3-4B-Instruct-2507); local dev `qwen3.5-4b` |
+| TTS | 11500 | TADA-3B-ML on the GPU path; Piper on the CPU path |
 
-- The compose stack has not been run on this PC. The Podman machine is stopped and has only 2 GB of RAM. Run `podman machine set --memory 8192` before the first `podman compose up`.
-- The demo has not been run inside the container against the native llama.cpp server. That is the first container test.
-- The IVR is scripted text, not real audio. The browser speaks the prompts with local speech synthesis. Generated WAVs are planned.
-- The model's digit is used for the narrative, but the simulator branch is fixed by the script. If the model picks the wrong digit, the guard corrects it and the demo continues.
-- The ask-user channel is not wired into the API. A data request from the IVR still needs the answer route and a question panel.
-- The offline demo still does not use Postgres. Its events stay in memory. The API is the Postgres path.
-- The API does not persist call legs or call events in phase 4A. Live legs and the event history stay in memory; the writer is wired to the runner but not to Postgres.
-- The API emits `human_detected`, then `verified` only after the department reply. The live view shows the verified department, the brief, the bridge, and the outcome. A wrong department gets one transfer, then an escalation.
-- The API still uses the mock telephony and speech adapters. The Twilio and Sarvam adapters are library code with cassettes; the disclosure and dial gate are in the runner. Twilio audio playback needs a public clip URL or Media Streams; the adapter currently plays text clips through `<Say>` and maps the channel to an E.164 number through its config.
-- The full agent loop in `seedha-core` is not wired into `seedha-demo`. The demo calls the model directly and has its own scripted narrative.
-- The SSE endpoint replays history on every connection. A page refresh mid-demo can duplicate log lines. The visual state is still correct because `started` resets the UI.
+The only shared crate is `seedha-line-protocol`, a types-only crate. The
+caller and care each own their prompts, tools, history, model client, and TTS
+client. `cargo tree -p seedha-caller` and `-p seedha-care` show only the
+protocol; neither depends on `seedha-core` or the other agent. The line owns
+the media path, the System 1 detector, the conversation state machine, the
+DTMF, the hold, the transfers, the transcript, and the evidence.
 
-## The one command
+The caller is independent at the prompt and tool level too. Its prompt is
+built from the `CallerBrief`: the customer's facts and goal, with no care name,
+department, transfer count, visit window, AI/human label, or credit order. It
+learns names and departments from the greeting and AI versus human from the
+line's `TurnContext.connected` plus the greeting. `check_reference` confirms a
+reference the caller supplies against the plan's FNV-1a hash; it never reveals
+one. A paired check needs both parts. The plaintext values never appear in the
+caller's source.
 
-The app is one command. The model is a separate, one-time process.
+The line API is `/line/join` (issued a per-role token), `/line/events` (SSE),
+`/line/say`, `/line/transfer`, `/line/telemetry`, and `/line/leave`. The UI is
+a privileged observer with a separate `OBSERVER_TOKEN`; it can see both agents'
+self-reported telemetry for the drawer, but no agent can read the UI or the
+other agent's debug endpoint. The agents are started with only the line URL;
+the other agent's URL never appears in their environment or config.
+
+### The state machine
+
+`seedha-core/src/conversation.rs` is the shared explicit machine. The states
+are `IVR`, `TRANSFERRING`, `HOLD`, `OTHER_SPEAKING`, `LISTENING`, `WAITING`,
+`YOUR_TURN`, `SPEAKING`, `AI_CONNECTED`, `HUMAN_CONNECTED`, and `ENDED`.
+
+- Every transition is an event with `at_ms` and `since_ms`; no `sleep` decides
+  a state.
+- The AI turn gap is 650 ms; the human gap is 1050 ms; both are inside the
+  required ranges.
+- A mid-turn pause shorter than the gap returns to `OTHER_SPEAKING`; it does
+  not grant a turn. Suresh's 800 ms pause is the live case.
+- Far-end speech during `SPEAKING` is a barge-in: the line sends `Interrupt`,
+  the UI stops the audio, and the machine returns to `LISTENING`.
+- `WAITING` past 6 s gets one gentle re-prompt; past 12 s, a polite close.
+  Once, not a loop.
+- No detector frame means no `YOUR_TURN`. The line never guesses a turn.
+- A transition-table test covers the legal edges.
+
+The existing hand-authored level classifier remains as a `TurnClassifier`
+implementation for the recorded trace tests.
+
+### The detector
+
+`tools/system1` is a separate Python venv. Silero VAD 6.3 (MIT, ~2 MB) runs on
+Torch CPU for speech. YAMNet (Apache-2.0 AudioSet, 4.0 MB model, ~250 MB
+TensorFlow runtime) runs on the TF Hub cache for music. YAMNet is the model
+that ran. It uses a 960 ms window and a 240 ms hop in the final config; the
+line requires two consecutive windows above 0.2 before `HOLD`. The final config
+is `tools/detection/config.json`: VAD 0.5, min speech 120 ms, min silence
+200 ms, music 0.2, two windows, hop 240 ms, gaps 650/1050, re-prompt 6 s,
+close 12 s.
+
+PANNs CNN14 (Apache-2.0, ~320 MB) is the intended fallback, but its package
+wants a `wget` helper for its labels and checkpoint and failed to import on
+this Windows machine. No PANNs number is claimed. The energy/spectral heuristic
+is not used.
+
+The frozen set is 44 segments in `tools/detection/fixtures`: generated TTS, the
+recorded IVR, the hold music bed, silence, noise, DTMF, and 12 hard conditions
+(speech over music, music with vocals, -18 dBFS speech, clipped speech, a
+300 ms backchannel, 600/900/1200 ms human pauses, a 200 ms crossfade, a noise
+burst, and a second barge-in). `hashes.json` freezes the 44 files. The final
+metrics: fixture 100%, segment classification 100% (44/44), turn F1 1.000
+(27 tp), false-early 0%, overlaps 0, decision p95 20 ms, hold start p95
+1200 ms, hold end p95 785 ms, per-frame p95 0.82 ms, per-window p95 3.37 ms.
+The hill-climb log is `.audit/detection/decision.tsv` (local); 11 iterations
+were run and three changes kept (0.36 s hop, 0.24 s hop, 650/1050 gaps).
+`tools/detection/README.md` has the curve and the per-condition result.
+
+### The holds, the IVR, and Suresh
+
+The line plays the caller disclosure, the recorded root IVR, presses **5** after
+the VAD speech end plus the 900 ms IVR gap, plays the technical IVR, presses
+**2** the same way, and reaches the queue. The retention and care menus are
+visual losing legs only. No menu offers a human.
+
+The initial queue hold plays the recorded hold message and music for its
+natural 11 s. The two transfer holds play the same `hold.wav` from 05:00, after
+the spoken message. The declared waits remain 30 s and 90 s. The detector
+confirms in about 1.2 s; the `HOLD` state runs the full 30 s or 90 s. The
+browser hold and the far-end tap include the lead-in; the pill itself measured
+30.0 s and 90.0 s. The result card reports the declared 120 s and two
+transfers.
+
+Neha and Priya are AI. Suresh is human: no AI disclosure, a natural mid-turn
+pause, and "uh, let me pull that up" before the credit reference. His greeting
+is two segments. The line classifies the connected kind from the greeting
+transcript: an AI disclosure is a veto, and a name-plus-department greeting
+with no disclosure reads as a person. Audio alone cannot separate a human from
+cloned TTS; that limit is documented and no acoustic classifier is faked. The
+production trace path uses the same `HumanDetector`.
+
+The line's status pill shows the detected state: `IVR`, `TRANSFERRING`, `HOLD
+m:ss`, `OTHER SPEAKING`, `LISTENING`, `WAITING`, `YOUR TURN`, `SPEAKING`, `AI
+CONNECTED`, `HUMAN CONNECTED`, `ENDED`. The five chrome elements are unchanged.
+The orb shader is unchanged; a lost WebGL context now falls back to the CSS orb
+core.
+
+### The negative controls
+
+- **A, suppressed greeting:** the line skips the connect after the hold; the
+  prober never speaks; the call ends `no_answer` after the 12 s close.
+- **B, silent hold:** the transfer hold streams silence; `HOLD` is never
+  reported; the next role never connects; the call ends `no_hold`.
+- **C, barge-in:** far-end speech during the caller's line stops the caller and
+  ends `barge_in`.
+
+The evidence is `state-control-a*`, `state-control-b*`, and `state-control-c*`
+in `C:\Users\vikk\AppData\Local\Temp\opencode`.
+
+### The live measurements
+
+The clean 1280x800 call took 346.2 s (5:46); the 390x667 call 332.1 s (5:32).
+Both reached `AIRTEL-4821`, 29 November 2026, 10:00-12:00, `CR-3DAY-4821`, two
+transfers, and 120 s. The status pill held `HOLD 0:30` and `HOLD 1:30` for
+30.33 s and 89.95 s at 1280, and 30.25 s and 90.12 s at 390. The state records
+carry 30 000 and 90 000 ms. Both runs have the 11 s initial queue hold (11.09 s
+and 11.08 s). There are 5 caller and 9 far-end speech records and zero overlaps
+in each run. The realism eval scored the 1280 transcript 94/100 and the 390
+transcript 96/100. Zero console errors; zero horizontal overflow.
+
+The clean capture set is `state-clean-1280-*` and `state-clean-390-*` (intake,
+ivr, hold1, hold2, priya, suresh, result, drawer), with state, status, and
+timeline JSON beside it. `hold1` and `hold2` show `HOLD 0:15` and `HOLD 0:45`
+at real hold scale 1.0. The result card sits above the caption; 800 ms after
+the outcome the caption is hidden and the card does not intersect its box. The
+label is `VISIT`. The 0.05 UI diagnostic (fresh page) found both orb canvases
+with live WebGL2 contexts and `data-webgl="true"` at load, Priya, and Suresh;
+the broken gray square was the capture harness's `--use-gl=swiftshader` flag.
+The page now also falls back to the CSS orb core on context loss. The earlier
+390 real-hold evidence is preserved as `state-390-prev-toolhash.json` and
+`state-390-timeline-prev-toolhash.json`; the default `state-390.*` files hold
+the clean run used by the smoke.
+
+### The tests
+
+- `cargo test --workspace` passes. The core has 139 tests; the line 10; the
+  caller 14; the care 6; the protocol 4; the e2e 6 independence tests plus the
+  ignored live call; the adapters, worker, and API remain green. Eight tests are
+  ignored: seven Postgres and the live two-agent e2e.
+- `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all
+  -- --check` are clean.
+- The live two-agent e2e passed three times before the hashed tool change
+  (211.1 s, 214.6 s, 211.1 s) and again after it (209.6 s) with the 0.05 hold
+  scale. It starts the line on 18080 and the agents on 18091/18092, uses the
+  real model/TTS/detector, and checks the two transfers, the 120 s wait, the
+  complaint and credit, the holds, the closed line log, and zero speech
+  overlaps.
+- `tools/detection/eval.py` still exits 0: 44/44 segments, turn F1 1.000,
+  0 false-early, 0 overlaps, hold start p95 1200 ms, hold end p95 785 ms.
+- The text-only harness (`DEMO_NO_AUDIO=1`, `DEMO_HOLD_SCALE=0`) last scored
+  78/78/64 (median 78) on the goal-only prompt. It bypasses the audio and
+  detector; the line logs the bypass. It is a dev harness, not the live
+  evidence.
+- `tools/independence_smoke.py` reports a full 21/21 pass/fail matrix: cargo
+  tree, the transcript and line-log leak scans, static scans of the caller
+  prompt, `tools.rs`, guard and fallback against the care plan, the care sources
+  against the raw intake, the caller tool behavior, the debug-token boundaries,
+  the connection check, the unknown-event rejection, the line-log schema, and
+  the live assertions.
+
+### The API, worker, Postgres
+
+The production path is unchanged in structure. `seedha-api` owns the store,
+the supervisor, the event bus, and the live runtime; `seedha-worker` owns the
+leg runner and the replay; Postgres 16 backs the schema, the Airtel seed, and
+the store. The new conversation module and the `HumanDetector` AI-disclosure
+veto are in `seedha-core`, so the production trace path consumes the same
+signal. The API and worker tests remain green. The demo's events stay in
+memory.
+
+## Run it
+
+The judge path is one command from the repository root:
+
+```bash
+docker compose up
+```
+
+The first run builds the images and downloads the 4B GGUF once to
+`./models/model.gguf` (about 2.5 GB); later runs reuse it. No `.env`, tokens, or
+host services are required; every setting has a code default, and the line
+injects the observer token. Use `--build` after changing the code. The stack
+runs the line, caller, care, System 1, Piper TTS, and llama.cpp. The agents wait
+for the model health before they connect and then use the real model. The care
+tools run from the care state, so the line test, complaint, visit, and billing
+transfer follow one protocol for every model. The default sampling profile is
+temperature 0.2, 128 max tokens, top-p 0.9, top-k 40, min-p 0.05, repeat 1.05.
+While a model generates, the status pill shows `CALLER CHECKING` or
+`PRIYA CHECKING`. The deterministic lines remain for local development runs
+without a model. The detector, holds, transfers, independence, and UI are
+unscripted. The local run below is the full Chatterbox plus 4B path.
+
+Start the services once:
 
 ```powershell
-# terminal 1, once per boot
-just llama
-
-# terminal 2
-podman machine set --memory 8192   # one time
-podman machine start
-podman compose -f deploy/podman-compose.yml up --build -d
+just llama-fast                 # 4B on 11435
+just tts                        # Chatterbox on 11500
+tools/system1/run.ps1 --port 11502
 ```
 
-Open `http://localhost:8080` and press **Start demo**.
-
-If llama.cpp is not running, the app prints `llama.cpp not reachable ... using the scripted model` and the UI badge shows `scripted`. The demo still runs.
-
-Stop it with:
+Then the line and the two agents:
 
 ```powershell
-podman compose -f deploy/podman-compose.yml down
+# line, UI, observer API
+$env:OBSERVER_TOKEN = "observer-secret-2026"
+$env:LINE_DETECTOR = "on"
+$env:SYSTEM1_URL = "http://127.0.0.1:11502"
+$env:LINE_EVIDENCE_DIR = "$env:TEMP\opencode\seedha-line"
+cargo run -p seedha-line
+
+# caller
+$env:LINE_URL = "http://127.0.0.1:8080"
+$env:CALLER_DEBUG_PORT = "8091"
+$env:CALLER_DEBUG_TOKEN = "caller-secret"
+$env:LLAMA_BASE_URL = "http://127.0.0.1:11435"
+$env:LLAMA_MODEL = "qwen3.5-4b"
+$env:TTS_URL = "http://127.0.0.1:11500"
+cargo run -p seedha-caller
+
+# care
+$env:LINE_URL = "http://127.0.0.1:8080"
+$env:CARE_DEBUG_PORT = "8092"
+$env:CARE_DEBUG_TOKEN = "care-secret"
+$env:LLAMA_BASE_URL = "http://127.0.0.1:11435"
+$env:LLAMA_MODEL = "qwen3.5-4b"
+$env:TTS_URL = "http://127.0.0.1:11500"
+cargo run -p seedha-care
 ```
 
-## Database
+Open `http://localhost:8080` (the line injects the observer token; the
+`?token=...` form still works) and press **Connect**.
+The demo on 8080 was left stopped after the evidence runs; the services on
+11435, 11436, and 11500 were left up. The detector sidecar was left up on
+11502.
 
-The persistence layer is Postgres 16. The compose file runs it with a `pgdata` volume, a `pg_isready` healthcheck, and host port 5433. Copy `deploy/.env.example` to `deploy/.env` and set `POSTGRES_PASSWORD` before `just up`.
+The three negative controls are `LINE_SUPPRESS_GREETING=1`,
+`LINE_HOLD_SILENT=1`, and `LINE_BARGE_IN=1` on the line process. The
+`DEMO_NO_AUDIO=1` / `DEMO_HOLD_SCALE=0` harness and `DEMO_DETECTOR=off` are
+dev-only and log that they bypass the detector.
 
-```powershell
-just db        # start only the postgres service
-just migrate   # apply migrations/0001_init.sql and 0002_seed_airtel.sql
-just test-db   # the seven ignored store integration tests
-```
+## What is not done / limits
 
-`just test-db` sets `DATABASE_URL` from `TEST_DATABASE_URL`, then `DATABASE_URL`, then `postgres://seedha:seedha@localhost:5433/seedha`. Use `localhost`; Podman's Windows port forward does not answer on `127.0.0.1`. The tests use `#[sqlx::test]`, so each one gets an isolated database and the migrations run first. The default `cargo test --workspace` does not touch the database; it reports the seven store tests as ignored.
+- No live call, Twilio, Sarvam, or cloud key is used. The far-end audio tap is
+  simulated from the recorded and generated WAVs, not a carrier media stream.
+- Human versus AI is text-based (greeting transcript plus connect); audio
+  alone cannot separate a human from cloned TTS.
+- YAMNet is the only music model measured; PANNs CNN14 did not install its
+  package data on Windows.
+- The frozen set is synthetic and small (44 segments); 100% is not a claim of
+  universal detector accuracy.
+- The detector needs about 1.2 s of music to confirm a hold. The HOLD state
+  starts at that confirmation; the browser hold and the detector tap include
+  the lead-in, while the state and the result card use 30 s and 90 s.
+- Both live runs have the 11 s initial queue hold; the 30/90 transfer holds are
+  unaffected.
+- The live call is 5:46 at 1280 and 5:32 at 390, not the earlier 4:35 target;
+  the real holds, the detector lead-in, and the model/TTS generation account
+  for the difference.
+- The e2e uses a 0.05 hold scale; the 30/90 real-hold evidence is the clean
+  1280/390 captures at scale 1.0. The orb diagnostic uses 0.05 and is labeled.
+- The WebGL capture harness uses `--use-gl=angle --use-angle=swiftshader`. The
+  old `--use-gl=swiftshader` flag loses both contexts in this Chromium. The page
+  removes `data-webgl` and shows the CSS orb core if a context is lost.
+- The result card's bottom offset is measured from the caption's top when the
+  outcome arrives; a later viewport resize does not re-measure it.
+- The caller's close is detected from a natural sign-off after the credit; a
+  caller that never signs off ends at the turn budget.
+- If the model is unreachable, the scripted fallback speaks generically and
+  does not exercise the tools; it is a safety net.
+- The old single-process demo and its measurements are historical. The UI's
+  five-chrome structure and the orb shader are unchanged.
+- The `just` CLI is not installed on this PC; use the raw `cargo` commands in
+  the README if `just` is unavailable.
 
-The seed inserts Airtel and five `broadband_outage` entry points:
+## Key files
 
-| Channel | Department | Level | Expected wait |
-|---|---|---|---|
-| `airtel:retention` | retention | front line | 180 s |
-| `airtel:bb-tech` | broadband technical | front line | 420 s |
-| `airtel:care` | general care | front line | 900 s |
-| `airtel:nodal-bb` | broadband nodal | nodal | 300 s |
-| `airtel:appellate-bb` | broadband appellate | appellate | 120 s |
-
-Ranking is the plan's query. It takes the p50 wait from observations in the last 30 days where a human was reached, falls back to `expected_wait_s`, filters by company, issue, level, active, and IST hour, then orders ascending and limits to five. The store returns the p50 in `EntryPoint.expected_wait_s`, so callers see the observed truth rather than the hand-entered prior.
-
-## Windows PC setup with the 4080 Super
-
-The reliable path is native llama.cpp on Windows. Podman on Windows runs inside a WSL2 VM. Passing an NVIDIA GPU into a container needs the Windows driver, the CUDA WSL driver, and the NVIDIA Container Toolkit inside the Podman machine. Native llama.cpp uses the 4080 directly, and the container reaches it over the host alias.
-
-### One-time
-
-1. Download the Windows CUDA build of llama.cpp from <https://github.com/ggml-org/llama.cpp/releases>. This machine uses `llama-b12814-bin-win-cuda-12.4-x64.zip` plus `cudart-llama-bin-win-cuda-12.4-x64.zip`, unpacked to `C:\Users\vikk\llama.cpp\b12814`.
-2. Confirm the GPU is visible:
-   ```powershell
-   C:\Users\vikk\llama.cpp\b12814\llama-server.exe --list-devices
-   ```
-3. Download the model:
-   ```powershell
-   C:\Users\vikk\llama.cpp\b12814\llama-server.exe --hf-repo unsloth/Qwen3.5-4B-GGUF --hf-file Qwen3.5-4B-Q4_K_M.gguf
-   ```
-   Or place `Qwen3.5-4B-Q4_K_M.gguf` in `C:\Users\vikk\models`.
-4. Start the server:
-   ```powershell
-   just llama
-   ```
-5. Confirm the API answers:
-   ```powershell
-   curl http://localhost:11434/v1/models
-   ```
-6. Start the app, open `http://localhost:8080`. The badge should show `qwen3.5-4b`.
-
-### Why this model
-
-`Qwen3.5-4B-Q4_K_M` is 2.7 GB. It leaves room on a 16 GB card for 8K context and the compute buffers, and it answered the demo's two strategist turns in 544 ms and 819 ms. `Qwen3.5-9B-Q4_K_M` is 5.7 GB and answered in 1046 ms and 1468 ms. Use the 9B only if the Hinglish fixture set shows a quality gap. `just llama-9b` starts it.
-
-Do not use a 26B to 35B MoE at Q4 on this card. The weights alone are 16 GB to 22 GB and the model spills to CPU. The same applies to a 24B dense model.
-
-If the model badge shows `scripted`, the app cannot reach llama.cpp. Check these in order:
-
-1. `llama-server` is running on port 11434.
-2. `curl http://localhost:11434/v1/models` works on Windows.
-3. `curl http://host.containers.internal:11434/v1/models` works from inside the app container.
-4. If the host alias fails, set `LLAMA_BASE_URL` to the Windows LAN IP, for example `http://192.168.1.20:11434`, and allow port 11434 through the Windows firewall.
-
-## Offline checklist
-
-The demo must run with the network disconnected.
-
-- [ ] The llama.cpp binaries are present locally.
-- [ ] The GGUF is present locally: `C:\Users\vikk\models\Qwen3.5-4B-Q4_K_M.gguf`.
-- [ ] The server stays up: `just llama`.
-- [ ] The page loads from `localhost`, no CDN.
-- [ ] Speech synthesis uses installed Windows voices.
-- [ ] The demo completes with the network cable pulled.
-- [ ] The fallback scripted model works if llama.cpp is stopped.
-
-The browser speech synthesis is local on Windows. If a Hindi voice is not installed, the prompts still play in English. The demo does not need the Hindi voice to be complete.
-
-## What to build next
-
-The agreed scope is the full architecture plan, delivered as stacked phase PRs, with the offline promise kept.
-
-1. **Phase 0 and 1 are done.** The core has the leg state machine, the turn classifier, the strategist prompt and schema, the ask-user channel, the fast path, the navigation eval, and the consent gate.
-2. **Phase 2 is done.** Postgres has the schema migrations, the Airtel seed data, and the `PostgresStore`. Ranking uses observations when they exist and falls back to `expected_wait_s` when they do not.
-3. **Phase 3 is done.** The mock telephony and speech adapters, the leg runner, the supervisor, the event writer, and the replay harness are in `seedha-adapters` and `seedha-worker`.
-4. **Phase 4 is done.** The API has request creation, the live request view, SSE with resume, cancellation, the graph routes, and the one-process `ROLE=all` wiring. The live view is one offline HTML page with the request form, the plan, the leg cards, the human panel, and the graph admin.
-5. **Phase 5 is done.** The Twilio and Sarvam adapters are behind transport traits with fakes and a recorded cassette. Consent is persisted in migration 0003. No live calls or cloud transcriptions are placed.
-6. **Phase 6A is done.** The runner verifies the department, plays the disclosure, bridges the user, plays the brief, and captures the outcome. The live view shows verified, brief, bridged, and outcome. Phase 6B is the ask-user channel.
-7. **Phase 7.** Add the metrics, the eval report, and the rate limits.
-7. **Phase 8, local only.** Add the Caddy container if it is useful locally. Do not deploy to a public domain. Generate local IVR WAVs and record the fallback video.
-
-Do not add GitHub Actions. The repo is private, the user chose local gates, and `just test`, `just clippy`, and `just fmt` are the checks.
-
-## Key decisions and why
-
-**llama.cpp, not Ollama.** Ollama was not installed and adds a model lifecycle the demo does not need. llama.cpp exposes the same GGUF weights through an OpenAI-compatible server and lets us constrain output with a JSON schema. See `docs/adr/0004-local-llama-cpp.md`.
-
-**The 4B model is the default.** It is faster and, on the 10-menu fixture set, no worse than the 9B. The 9B is a one-flag swap for hard menus.
-
-**One binary for the demo.** `seedha-demo` runs the API, the state, and the scripted call in one process. Fewer moving parts, one container, easier offline. The production split into API and worker is still in the plan.
-
-**The shared trace is pinned to the seeded channels.** The API renames the trace legs to `airtel:retention`, `airtel:bb-tech`, and `airtel:care` before dialing. Without the pin, `MockTelephony` hands out trace legs in dial order and the first task to dial decides the winner. With the pin, the broadband technical leg reaches the human at 90 s and the other two are cancelled.
-
-**The model is constrained twice.** The menu parser returns a closed set of digits. The JSON schema puts that set in an `enum`, so the sampler cannot emit anything else. The guard rejects anything outside the set again. This prevents the worst failure, a press into a random department.
-
-**The scripted model is a first-class fallback.** The demo must never fail because the model is not ready. The scripted model produces the same shape of decision, so the UI and the guard do not change.
-
-**Native llama.cpp on Windows.** GPU passthrough into Podman on Windows is possible but fragile. Native llama.cpp uses the 4080 directly and the container reaches it over the host alias. One command for the app, one-time setup for the model.
-
-**No cloud.** No Twilio, no Sarvam, no hosted LLM. The offline promise is real, and it is also the best demo insurance. Venue wifi cannot break it. The real adapters are built behind traits with cassettes, not called live.
-
-## Known risks
-
-- **llama.cpp reachability from the container.** `host.containers.internal` may not resolve on the Podman Windows machine. The fallback is the Windows LAN IP and a firewall rule. Test this before touching the demo narrative.
-- **Podman machine memory.** The default machine has 2 GB. Postgres and a Rust build will struggle. Set it to 8 GB before the first compose run.
-- **First build time.** The Rust build inside Podman is slow. Use `--build` once, then reuse the image.
-- **Model latency.** The 4B answers a short structured prompt in about 0.5 s to 0.8 s on this card. The 9B is about 1.0 s to 1.5 s. The demo's `Thinking` event covers the wait.
-- **Model quality on Hinglish.** Qwen3.5 is strong on Hindi and English. The eval fixture set is the real test. If it fails, switch to the 9B or Gemma 4 12B.
-- **Port conflicts.** 8080 and 11434 must be free.
-- **Browser speech synthesis.** It needs a user gesture. The Start button provides it.
-- **The scenario is scripted.** The demo is a showcase, not a general IVR navigator. Say that plainly if a judge asks.
-
-## Open questions
-
-1. Does the 4B hold above 90% action accuracy on the full 50-menu fixture set, or does the 9B earn its extra latency?
-2. Does `host.containers.internal` resolve from the Podman container on this machine?
-3. Do we want a real Airtel call in the demo, or is the offline simulated call enough for the first round?
-4. Should the first real integration be Twilio or Exotel, given Indian termination rates?
-5. How much of the routing graph is public data and how much is observed?
-
-## Repo map
-
-```text
-seedha/
-  context.md                      this file
-  README.md                       quick start
-  Cargo.toml                      workspace
-  justfile                        llama, db, migrate, test, test-db, fmt, clippy, compose
-  migrations/
-    0001_init.sql                 seven tables and the indexes
-    0002_seed_airtel.sql          Airtel and five broadband outage entry points
-    0003_consent.sql              consent grant, recording flag, and grant time
-  crates/
-    seedha-core/                  domain, routing, menu, leg machine, agent (160 tests)
-    seedha-adapters/              telephony, speech, Twilio, Sarvam, store, mocks, PostgresStore (29 tests, 7 DB tests)
-    seedha-api/                   request API, SSE, graph routes, runtime, live view (12 tests)
-    seedha-worker/                leg runner, supervisor, writer, replay, migrate (20 adapter and worker tests)
-    seedha-demo/                  the offline demo (8 tests)
-      src/main.rs                 axum server, SSE, start and reset
-      src/state.rs                in-memory event bus
-      src/events.rs               the event schema
-      src/model.rs                llama.cpp client and scripted fallback
-      src/script.rs               the Airtel call narrative
-      src/ui.html                 the live view
-  deploy/
-    podman-compose.yml            app and Postgres, native llama.cpp on the host
-    Containerfile                 multi-stage Rust build
-    .env.example                  llama.cpp, Postgres, and DATABASE_URL
-  docs/
-    plans/                        architecture and implementation plan
-    design/                       navigation and agentic loop
-    demo/                         showcase script and mock
-    adr/                          local llama.cpp decision
-```
-
-## Git history
-
-```text
-8fa80fa fix: pin the demo trace legs to the seeded channels
-ee00c4f feat: add graph admin
-602bd13 feat: add the sse stream
-e161546 feat: add request creation and runtime
-1ceb01b feat: stream call events from the leg runner
-595af0d feat: add store reads for the api
-6d577b8 docs: record the orchestrator status
-e21ac26 fix: reset the menu dedupe on press and widen the model timeout
-f4d7fcf feat: add trace replay
-dacf747 feat: add event writer
-47f3333 feat: add request supervisor
-0d442ac feat: add leg runner
-06f2387 feat: add mock speech
-b6b3c65 feat: add mock telephony
-```
-
-The llama.cpp switch follows this file.
-
-## The demo script, in one paragraph
-
-Open the page. Press Start. Three legs appear. Retention and general care navigate and stall in hold music. The technical leg asks the strategist twice, and the belief panel shows the assessment, the plan, the confidence, and the latency. A recorded message is ignored. A human is detected. The department is verified. The two losing legs are cancelled. The user's phone rings with the brief. The outcome card shows the complaint ID, the promise date, zero wait, and zero transfers. Say the line: "An hour of your life, back. Forty-nine rupees."
+- `crates/seedha-line/src/flow.rs` - the line conductor, holds, transfers,
+  turns, evidence, and negative controls.
+- `crates/seedha-line/src/ui.html` - the five-chrome observer page; the orb
+  shader is unchanged, with a CSS fallback on context loss.
+- `crates/seedha-core/src/conversation.rs` - the state machine.
+- `crates/seedha-core/src/human.rs` - the AI-disclosure veto and the
+  `observe_connect` greeting classifier.
+- `crates/seedha-line-protocol/src/lib.rs` - the shared wire types and the
+  closed line-log schema.
+- `crates/seedha-caller/src/` - the caller prompt, tools, guard, model, TTS.
+- `crates/seedha-care/src/` - the three role prompts, tools, guard, model, TTS.
+- `crates/seedha-e2e/tests/two_agent_e2e.rs` - the process-level live e2e.
+- `crates/seedha-e2e/tests/independence.rs` - the cargo-tree/protocol/schema
+  checks.
+- `tools/system1/` - the detector sidecar, venv, and README.
+- `tools/detection/` - the frozen set, eval, hill-climb, and live assertions.
+- `tools/independence_smoke.py` - the live independence matrix.

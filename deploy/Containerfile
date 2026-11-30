@@ -1,23 +1,38 @@
-FROM rust:1.96-slim AS chef
-RUN cargo install cargo-chef
+# syntax=docker/dockerfile:1
+FROM rust:1.96-bookworm AS builder
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates pkg-config cmake perl \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
+COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+COPY crates ./crates
+COPY assets ./assets
 
-FROM chef AS planner
-COPY . .
-RUN cargo chef prepare --recipe-path recipe.json
-
-FROM chef AS builder
-ARG BIN
-COPY --from=planner /app/recipe.json recipe.json
-RUN cargo chef cook --release --recipe-path recipe.json
-COPY . .
-RUN cargo build --release --bin ${BIN}
+# The base image already carries this toolchain. Pin the container to it so a
+# rustup "stable" fetch cannot stall the build on a network hiccup.
+ENV RUSTUP_TOOLCHAIN=1.96.1
+ENV CARGO_BUILD_JOBS=2
+RUN cargo build --release --bin seedha-line --bin seedha-caller --bin seedha-care
 
 FROM debian:bookworm-slim AS runtime
-RUN apt-get update && apt-get install -y ca-certificates && rm -rf /var/lib/apt/lists/*
-ARG BIN
-COPY --from=builder /app/target/release/${BIN} /usr/local/bin/app
-RUN useradd -m app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+COPY --from=builder /app/target/release/seedha-line /usr/local/bin/seedha-line
+COPY --from=builder /app/target/release/seedha-caller /usr/local/bin/seedha-caller
+COPY --from=builder /app/target/release/seedha-care /usr/local/bin/seedha-care
+COPY assets ./assets
+
+# The line resolves its clips relative to its compile-time manifest dir. Keep
+# that path present so ../../assets/audio resolves in the runtime image.
+RUN mkdir -p /app/crates/seedha-line \
+    && useradd --create-home app \
+    && chown -R app:app /app
 USER app
+
 EXPOSE 8080
-ENTRYPOINT ["/usr/local/bin/app"]

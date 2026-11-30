@@ -4,6 +4,14 @@
 
 The split is deliberate. The reflex handles a single menu. The strategist handles the call.
 
+The demo's fast layer is `seedha-core/src/scenario.rs`. It is a typed System 1
+router: weighted request features choose one scenario, and the scenario returns
+the route, department, care cast, tools, facts, and outcome. The line executes
+that plan; the care process acts the `RoleBrief` it is given. The strategist
+below is the production design for recovering inside an unfamiliar IVR. The
+demo's router is the first, deterministic slice of it, and a model-backed
+router can replace `route` without changing the line or the agents.
+
 ## Why a loop and not a classifier
 
 A stateless classifier sees the current prompt and picks a digit. That works until the IVR does one of five things.

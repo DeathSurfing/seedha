@@ -1,0 +1,1680 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="icon" href="data:," />
+<title>Seedha · transfer call study</title>
+<style>
+  :root {
+    --bg: #04070c;
+    --ink: #e9f1f5;
+    --muted: #8292a3;
+    --dim: #6f8294;
+    --line: rgba(158, 190, 210, 0.14);
+    --cyan: #56e0cf;
+    --amber: #ffb26b;
+    --font: "Segoe UI Variable Display", -apple-system, BlinkMacSystemFont, "Aptos Display", "Bahnschrift", sans-serif;
+    --mono: ui-monospace, "Cascadia Code", "SF Mono", Consolas, monospace;
+    --orb-size: clamp(150px, 25vw, 340px);
+  }
+  * { box-sizing: border-box; }
+  html, body { min-height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--font);
+    -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
+  }
+  body.drawer-open { overflow: hidden; }
+  body.intake-open { overflow: hidden; }
+  button { font: inherit; }
+  button:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
+
+  .vignette { position: fixed; inset: 0; pointer-events: none; z-index: 0; background: radial-gradient(ellipse at 50% 44%, transparent 32%, rgba(0, 0, 0, 0.62) 100%); }
+
+  .intake {
+    position: fixed; inset: 0; z-index: 30;
+    display: none; place-items: center;
+    padding: 24px;
+    background: rgba(2, 5, 10, 0.82);
+    backdrop-filter: blur(12px);
+  }
+  .intake.open { display: grid; }
+  .intake-card {
+    width: min(520px, 100%);
+    padding: clamp(24px, 4vw, 32px);
+    border: 1px solid rgba(120, 230, 220, 0.14);
+    border-radius: 22px;
+    background: #09121a;
+    box-shadow: 0 32px 90px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    animation: intake-in 640ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+  @keyframes intake-in {
+    from { opacity: 0; transform: translateY(16px) scale(0.99); }
+    to { opacity: 1; transform: none; }
+  }
+  .intake-card h1 {
+    margin: 0 0 20px;
+    font-size: clamp(28px, 4vw, 38px);
+    font-weight: 600;
+    letter-spacing: -0.04em;
+    line-height: 1.06;
+    text-wrap: balance;
+  }
+  .intake-field-head {
+    display: flex; align-items: baseline; justify-content: space-between;
+    margin-bottom: 8px;
+  }
+  .intake-label {
+    font-family: var(--mono); font-size: 10px; letter-spacing: 0.16em;
+    text-transform: uppercase; color: var(--ink);
+  }
+  .intake-hint { font-family: var(--mono); font-size: 10px; color: var(--dim); font-variant-numeric: tabular-nums; }
+  #request {
+    display: block;
+    width: 100%; min-height: 128px; resize: vertical;
+    padding: 14px 15px; border-radius: 12px;
+    border: 1px solid var(--line);
+    background: rgba(2, 6, 11, 0.72);
+    color: var(--ink); font: inherit; font-size: 15px; line-height: 1.6;
+    caret-color: var(--cyan);
+    transition: border-color 240ms cubic-bezier(0.32, 0.72, 0, 1), box-shadow 240ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  #request::selection { background: rgba(86, 224, 207, 0.22); }
+  #request:focus {
+    outline: none;
+    border-color: rgba(86, 224, 207, 0.55);
+    box-shadow: 0 0 0 3px rgba(86, 224, 207, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  }
+  .intake-foot {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 16px; margin-top: 20px;
+  }
+  .intake-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+  .intake-foot .disclosure { flex: 0 1 auto; text-align: left; }
+  #connect {
+    display: inline-flex; align-items: center; gap: 10px;
+    padding: 11px 12px 11px 20px;
+  }
+  #connect .primary-icon {
+    display: grid; place-items: center;
+    width: 24px; height: 24px; border-radius: 50%;
+    background: rgba(4, 16, 24, 0.1);
+    font-size: 13px; line-height: 1;
+    transition: transform 500ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  #connect:hover .primary-icon { transform: translateX(3px); }
+  #connect:active .primary-icon { transform: translateX(1px) scale(0.96); }
+
+  .stage {
+    position: relative; z-index: 1;
+    min-height: 100dvh;
+    display: grid;
+    grid-template-rows: auto minmax(320px, 1fr) auto auto;
+    gap: 14px;
+    padding: 20px clamp(16px, 4vw, 54px) 18px;
+    max-width: 1440px;
+    margin: 0 auto;
+  }
+
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .brand { font-family: var(--mono); font-size: 11px; letter-spacing: 0.26em; font-weight: 700; }
+  .status-pill {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 6px 11px; border: 1px solid var(--line); border-radius: 999px;
+    background: rgba(7, 13, 20, 0.6);
+    font-family: var(--mono); font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase;
+    color: var(--muted); white-space: nowrap;
+  }
+  .status-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--dim); flex: none; }
+  #status[data-tone="live"] .status-dot { background: var(--cyan); box-shadow: 0 0 10px rgba(86, 224, 207, 0.65); }
+  #status[data-tone="human"] .status-dot { background: var(--amber); box-shadow: 0 0 10px rgba(255, 178, 107, 0.65); }
+  #status[data-tone="hold"] .status-dot { background: var(--muted); box-shadow: 0 0 8px rgba(130, 146, 163, 0.4); }
+  #status[data-tone="done"] .status-dot { background: var(--ink); box-shadow: 0 0 10px rgba(233, 241, 245, 0.45); }
+
+  .orb-field {
+    position: relative;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    align-items: center;
+    justify-items: center;
+    gap: clamp(24px, 8vw, 170px);
+    padding: 10px 0 4px;
+    min-height: 0;
+  }
+  .arc { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; pointer-events: none; overflow: visible; }
+  .arc path {
+    fill: none;
+    stroke: rgba(150, 185, 210, 0.18);
+    stroke-width: 1;
+    stroke-dasharray: 2 10;
+    vector-effect: non-scaling-stroke;
+    transition: stroke 0.6s ease;
+  }
+  .arc.flowing path {
+    stroke: url(#arc-gradient);
+    stroke-width: 2;
+    stroke-dasharray: 2 8;
+    animation: flow 1.2s linear infinite;
+    filter: drop-shadow(0 0 9px rgba(120, 230, 220, 0.5));
+    opacity: 0.95;
+  }
+  @keyframes flow { to { stroke-dashoffset: -20; } }
+
+  .orb-wrap {
+    position: relative; z-index: 2;
+    display: flex; flex-direction: column; align-items: center; gap: 14px;
+    animation: float 12s ease-in-out infinite alternate;
+  }
+  .orb-wrap[data-side="priya"] { animation-delay: -4s; }
+  @keyframes float { from { transform: translateY(-6px); } to { transform: translateY(8px); } }
+
+  .orb {
+    width: var(--orb-size);
+    aspect-ratio: 1;
+    border-radius: 50%;
+    position: relative;
+    transform: scale(calc(1 + var(--level, 0) * 0.075));
+    transition: transform 160ms ease-out, opacity 600ms ease, filter 600ms ease;
+    will-change: transform;
+    box-shadow: 0 0 calc(24px + var(--level, 0) * 60px) var(--glow);
+  }
+  .orb-core {
+    position: absolute; inset: 0; border-radius: 50%;
+    transition: opacity 260ms ease;
+    background:
+      radial-gradient(circle at 35% 29%, rgba(255, 255, 255, 0.62), transparent 15%),
+      radial-gradient(circle at 50% 48%, var(--core) 0%, var(--mid) 35%, var(--edge) 66%, rgba(0, 0, 0, 0) 73%);
+    box-shadow:
+      inset 0 0 46px rgba(255, 255, 255, 0.12),
+      inset 0 -34px 62px rgba(0, 0, 0, 0.42);
+  }
+  .orb-core::after {
+    content: ""; position: absolute; inset: 12%;
+    border-radius: 50%;
+    background: radial-gradient(circle at 50% 62%, transparent 35%, rgba(255, 255, 255, 0.08) 60%, transparent 72%);
+  }
+  .orb-canvas {
+    position: absolute; inset: 0; width: 100%; height: 100%; display: block;
+    transition: opacity 420ms ease; pointer-events: none;
+  }
+  .orb:not([data-webgl="true"]) .orb-canvas { display: none; }
+  .orb[data-webgl="true"] .orb-core { display: none; }
+  .orb[data-webgl="true"] { box-shadow: none; }
+  .orb-listen {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 8px;
+    opacity: 0; transition: opacity 260ms ease; pointer-events: none;
+  }
+  .orb-listen i {
+    display: block; width: 50px; height: 9px; border-radius: 999px;
+    background: var(--listen); box-shadow: 0 0 22px var(--listen-glow);
+    opacity: 0.5; transform: scaleX(0.82);
+  }
+  .orb[data-state="listening"] .orb-listen { opacity: 1; }
+  .orb[data-state="listening"] .orb-listen i { animation: listen-dot 1.6s ease-in-out infinite; }
+  .orb[data-state="listening"] .orb-listen i:nth-child(2) { animation-delay: 0.16s; }
+  .orb[data-state="listening"] .orb-listen i:nth-child(3) { animation-delay: 0.32s; }
+  @keyframes listen-dot {
+    0%, 100% { opacity: 0.5; transform: scaleX(0.82); }
+    50% { opacity: 1; transform: scaleX(1); }
+  }
+  .orb[data-state="speaking"] { opacity: 1; filter: none; transform: scale(calc(1 + var(--level, 0) * 0.075)); }
+  .orb[data-state="listening"] { opacity: 1; filter: none; transform: scale(0.93); }
+  .orb[data-state="idle"] { opacity: 0.42; filter: saturate(0.55) brightness(0.78); transform: scale(0.94); }
+  .orb[data-state="listening"] .orb-canvas { opacity: 0; }
+  .orb[data-state="listening"] .orb-core { opacity: 0; }
+  .orb[data-state="idle"] .orb-canvas { opacity: 0.65; }
+  .orb-ring {
+    position: absolute; inset: -10px; border-radius: 50%;
+    border: 1px solid var(--ring);
+    opacity: 0.55;
+    transition: opacity 260ms ease;
+  }
+  .orb[data-state="listening"] .orb-ring { opacity: 0; }
+  .orb-ring::after {
+    content: ""; position: absolute; inset: -11px; border-radius: 50%;
+    border: 1px solid var(--ring); opacity: 0.22;
+  }
+  .orb-assistant {
+    --core: #d9fff9;
+    --mid: #3fd7c4;
+    --edge: #0a4a4c;
+    --glow: rgba(63, 215, 196, 0.34);
+    --ring: rgba(120, 245, 228, 0.52);
+    --listen: #9dfbf0;
+    --listen-glow: rgba(86, 224, 207, 0.55);
+  }
+  .orb-priya {
+    --core: #fff0dc;
+    --mid: #f4a35d;
+    --edge: #5a2a18;
+    --glow: rgba(244, 163, 93, 0.32);
+    --ring: rgba(255, 190, 130, 0.52);
+    --listen: #ffd9b0;
+    --listen-glow: rgba(244, 163, 93, 0.5);
+  }
+  #care-wrap[data-live="false"] .orb {
+    opacity: 0.12;
+    filter: grayscale(0.7) brightness(0.5);
+    transform: scale(0.78);
+  }
+  #care-wrap[data-live="false"] .orb-meta { opacity: 0.35; }
+  .orb-field[data-active="ivr"] .orb { opacity: 0.38; filter: saturate(0.4) brightness(0.7); }
+
+  .orb-meta {
+    display: flex; flex-direction: column; align-items: center; gap: 3px; text-align: center;
+    transition: opacity 320ms cubic-bezier(0.32, 0.72, 0, 1), visibility 320ms;
+  }
+  body.result-open .orb-meta { opacity: 0; visibility: hidden; }
+  body.result-open #care-wrap .orb-meta { opacity: 0; }
+  .orb-name { font-family: var(--mono); font-size: 10px; letter-spacing: 0.22em; font-weight: 700; }
+  .orb-role { font-family: var(--mono); font-size: 8.5px; letter-spacing: 0.04em; color: var(--dim); }
+
+  .orb-role { font-size: 9.5px; }
+
+  .caption {
+    position: relative;
+    width: min(860px, 94vw);
+    margin: 0 auto;
+    padding: 12px 18px 8px;
+    border-top: 1px solid var(--line);
+    min-height: 92px;
+    transition: opacity 400ms ease, visibility 400ms ease;
+  }
+  .caption::before {
+    content: ""; position: absolute; left: 0; top: -1px;
+    width: 56px; height: 2px; background: var(--accent, var(--dim));
+    transition: background 0.4s ease, width 0.4s ease;
+  }
+  .caption[data-speaker="agent"] { --accent: var(--cyan); }
+  .caption[data-speaker="human"], .caption[data-speaker="neha"], .caption[data-speaker="priya"], .caption[data-speaker="suresh"] { --accent: var(--amber); }
+  .caption[data-speaker="ivr"] { --accent: #8fa4b5; }
+  body.result-open .caption { opacity: 0; visibility: hidden; }
+  .sr-only {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+  }
+  #caption-text {
+    margin: 9px 0 0;
+    font-size: clamp(19px, 2.25vw, 30px);
+    line-height: 1.32;
+    letter-spacing: -0.02em;
+    max-width: 72ch;
+    color: #eef6f8;
+    text-wrap: pretty;
+  }
+
+  .keypad {
+    position: absolute; left: 50%; bottom: 1%; z-index: 4;
+    width: 150px; padding: 9px;
+    transform: translateX(-50%) translateY(8px);
+    border: 1px solid var(--line); border-radius: 14px;
+    background: rgba(6, 13, 20, 0.94);
+    backdrop-filter: blur(10px);
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    opacity: 0; visibility: hidden; pointer-events: none;
+    transition: opacity 280ms cubic-bezier(0.32, 0.72, 0, 1), transform 280ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  .keypad.show { opacity: 1; visibility: visible; pointer-events: auto; transform: translateX(-50%) translateY(0); }
+  .keypad-head {
+    display: flex; justify-content: space-between; align-items: center;
+    margin: 0 1px 7px;
+    font-family: var(--mono); font-size: 10px; letter-spacing: 0.12em; color: var(--muted);
+  }
+  #keypad-status {
+    display: inline-flex; align-items: center; gap: 4px;
+    color: var(--cyan); letter-spacing: 0.04em; white-space: nowrap;
+  }
+  #keypad-status::before {
+    content: ""; width: 4px; height: 4px; border-radius: 50%;
+    background: currentColor; box-shadow: 0 0 8px currentColor;
+  }
+  .keypad-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+  .keypad-key {
+    height: 30px; border: 1px solid rgba(86, 224, 207, 0.22); border-radius: 7px;
+    background: rgba(255, 255, 255, 0.02); color: var(--ink);
+    font-family: var(--mono); font-size: 12px; cursor: pointer;
+    transition: background 160ms cubic-bezier(0.32, 0.72, 0, 1), border-color 160ms cubic-bezier(0.32, 0.72, 0, 1), color 160ms cubic-bezier(0.32, 0.72, 0, 1), transform 160ms cubic-bezier(0.32, 0.72, 0, 1), box-shadow 160ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  .keypad-key:hover { border-color: rgba(86, 224, 207, 0.55); background: rgba(86, 224, 207, 0.06); }
+  .keypad-key.pressed {
+    color: #04110f; background: var(--cyan); border-color: var(--cyan);
+    transform: scale(0.9);
+    box-shadow: 0 0 18px rgba(86, 224, 207, 0.55);
+  }
+  .orb-field { transition: padding-bottom 280ms cubic-bezier(0.32, 0.72, 0, 1); }
+
+  .footer {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 14px;
+    border-top: 1px solid var(--line); padding-top: 12px;
+  }
+  .controls { display: flex; gap: 8px; align-items: center; }
+  .primary {
+    border: 0; border-radius: 999px; padding: 10px 18px;
+    background: var(--ink); color: #061018; font-weight: 700; font-size: 12px;
+    cursor: pointer; transition: transform 120ms ease, filter 120ms ease;
+  }
+  .primary:hover { filter: brightness(0.94); }
+  .primary:active { transform: translateY(1px) scale(0.99); }
+  .ghost {
+    border: 1px solid var(--line); border-radius: 999px; padding: 8px 14px;
+    background: transparent; color: var(--muted); font-size: 11px; cursor: pointer;
+    transition: color 160ms ease, border-color 160ms ease;
+  }
+  .ghost:hover { color: var(--ink); border-color: rgba(158, 190, 210, 0.32); }
+  .disclosure {
+    margin: 0; flex: 1; text-align: center;
+    font-family: var(--mono); font-size: 10px; letter-spacing: 0.02em; line-height: 1.4;
+    color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+
+  .result {
+    position: fixed; z-index: 15; left: 50%; bottom: var(--result-bottom, 88px);
+    width: min(520px, calc(100vw - 28px));
+    transform: translateX(-50%) translateY(18px);
+    opacity: 0; visibility: hidden; pointer-events: none;
+    display: grid; grid-template-columns: 1fr auto;
+    grid-template-areas: "title actions" "grid grid";
+    gap: 16px 20px;
+    padding: 18px 20px;
+    background: rgba(6, 13, 20, 0.97);
+    border: 1px solid rgba(120, 230, 220, 0.28);
+    border-radius: 16px;
+    box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55);
+    transition: opacity 500ms ease, transform 500ms cubic-bezier(0.16, 1, 0.3, 1), visibility 0s 500ms;
+  }
+  .result.show { opacity: 1; visibility: visible; transform: translateX(-50%) translateY(0); pointer-events: auto; transition: opacity 500ms ease, transform 500ms cubic-bezier(0.16, 1, 0.3, 1), visibility 0s; }
+  .result h2 { grid-area: title; margin: 0; font-size: 28px; letter-spacing: -0.03em; }
+  .result-grid { grid-area: grid; display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 0; }
+  .result-grid div { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .result-grid dt { font-family: var(--mono); font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--dim); }
+  .result-grid dd { margin: 0; font-size: 14px; color: var(--ink); }
+  .result-actions { grid-area: actions; display: flex; gap: 8px; align-self: start; justify-self: end; }
+
+  .scrim { position: fixed; inset: 0; z-index: 19; background: rgba(1, 4, 8, 0.6); backdrop-filter: blur(2px); }
+  .drawer {
+    position: fixed; z-index: 20; top: 0; right: 0; height: 100dvh;
+    width: min(520px, 100vw);
+    background: #060c13;
+    border-left: 1px solid var(--line);
+    transform: translateX(100%);
+    visibility: hidden;
+    transition: transform 360ms cubic-bezier(0.16, 1, 0.3, 1), visibility 0s 360ms;
+    display: flex; flex-direction: column; gap: 18px;
+    padding: 22px; overflow: hidden;
+  }
+  .drawer.open { transform: none; visibility: visible; transition: transform 360ms cubic-bezier(0.16, 1, 0.3, 1), visibility 0s; }
+  .drawer-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .drawer-head h2 { margin: 0; font-size: 20px; letter-spacing: -0.02em; }
+  .drawer-turns { list-style: none; margin: 0; padding: 0 6px 24px 0; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; flex: 1; }
+  .drawer-turns:focus-visible { outline: 2px solid var(--cyan); outline-offset: -2px; }
+  .drawer-turns.scrolled { mask-image: linear-gradient(to bottom, transparent 0, #000 18px); }
+  .drawer-turn { display: grid; grid-template-columns: 64px 1fr; gap: 12px; }
+  .drawer-who { font-family: var(--mono); font-size: 10px; letter-spacing: 0.1em; font-weight: 700; padding-top: 2px; }
+  .drawer-turn.agent .drawer-who { color: var(--cyan); }
+  .drawer-turn.human .drawer-who, .drawer-turn.neha .drawer-who, .drawer-turn.priya .drawer-who, .drawer-turn.suresh .drawer-who { color: var(--amber); }
+  .drawer-turn.ivr .drawer-who { color: #8fa4b5; }
+  .drawer-turn.transfer { grid-template-columns: 74px 1fr; }
+  .drawer-turn.transfer .drawer-who { color: #c9b8ff; }
+  .drawer-said { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .drawer-text { margin: 0; font-size: 13px; line-height: 1.55; color: #ccd8df; overflow-wrap: anywhere; }
+  .drawer-empty { color: var(--dim); font-size: 12px; line-height: 1.5; }
+
+  @media (max-width: 760px) {
+    .stage { padding: 14px 14px 12px; gap: 12px; grid-template-rows: auto minmax(280px, 1fr) auto auto; }
+    .status-pill { font-size: 9.5px; padding: 5px 9px; letter-spacing: 0.12em; }
+    .orb-role { font-size: 9px; }
+    .orb-field { gap: 20px; }
+    .orb-field.keypad-open { padding-bottom: 142px; }
+    .orb { --orb-size: clamp(124px, 34vw, 170px); }
+    .orb-listen { gap: 7px; }
+    .orb-listen i { width: 30px; height: 6px; }
+    .orb-name { font-size: 9px; letter-spacing: 0.16em; }
+    .orb-role { font-size: 7.5px; max-width: 150px; }
+    .caption { width: 100%; padding: 10px 4px 6px; }
+    #caption-text { font-size: clamp(17px, 5vw, 22px); }
+    .footer { gap: 8px; }
+    .footer .ghost { padding: 7px 11px; font-size: 10px; }
+    .disclosure { font-size: 9px; }
+    .result { bottom: var(--result-bottom, 80px); padding: 16px; grid-template-columns: 1fr; grid-template-areas: "title" "grid" "actions"; gap: 14px; }
+    .result h2 { font-size: 24px; }
+    .result-grid { grid-template-columns: 1.5fr 0.75fr 0.75fr; gap: 8px; }
+    .result-grid dd { font-size: 13px; }
+    .result-actions { width: 100%; justify-self: stretch; }
+    .result-actions .ghost, .result-actions .primary { flex: 1; }
+    .drawer { padding: 18px 16px; gap: 14px; }
+    .drawer-turn { grid-template-columns: 64px 1fr; gap: 10px; }
+    .drawer-turn.transfer { grid-template-columns: 74px 1fr; }
+  }
+  @media (max-width: 560px) {
+    .intake { padding: 14px; }
+    .intake-card { padding: 22px 18px 18px; border-radius: 19px; }
+    .intake-card h1 { font-size: 28px; margin-bottom: 18px; }
+    #request { min-height: 120px; }
+    .intake-foot { align-items: stretch; flex-direction: column; gap: 14px; }
+    .intake-actions { width: 100%; }
+    .intake-actions .primary { flex: 1; justify-content: space-between; }
+  }
+  @media (max-width: 420px) {
+    .orb-field { gap: 14px; }
+    .orb { --orb-size: clamp(118px, 33vw, 148px); }
+    .keypad { width: 146px; }
+  }
+  @media (max-width: 360px) {
+    .result-grid { grid-template-columns: 1fr 1fr; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .orb-wrap, .arc.flowing path, .orb-listen i { animation: none; }
+    .orb, .orb-canvas, .orb-core, .orb-listen, .result, .drawer, .caption::before, .intake-card, .keypad { transition: none; animation: none; }
+    .orb[data-state="listening"] .orb-listen i { opacity: 0.85; transform: none; }
+  }
+</style>
+</head>
+<body class="intake-open">
+<div class="vignette" aria-hidden="true"></div>
+
+<section class="intake open" id="intake" role="dialog" aria-modal="true" aria-labelledby="intake-title" aria-hidden="false">
+  <div class="intake-card">
+    <h1 id="intake-title">What should your agent handle?</h1>
+    <div class="intake-field-head">
+      <label class="intake-label" for="request">Your request</label>
+      <span class="intake-hint" id="request-count">0 / 280</span>
+    </div>
+    <textarea id="request" maxlength="280" rows="4" spellcheck="false" aria-describedby="request-count">My Airtel broadband has been down for three days, and the router shows a red light. I have restarted it twice. Please get me a line test and a credit note for the three days.</textarea>
+    <div class="intake-foot">
+      <p class="disclosure">Synthetic demo. No live call.</p>
+      <div class="intake-actions">
+        <button id="intake-close" class="ghost" type="button" hidden>Cancel</button>
+        <button id="connect" class="primary" type="button">Connect<span class="primary-icon" aria-hidden="true">→</span></button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<main class="stage" inert>
+  <header class="topbar">
+    <div class="brand">SEEDHA</div>
+    <div class="status-pill" id="status" data-tone="idle" role="status" aria-live="polite">
+      <span class="status-dot"></span><span id="status-text">READY</span>
+    </div>
+  </header>
+
+  <section class="orb-field" id="orb-field" data-active="none" aria-label="Care call stage">
+    <svg class="arc" id="arc" viewBox="0 0 1000 520" preserveAspectRatio="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="arc-gradient" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stop-color="#56e0cf"></stop>
+          <stop offset="1" stop-color="#ffb26b"></stop>
+        </linearGradient>
+      </defs>
+      <path id="arc-path" d="M 250 280 C 390 120, 610 120, 750 280"></path>
+    </svg>
+
+    <div class="orb-wrap" data-side="assistant">
+      <div class="orb orb-assistant" id="orb-agent" data-state="idle" role="img" aria-label="ASSISTANT idle" style="--level:0">
+        <span class="orb-core"></span>
+        <canvas class="orb-canvas" id="orb-canvas-agent" aria-hidden="true"></canvas>
+        <span class="orb-listen" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span class="orb-ring"></span>
+      </div>
+      <div class="orb-meta"><span class="orb-name">ASSISTANT</span><span class="orb-role">caller's AI</span></div>
+    </div>
+
+    <div class="orb-wrap" data-side="priya" id="care-wrap" data-live="false">
+      <div class="orb orb-priya" id="orb-human" data-state="idle" role="img" aria-label="CARE idle" style="--level:0">
+        <span class="orb-core"></span>
+        <canvas class="orb-canvas" id="orb-canvas-human" aria-hidden="true"></canvas>
+        <span class="orb-listen" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span class="orb-ring"></span>
+      </div>
+      <div class="orb-meta"><span class="orb-name" id="orb-name-human">CARE</span><span class="orb-role" id="orb-role-human">care</span></div>
+    </div>
+
+    <div class="keypad" id="keypad" role="group" aria-label="IVR keypad" aria-hidden="true">
+      <div class="keypad-head"><span>IVR</span><span id="keypad-status">WAITING</span></div>
+      <div class="keypad-grid" id="keypad-grid"></div>
+    </div>
+  </section>
+
+  <section class="caption" id="caption" data-speaker="none" aria-live="polite">
+    <span id="caption-speaker" class="sr-only">STANDBY</span>
+    <p id="caption-text">The IVR and hold are recorded. The agents are generated.</p>
+  </section>
+
+  <footer class="footer">
+    <div class="controls">
+      <button id="mute" class="ghost" aria-pressed="false">Mute</button>
+    </div>
+    <p class="disclosure">Synthetic demo. No live call.</p>
+    <button id="transcript-button" class="ghost" aria-haspopup="dialog" aria-controls="drawer" aria-expanded="false">Transcript</button>
+  </footer>
+</main>
+
+<section class="result" id="result" aria-hidden="true" inert>
+  <h2 id="result-complaint">—</h2>
+  <div class="result-actions">
+    <button id="result-new" class="ghost" type="button">New request</button>
+    <button id="result-replay" class="primary" type="button">Replay call</button>
+  </div>
+  <dl class="result-grid">
+    <div><dt id="result-detail-label">Result</dt><dd id="result-engineer">—</dd></div>
+    <div><dt>Wait</dt><dd id="result-wait">0 min</dd></div>
+    <div><dt>Transfers</dt><dd id="result-transfers">0</dd></div>
+    <div><dt id="result-extra-label">Also</dt><dd id="result-extra">—</dd></div>
+    <div><dt>Follow-up</dt><dd id="result-follow-up">—</dd></div>
+  </dl>
+</section>
+
+<div class="scrim" id="scrim" hidden></div>
+<aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" aria-hidden="true" inert>
+  <div class="drawer-head">
+    <h2 id="drawer-title">Transcript</h2>
+    <button id="drawer-close" class="ghost">Close</button>
+  </div>
+  <ol class="drawer-turns" id="drawer-turns" tabindex="0" aria-label="Call transcript"><li class="drawer-empty">No call yet.</li></ol>
+</aside>
+
+<audio id="voice" preload="auto"></audio>
+<audio id="hold-audio" preload="auto" src="/audio/hold.wav" loop></audio>
+
+<script>window.__OBSERVER_TOKEN__ = "__OBSERVER_TOKEN__";</script>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const API_TOKEN = window.__OBSERVER_TOKEN__ || new URLSearchParams(location.search).get("token") || "";
+  const withToken = (url) => url + (url.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(API_TOKEN);
+  const voice = $("voice");
+  const holdAudio = $("hold-audio");
+  const SPEAKERS = { agent: "ASSISTANT", neha: "NEHA", priya: "PRIYA", suresh: "SURESH", human: "CARE", ivr: "IVR" };
+  function speakerLabel(speaker) {
+    if (SPEAKERS[speaker]) return SPEAKERS[speaker];
+    return String(speaker || "ivr").toUpperCase();
+  }
+  function isCareSpeaker(speaker) {
+    return speaker !== "agent" && speaker !== "ivr" && speaker !== "system";
+  }
+  const KEYPAD_KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
+  const DTMF = {
+    "1": [697, 1209], "2": [697, 1336], "3": [697, 1477],
+    "4": [770, 1209], "5": [770, 1336], "6": [770, 1477],
+    "7": [852, 1209], "8": [852, 1336], "9": [852, 1477],
+  };
+  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  let audioCtx = null;
+  let analyser = null;
+  let sourceNode = null;
+  let freqData = null;
+  let raf = null;
+  let timedRaf = null;
+  let muted = false;
+  let audioArmed = false;
+  let audioBlocked = false;
+  let activeSpeaker = "none";
+  let lastClip = null;
+  let currentRequest = "";
+  let pressedTimer = null;
+  let intakeTrigger = null;
+  let orbLineTimer = null;
+  let careName = "CARE";
+  let bridgedOnce = false;
+  let holdLooping = false;
+  let currentLine = null;
+  let callStart = 0;
+
+  // Vanilla WebGL2 port of the React Bits Orb (MIT). The page has no React,
+  // so the shader and CSS live here instead of behind a component wrapper.
+  const ORB_VERTEX = `#version 300 es
+in vec2 aPosition;
+void main() {
+  gl_Position = vec4(aPosition, 0.0, 1.0);
+}`;
+
+  const ORB_FRAGMENT = `#version 300 es
+precision highp float;
+uniform vec2 uResolution;
+uniform float uTime;
+uniform float uRotation;
+uniform vec2 uReach;
+uniform float uNear;
+uniform float uAwake;
+uniform vec3 uBackground;
+uniform vec3 uColor1;
+uniform vec3 uColor2;
+uniform vec3 uColor3;
+uniform float uScale;
+uniform float uWobble;
+uniform float uGlow;
+uniform float uBleed;
+uniform float uHighlight;
+uniform float uSwirl;
+uniform float uOrbit;
+uniform vec2 uEcho;
+uniform float uReveal;
+uniform float uOpacity;
+uniform float uTrail;
+uniform vec2 uTilt;
+out vec4 outColor;
+
+vec3 hash33(vec3 p3) {
+  p3 = fract(p3 * vec3(0.1031, 0.11369, 0.13787));
+  p3 += dot(p3, p3.yxz + 19.19);
+  return -1.0 + 2.0 * fract(vec3(p3.x + p3.y, p3.x + p3.z, p3.y + p3.z) * p3.zyx);
+}
+
+float snoise3(vec3 p) {
+  const float K1 = 0.333333333;
+  const float K2 = 0.166666667;
+  vec3 i = floor(p + (p.x + p.y + p.z) * K1);
+  vec3 d0 = p - (i - (i.x + i.y + i.z) * K2);
+  vec3 e = step(vec3(0.0), d0 - d0.yzx);
+  vec3 i1 = e * (1.0 - e.zxy);
+  vec3 i2 = 1.0 - e.zxy * (1.0 - e);
+  vec3 d1 = d0 - (i1 - K2);
+  vec3 d2 = d0 - (i2 - K1);
+  vec3 d3 = d0 - 0.5;
+  vec4 h = max(0.6 - vec4(dot(d0, d0), dot(d1, d1), dot(d2, d2), dot(d3, d3)), 0.0);
+  vec4 n = h * h * h * h * vec4(dot(d0, hash33(i)), dot(d1, hash33(i + i1)), dot(d2, hash33(i + i2)), dot(d3, hash33(i + 1.0)));
+  return dot(vec4(31.316), n);
+}
+
+float light1(float intensity, float attenuation, float dist) {
+  return intensity / (1.0 + dist * attenuation);
+}
+
+float light2(float intensity, float attenuation, float dist) {
+  return intensity / (1.0 + dist * dist * attenuation);
+}
+
+vec4 draw(vec2 uv) {
+  float rawLen = length(uv);
+  vec2 dir = rawLen > 0.0001 ? uv / rawLen : vec2(1.0, 0.0);
+  float reachAmount = length(uReach);
+  vec2 reachDir = reachAmount > 0.00001 ? uReach / reachAmount : vec2(1.0, 0.0);
+  float facing = exp((dot(dir, reachDir) - 1.0) * 3.2);
+  float len = max(rawLen - reachAmount * facing * smoothstep(0.25, 0.65, rawLen), 0.0);
+  uv = dir * len;
+  float ang = atan(dir.y, dir.x);
+  float invLen = len > 0.0 ? 1.0 / len : 0.0;
+  float near = facing * uNear;
+  float bgLuminance = dot(uBackground, vec3(0.299, 0.587, 0.114));
+
+  float n0 = snoise3(vec3(uv * 0.65, uTime * 0.5)) * 0.5 + 0.5;
+  float r0 = mix(0.8 - 0.04 * uWobble, 0.8 + 0.04 * uWobble, n0);
+  float d0 = distance(uv, (r0 * invLen) * uv);
+  float v0 = light1(1.0, 10.0 / uGlow, d0);
+  v0 *= smoothstep(r0 * 1.05, r0, len);
+  float reach = max(uBleed, 0.04);
+  float innerFade = smoothstep(r0 * (1.0 - 0.2 * reach), r0 * (1.0 - 0.05 * reach), len);
+  v0 *= mix(innerFade, 1.0, bgLuminance * 0.7 * min(uBleed, 1.0));
+  float body = smoothstep(0.8 - 0.2 * reach, 0.8, len);
+  float cl = cos(ang + uSwirl) * 0.5 + 0.5;
+
+  vec2 pos = vec2(cos(uOrbit), sin(uOrbit)) * r0;
+  float d = distance(uv, pos);
+  vec2 head = vec2(cos(uOrbit), sin(uOrbit));
+  float lag = atan(head.x * dir.y - head.y * dir.x, dot(dir, head));
+  float trail = uTrail > 0.0 ? smoothstep(0.0, 0.35, lag) * exp(-max(lag, 0.0) * 2.6 / uTrail) : 0.0;
+  float v1 = (light2(1.5, 5.0, d) + trail * 0.6) * uHighlight;
+  v1 *= light1(1.0, 50.0, d0);
+  float band = v0 * smoothstep(1.0, mix(0.6, 1.0, n0 * 0.5), len) * body;
+  float heat = pow(clamp(band / 0.82, 0.0, 1.0), 3.0);
+  float bloom = light2(1.0, 160.0 / uGlow, max(len - r0, 0.0)) * smoothstep(0.4, 0.0, len - r0) * step(r0, len);
+
+  float v2 = smoothstep(1.0, mix(0.6, 1.0, n0 * 0.5), len);
+  float v3 = body;
+
+  vec3 colBase = mix(uColor1, uColor2, cl);
+  float fadeAmount = mix(1.0, 0.1, bgLuminance);
+
+  float echoD = abs(len - r0 - uEcho.x);
+  float echo = light1(1.0, 60.0, echoD) * smoothstep(0.12, 0.0, echoD) * uEcho.y;
+
+  vec3 darkCol = mix(uColor3, colBase, v0);
+  darkCol = (darkCol + v1) * v2 * v3 * (1.0 + uAwake + near * 0.35) + mix(colBase, vec3(1.0), 0.25) * heat * (0.28 + near * 0.3);
+  darkCol = clamp(darkCol + colBase * (bloom * 0.1 + echo), 0.0, 1.0);
+
+  vec3 lightCol = (colBase + v1) * mix(1.0, v2 * v3, fadeAmount);
+  lightCol = mix(uBackground, lightCol, clamp(v0 + echo, 0.0, 1.0));
+  lightCol = mix(lightCol, colBase, clamp(v0, 0.0, 1.0) * clamp(near * 0.4 + uAwake, 0.0, 0.6));
+  lightCol = clamp(mix(lightCol, vec3(1.0), clamp(v1 * 0.35, 0.0, 0.6)), 0.0, 1.0);
+
+  vec3 finalCol = mix(darkCol, lightCol, bgLuminance);
+  float alpha = max(max(finalCol.r, finalCol.g), finalCol.b);
+  return vec4(finalCol / (alpha + 1e-5), alpha);
+}
+
+vec2 toPlane(vec2 p, out float hit) {
+  float cx = cos(uTilt.x);
+  float sx = sin(uTilt.x);
+  float cy = cos(uTilt.y);
+  float sy = sin(uTilt.y);
+  vec3 ex = vec3(cy, 0.0, -sy);
+  vec3 ey = vec3(sy * sx, cx, cy * sx);
+  vec3 normal = vec3(sy * cx, -sx, cy * cx);
+  vec3 origin = vec3(0.0, 0.0, 3.2);
+  vec3 ray = vec3(p, -3.2);
+  float denom = dot(normal, ray);
+  float t = -dot(normal, origin) / (abs(denom) > 0.00001 ? denom : -0.00001);
+  hit = t > 0.0 ? 1.0 : 0.0;
+  vec3 q = origin + ray * t;
+  return vec2(dot(q, ex), dot(q, ey));
+}
+
+void main() {
+  vec2 uv = (gl_FragCoord.xy - uResolution * 0.5) / min(uResolution.x, uResolution.y) * 2.0;
+  uv *= uScale;
+  float hit = 1.0;
+  if (abs(uTilt.x) + abs(uTilt.y) > 0.0001) uv = toPlane(uv, hit);
+
+  float s = sin(uRotation);
+  float c = cos(uRotation);
+  uv = vec2(c * uv.x - s * uv.y, s * uv.x + c * uv.y);
+
+  vec4 col = draw(uv);
+  float dither = (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
+  float alpha = clamp(col.a * hit * uReveal * uOpacity + dither, 0.0, 1.0);
+  outColor = vec4(col.rgb * alpha * alpha, alpha);
+}`;
+
+  const orbClamp = (value, min, max) => Math.min(max, Math.max(min, value));
+
+  const parseHex = (value) => {
+    const raw = String(value).replace("#", "");
+    const full = raw.length === 3 ? raw.split("").map((part) => part + part).join("") : raw;
+    return [
+      parseInt(full.slice(0, 2), 16) / 255,
+      parseInt(full.slice(2, 4), 16) / 255,
+      parseInt(full.slice(4, 6), 16) / 255,
+    ];
+  };
+
+  const compileShader = (gl, type, source) => {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    if (gl.getShaderParameter(shader, gl.COMPILE_STATUS)) return shader;
+    console.error(gl.getShaderInfoLog(shader));
+    gl.deleteShader(shader);
+    return null;
+  };
+
+  const createOrb = (canvas, element, colors) => {
+    const gl = canvas.getContext("webgl2", {
+      alpha: true,
+      premultipliedAlpha: true,
+      antialias: false,
+      depth: false,
+      stencil: false,
+    });
+    if (!gl || gl.isContextLost()) {
+      canvas.style.display = "none";
+      return null;
+    }
+
+    const vertex = compileShader(gl, gl.VERTEX_SHADER, ORB_VERTEX);
+    const fragment = compileShader(gl, gl.FRAGMENT_SHADER, ORB_FRAGMENT);
+    const program = gl.createProgram();
+    if (!vertex || !fragment || !program) return null;
+    gl.attachShader(program, vertex);
+    gl.attachShader(program, fragment);
+    gl.bindAttribLocation(program, 0, "aPosition");
+    gl.linkProgram(program);
+    gl.deleteShader(vertex);
+    gl.deleteShader(fragment);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      console.error(gl.getProgramInfoLog(program));
+      return null;
+    }
+
+    const uniforms = {};
+    const uniformCount = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS);
+    for (let index = 0; index < uniformCount; index += 1) {
+      const info = gl.getActiveUniform(program, index);
+      if (info) uniforms[info.name] = gl.getUniformLocation(program, info.name);
+    }
+
+    const buffer = gl.createBuffer();
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+    const [color1, color2, color3] = colors.map(parseHex);
+    const background = parseHex("#05090e");
+    let state = "idle";
+    let level = 0;
+    let wobble = 0.8;
+    let speed = 0.4;
+    let time = 0;
+    let swirl = 0;
+    let orbit = 0;
+    let last = 0;
+    let frameRequest = 0;
+
+    canvas.addEventListener("webglcontextlost", (event) => {
+      event.preventDefault();
+      if (frameRequest) cancelAnimationFrame(frameRequest);
+      frameRequest = 0;
+      element.dataset.webgl = "false";
+    });
+
+    const draw = (dt) => {
+      if (gl.isContextLost()) return;
+      const speaking = state === "speaking";
+      const targetWobble = reduceMotion ? 0.45 : speaking ? 1.35 + level * 1.5 : state === "idle" ? 0.8 : 0.55;
+      const targetSpeed = reduceMotion ? 0 : speaking ? 1.15 : state === "idle" ? 0.42 : 0.22;
+      const ease = 1 - Math.exp(-Math.max(dt, 0.001) / 0.18);
+      wobble += (targetWobble - wobble) * ease;
+      speed += (targetSpeed - speed) * ease;
+      if (!reduceMotion) {
+        time += dt * speed;
+        swirl += dt * 2 * speed;
+        orbit -= dt * speed;
+      }
+
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.useProgram(program);
+      gl.bindVertexArray(vao);
+      gl.uniform2f(uniforms.uResolution, canvas.width, canvas.height);
+      gl.uniform1f(uniforms.uTime, time);
+      gl.uniform2f(uniforms.uReach, 0, 0);
+      gl.uniform1f(uniforms.uNear, 0);
+      gl.uniform1f(uniforms.uAwake, 0);
+      gl.uniform1f(uniforms.uRotation, 0);
+      gl.uniform3fv(uniforms.uBackground, background);
+      gl.uniform3fv(uniforms.uColor1, color1);
+      gl.uniform3fv(uniforms.uColor2, color2);
+      gl.uniform3fv(uniforms.uColor3, color3);
+      gl.uniform1f(uniforms.uScale, 0.9);
+      gl.uniform1f(uniforms.uWobble, wobble);
+      gl.uniform1f(uniforms.uGlow, speaking ? 1.25 : 1);
+      gl.uniform1f(uniforms.uBleed, 0.8);
+      gl.uniform1f(uniforms.uHighlight, speaking ? 1.2 : 1);
+      gl.uniform2f(uniforms.uEcho, 0, 0);
+      gl.uniform1f(uniforms.uSwirl, swirl);
+      gl.uniform1f(uniforms.uOrbit, orbit);
+      gl.uniform1f(uniforms.uReveal, 1);
+      gl.uniform1f(uniforms.uOpacity, 1);
+      gl.uniform1f(uniforms.uTrail, 1.15);
+      gl.uniform2f(uniforms.uTilt, 0, 0);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    };
+
+    const frame = (now) => {
+      const dt = last ? orbClamp((now - last) / 1000, 0.0005, 0.05) : 1 / 60;
+      last = now;
+      draw(dt);
+      frameRequest = requestAnimationFrame(frame);
+    };
+
+    const resize = () => {
+      if (gl.isContextLost()) return;
+      const width = Math.max(1, element.clientWidth);
+      const ratio = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.max(1, Math.round(width * ratio));
+      canvas.height = Math.max(1, Math.round(width * ratio));
+      if (!frameRequest) draw(0);
+    };
+
+    const resizeObserver = new ResizeObserver(resize);
+    resizeObserver.observe(element);
+    resize();
+    frameRequest = requestAnimationFrame(frame);
+    element.dataset.webgl = "true";
+
+    return {
+      setState(next) {
+        state = next;
+      },
+      setLevel(value) {
+        level = orbClamp(value, 0, 1);
+      },
+    };
+  };
+
+  const orbs = {
+    agent: createOrb($("orb-canvas-agent"), $("orb-agent"), ["#7ef7e6", "#2fbdd1", "#031c23"]),
+    human: createOrb($("orb-canvas-human"), $("orb-human"), ["#ffd7a8", "#f4a35d", "#2a1208"]),
+  };
+
+  function setOrbState(side, state) {
+    const element = side === "agent" ? $("orb-agent") : $("orb-human");
+    if (element.dataset.state !== state) {
+      element.dataset.state = state;
+      element.setAttribute("aria-label", (side === "agent" ? "ASSISTANT" : careName) + " " + state);
+    }
+    if (orbs[side]) orbs[side].setState(state);
+  }
+
+  function setOrbLevel(side, level) {
+    if (orbs[side]) orbs[side].setLevel(level);
+  }
+
+  function setStatus(text, tone) {
+    $("status-text").textContent = text;
+    $("status").dataset.tone = tone || "idle";
+  }
+
+  function clockLabel(seconds) {
+    const total = Math.max(0, Math.floor(seconds));
+    return Math.floor(total / 60) + ":" + String(total % 60).padStart(2, "0");
+  }
+
+  function lineLabel(state, sinceMs) {
+    if (state === "hold") {
+      const elapsed = callStart ? (performance.now() - callStart - (sinceMs || 0)) / 1000 : 0;
+      return "HOLD " + clockLabel(elapsed);
+    }
+    return {
+      ivr: "IVR",
+      transferring: "TRANSFERRING",
+      other_speaking: "OTHER SPEAKING",
+      listening: "LISTENING",
+      waiting: "WAITING",
+      your_turn: "YOUR TURN",
+      speaking: "SPEAKING",
+      ai_connected: "AI CONNECTED",
+      human_connected: "HUMAN CONNECTED",
+      ended: "ENDED",
+    }[state] || String(state || "").toUpperCase();
+  }
+
+  function lineTone(state) {
+    if (state === "hold") return "hold";
+    if (state === "human_connected") return "human";
+    if (state === "ended") return "done";
+    return "live";
+  }
+
+  function setCareLive(live) {
+    $("care-wrap").dataset.live = String(live);
+    if (!live) {
+      setOrbState("human", "idle");
+    } else if (activeSpeaker === "agent") {
+      setOrbState("human", "listening");
+    }
+  }
+
+  function setCareAgent(name, department) {
+    careName = String(name || "AGENT").toUpperCase();
+    $("orb-name-human").textContent = careName;
+    $("orb-role-human").textContent = department || "care";
+    $("orb-human").setAttribute("aria-label", careName + " " + $("orb-human").dataset.state);
+  }
+
+  function setActive(side) {
+    activeSpeaker = side || "none";
+    $("orb-field").dataset.active = activeSpeaker;
+    $("orb-agent").style.setProperty("--level", "0");
+    $("orb-human").style.setProperty("--level", "0");
+    setOrbLevel("agent", 0);
+    setOrbLevel("human", 0);
+    const careLive = $("care-wrap").dataset.live === "true";
+    if (activeSpeaker === "agent") {
+      setOrbState("agent", "speaking");
+      setOrbState("human", careLive ? "listening" : "idle");
+    } else if (activeSpeaker === "human") {
+      setOrbState("human", "speaking");
+      setOrbState("agent", "listening");
+    } else if (activeSpeaker === "hold") {
+      setOrbState("agent", "listening");
+      setOrbState("human", "idle");
+    } else {
+      setOrbState("agent", "idle");
+      setOrbState("human", "idle");
+    }
+  }
+
+  function setArcFlowing(flow) {
+    $("arc").classList.toggle("flowing", flow);
+  }
+
+  function buildKeypad() {
+    KEYPAD_KEYS.forEach((digit) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "keypad-key";
+      button.dataset.key = digit;
+      button.textContent = digit;
+      button.setAttribute("aria-label", "Press " + digit);
+      button.addEventListener("click", () => pressKey(digit, "YOU"));
+      $("keypad-grid").append(button);
+    });
+  }
+
+  function showKeypad() {
+    $("keypad-status").textContent = "AGENT CHOOSING";
+    $("keypad").classList.add("show");
+    $("keypad").setAttribute("aria-hidden", "false");
+    $("orb-field").classList.add("keypad-open");
+  }
+
+  function hideKeypad() {
+    clearTimeout(pressedTimer);
+    $("keypad").classList.remove("show");
+    $("keypad").setAttribute("aria-hidden", "true");
+    $("keypad-status").textContent = "WAITING";
+    $("orb-field").classList.remove("keypad-open");
+    document.querySelectorAll(".keypad-key.pressed").forEach((key) => key.classList.remove("pressed"));
+  }
+
+  function pressKey(digit, who) {
+    const key = Array.from(document.querySelectorAll(".keypad-key")).find(
+      (item) => item.dataset.key === digit
+    );
+    if (!key) return;
+
+    document.querySelectorAll(".keypad-key.pressed").forEach((item) => item.classList.remove("pressed"));
+    key.classList.add("pressed");
+    $("keypad-status").textContent = (who || "AGENT") + " PRESSED " + digit;
+    playDtmf(digit);
+    clearTimeout(pressedTimer);
+    pressedTimer = setTimeout(() => {
+      key.classList.remove("pressed");
+      $("keypad-status").textContent = "AGENT CHOOSING";
+    }, 420);
+  }
+
+  function playDtmf(digit) {
+    if (muted || !audioCtx) return;
+    const pair = DTMF[digit];
+    if (!pair) return;
+
+    const start = audioCtx.currentTime;
+    const gain = audioCtx.createGain();
+    gain.gain.setValueAtTime(0, start);
+    gain.gain.linearRampToValueAtTime(0.09, start + 0.006);
+    gain.gain.setValueAtTime(0.09, start + 0.12);
+    gain.gain.linearRampToValueAtTime(0, start + 0.16);
+    gain.connect(audioCtx.destination);
+
+    pair.forEach((frequency) => {
+      const oscillator = audioCtx.createOscillator();
+      oscillator.type = "sine";
+      oscillator.frequency.value = frequency;
+      oscillator.connect(gain);
+      oscillator.start(start);
+      oscillator.stop(start + 0.17);
+    });
+  }
+
+  function setCaption(speaker, text) {
+    $("caption").dataset.speaker = isCareSpeaker(speaker) ? "human" : speaker;
+    $("caption-speaker").textContent = speakerLabel(speaker);
+    $("caption-text").textContent = text;
+  }
+
+  function appendTurn(speaker, text) {
+    const kind = speaker === "agent" ? "agent" : speaker === "ivr" ? "ivr" : "human";
+
+    const item = document.createElement("li");
+    item.className = "drawer-turn " + kind;
+    const who = document.createElement("span");
+    who.className = "drawer-who";
+    who.textContent = speakerLabel(speaker);
+    const said = document.createElement("div");
+    said.className = "drawer-said";
+    const body = document.createElement("p");
+    body.className = "drawer-text";
+    body.textContent = text;
+    said.append(body);
+    item.append(who, said);
+
+    const list = $("drawer-turns");
+    if (list.querySelector(".drawer-empty")) list.innerHTML = "";
+    list.append(item);
+    list.scrollTop = list.scrollHeight;
+    list.classList.toggle("scrolled", list.scrollTop > 4);
+  }
+
+  function appendTransfer(event) {
+    const item = document.createElement("li");
+    item.className = "drawer-turn transfer";
+    const who = document.createElement("span");
+    who.className = "drawer-who";
+    who.textContent = "TRANSFER";
+    const said = document.createElement("div");
+    said.className = "drawer-said";
+    const body = document.createElement("p");
+    body.className = "drawer-text";
+    body.textContent = event.from + " transfers you to " + event.to + " in "
+      + event.department + ". " + event.wait_s + " s hold.";
+    said.append(body);
+    item.append(who, said);
+
+    const list = $("drawer-turns");
+    if (list.querySelector(".drawer-empty")) list.innerHTML = "";
+    list.append(item);
+    list.scrollTop = list.scrollHeight;
+    list.classList.toggle("scrolled", list.scrollTop > 4);
+  }
+
+  function ensureAudio() {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return Promise.resolve();
+    if (!audioCtx) {
+      audioCtx = new Ctx();
+      sourceNode = audioCtx.createMediaElementSource(voice);
+      analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = 0.76;
+      freqData = new Uint8Array(analyser.frequencyBinCount);
+      sourceNode.connect(analyser);
+      analyser.connect(audioCtx.destination);
+    }
+    return audioCtx.state === "suspended" ? audioCtx.resume() : Promise.resolve();
+  }
+
+  function activeOrb() {
+    if (activeSpeaker === "agent") return $("orb-agent");
+    if (activeSpeaker === "human") return $("orb-human");
+    return null;
+  }
+
+  function stopAnalyser() {
+    if (raf) cancelAnimationFrame(raf);
+    if (timedRaf) cancelAnimationFrame(timedRaf);
+    raf = null;
+    timedRaf = null;
+    const orb = activeOrb();
+    if (orb) orb.style.setProperty("--level", "0");
+    setOrbLevel("agent", 0);
+    setOrbLevel("human", 0);
+  }
+
+  function startAnalyser() {
+    if (reduceMotion || !analyser || !freqData) {
+      timedPulse(lastClip && lastClip.ms ? lastClip.ms : 1800);
+      return;
+    }
+    if (raf) cancelAnimationFrame(raf);
+    const tick = () => {
+      analyser.getByteFrequencyData(freqData);
+      let sum = 0;
+      for (let i = 0; i < freqData.length; i += 1) sum += freqData[i];
+      const level = Math.min(1, (sum / freqData.length) / 55);
+      const orb = activeOrb();
+      if (orb) {
+        orb.style.setProperty("--level", level.toFixed(3));
+        setOrbLevel(activeSpeaker, level);
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    tick();
+  }
+
+  function timedPulse(ms) {
+    if (reduceMotion) return;
+    const orb = activeOrb();
+    if (!orb) return;
+    if (timedRaf) cancelAnimationFrame(timedRaf);
+    const start = performance.now();
+    const duration = Math.max(700, Number(ms) || 1800);
+    const step = (now) => {
+      const t = Math.min(1, (now - start) / duration);
+      const level = 0.22 + 0.42 * Math.abs(Math.sin(t * Math.PI * 5)) * (1 - 0.35 * t);
+      orb.style.setProperty("--level", level.toFixed(3));
+      setOrbLevel(activeSpeaker, level);
+      if (t < 1) timedRaf = requestAnimationFrame(step);
+      else {
+        orb.style.setProperty("--level", "0");
+        setOrbLevel(activeSpeaker, 0);
+      }
+    };
+    timedRaf = requestAnimationFrame(step);
+  }
+
+  function speakText(text, ms) {
+    if (muted || !window.speechSynthesis) {
+      timedPulse(ms);
+      return;
+    }
+    speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = "en-IN";
+    utterance.rate = 0.98;
+    speechSynthesis.speak(utterance);
+    timedPulse(ms);
+  }
+
+  function playLine(url, ms, text) {
+    lastClip = { url, ms, text, speaker: activeSpeaker };
+    if (!audioArmed) {
+      audioBlocked = true;
+      setStatus("TAP FOR AUDIO", "live");
+      return;
+    }
+    if (!url) {
+      speakText(text, ms);
+      return;
+    }
+    if (window.speechSynthesis) speechSynthesis.cancel();
+    voice.src = url;
+    voice.currentTime = 0;
+    voice.muted = muted;
+    voice.play().then(() => {
+      if (!audioCtx) timedPulse(ms);
+    }).catch(() => {
+      timedPulse(ms);
+    });
+  }
+
+  function armAudio() {
+    if (!audioArmed) {
+      audioArmed = true;
+      ensureAudio();
+    }
+    if (!audioBlocked || !lastClip) return;
+    audioBlocked = false;
+    if (lastClip.url) {
+      voice.src = lastClip.url;
+      voice.currentTime = 0;
+      voice.muted = muted;
+      voice.play().catch(() => {});
+    } else {
+      speakText(lastClip.text, lastClip.ms);
+    }
+  }
+
+  document.addEventListener("pointerdown", armAudio, { passive: true });
+  document.addEventListener("keydown", armAudio);
+
+  function startHoldAudio(offsetMs, silent) {
+    if (!audioArmed || !holdAudio) return;
+    if (window.speechSynthesis) speechSynthesis.cancel();
+    if (silent) {
+      holdLooping = false;
+      return;
+    }
+    holdLooping = true;
+    holdAudio.muted = muted;
+    holdAudio.volume = 0.85;
+    holdAudio.currentTime = Math.max(0, Number(offsetMs || 0) / 1000);
+    holdAudio.play().catch(() => {
+      holdLooping = false;
+    });
+  }
+
+  function stopHoldAudio() {
+    holdLooping = false;
+    if (!holdAudio) return;
+    holdAudio.pause();
+    holdAudio.currentTime = 0;
+  }
+
+  function showLine(speaker, text, source, latency, url, ms) {
+    appendTurn(speaker, text, source, latency);
+    setCaption(speaker, text, source, latency);
+    const side = speaker === "agent" ? "agent" : speaker === "ivr" ? "ivr" : "human";
+    if (isCareSpeaker(speaker) && holdLooping) stopHoldAudio();
+    if (isCareSpeaker(speaker)) setCareLive(true);
+    setActive(side);
+    playLine(url, ms, text);
+    clearTimeout(orbLineTimer);
+    if (side === "agent" || side === "human") {
+      const duration = Math.max(700, Number(ms) || 1800);
+      orbLineTimer = setTimeout(() => {
+        if (activeSpeaker === side) setOrbState(side, "idle");
+      }, duration + 220);
+    }
+  }
+
+  function resetUi() {
+    stopAnalyser();
+    stopHoldAudio();
+    audioBlocked = false;
+    if (window.speechSynthesis) speechSynthesis.cancel();
+    voice.pause();
+    voice.removeAttribute("src");
+    setStatus("READY", "idle");
+    setActive("none");
+    setCareLive(false);
+    setCareAgent("CARE", "customer care");
+    hideKeypad();
+    clearTimeout(pressedTimer);
+    clearTimeout(orbLineTimer);
+    bridgedOnce = false;
+    setArcFlowing(false);
+    lastClip = null;
+    currentLine = null;
+    callStart = 0;
+    $("caption").dataset.speaker = "none";
+    $("caption-speaker").textContent = "STANDBY";
+    $("caption-text").textContent = "The IVR and hold are recorded. The agents are generated.";
+    $("drawer-turns").innerHTML = '<li class="drawer-empty">No call yet.</li>';
+    $("drawer-turns").classList.remove("scrolled");
+    $("result").classList.remove("show");
+    $("result").setAttribute("aria-hidden", "true");
+    $("mute").textContent = muted ? "Unmute" : "Mute";
+    document.body.classList.remove("result-open");
+  }
+
+  function showResult(event) {
+    $("result-complaint").textContent = event.reference || "—";
+    $("result-detail-label").textContent = event.label || "Result";
+    $("result-engineer").textContent = event.detail || "—";
+    $("result-wait").textContent = Number(event.user_wait_s) === 0 ? "0 min" : Math.round(Number(event.user_wait_s) / 60) + " min";
+    $("result-transfers").textContent = String(event.transfers);
+    $("result-extra-label").textContent = event.extra_label ? event.extra_label.charAt(0).toUpperCase() + event.extra_label.slice(1) : "Also";
+    $("result-extra").textContent = event.extra_reference || "—";
+    $("result-follow-up").textContent = event.follow_up || "—";
+    const captionTop = document.querySelector(".caption").getBoundingClientRect().top;
+    const bottom = Math.max(88, Math.round(window.innerHeight - captionTop + 12));
+    $("result").style.setProperty("--result-bottom", bottom + "px");
+    $("result").classList.add("show");
+    $("result").setAttribute("aria-hidden", "false");
+    document.body.classList.add("result-open");
+  }
+
+  function openIntake() {
+    intakeTrigger = document.activeElement;
+    $("intake-close").hidden = !$("result").classList.contains("show");
+    if (currentRequest) $("request").value = currentRequest;
+    syncRequestCount();
+    $("intake").classList.add("open");
+    $("intake").setAttribute("aria-hidden", "false");
+    document.body.classList.add("intake-open");
+    setBackgroundInert(true);
+    $("request").focus();
+    $("request").setSelectionRange($("request").value.length, $("request").value.length);
+  }
+
+  function closeIntake(restoreFocus) {
+    $("intake").classList.remove("open");
+    $("intake").setAttribute("aria-hidden", "true");
+    document.body.classList.remove("intake-open");
+    setBackgroundInert(false);
+    if (!restoreFocus) return;
+    const inResult = intakeTrigger && intakeTrigger.closest("#result");
+    const resultShowing = $("result").classList.contains("show");
+    const canRestore = intakeTrigger && intakeTrigger !== document.body && !intakeTrigger.closest("[inert]") && !(inResult && !resultShowing) && intakeTrigger.getClientRects().length > 0 && getComputedStyle(intakeTrigger).visibility !== "hidden";
+    const target = canRestore ? intakeTrigger : $("transcript-button");
+    if (!target || target.hidden) return;
+    requestAnimationFrame(() => {
+      if (!target.hidden && !target.closest("[inert]")) target.focus();
+    });
+  }
+
+  function setBackgroundInert(inert) {
+    document.querySelector(".stage").inert = inert;
+    $("result").inert = inert;
+  }
+
+  function syncRequestCount() {
+    $("request-count").textContent = $("request").value.length + " / 280";
+  }
+
+  async function startDemo() {
+    if (!API_TOKEN) {
+      setStatus("TOKEN REQUIRED", "idle");
+      return;
+    }
+    audioArmed = true;
+    await ensureAudio();
+    const request = $("request").value.trim();
+    closeIntake();
+    const response = await fetch(withToken("/api/demo/start"), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ prompt: request }),
+    });
+    if (response.status === 409) {
+      if ($("status").dataset.tone === "idle") setStatus("CALL RUNNING", "live");
+    } else if (!response.ok) {
+      currentRequest = request;
+      setStatus("START FAILED", "idle");
+      openIntake();
+    }
+  }
+
+  async function replayDemo() {
+    audioArmed = true;
+    await ensureAudio();
+    await fetch(withToken("/api/demo/reset"), { method: "POST" });
+    const response = await fetch(withToken("/api/demo/start"), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ prompt: currentRequest }),
+    });
+    if (response.status === 409 && $("status").dataset.tone === "idle") {
+      setStatus("CALL RUNNING", "live");
+    }
+  }
+
+  function openDrawer() {
+    $("drawer").classList.add("open");
+    $("drawer").setAttribute("aria-hidden", "false");
+    $("drawer").inert = false;
+    $("transcript-button").setAttribute("aria-expanded", "true");
+    $("scrim").hidden = false;
+    document.body.classList.add("drawer-open");
+    setBackgroundInert(true);
+    $("drawer-close").focus();
+  }
+
+  function closeDrawer() {
+    $("drawer").classList.remove("open");
+    $("drawer").setAttribute("aria-hidden", "true");
+    $("drawer").inert = true;
+    $("transcript-button").setAttribute("aria-expanded", "false");
+    $("scrim").hidden = true;
+    document.body.classList.remove("drawer-open");
+    setBackgroundInert(false);
+    $("transcript-button").focus();
+  }
+
+  function apply(event) {
+    switch (event.kind) {
+      case "started":
+        resetUi();
+        closeIntake();
+        currentRequest = event.issue || currentRequest;
+        callStart = performance.now();
+        currentLine = null;
+        setStatus("DIALING", "live");
+        break;
+
+      case "prompt":
+        if (event.leg !== "route" && event.leg !== "technical") break;
+        showKeypad();
+        setStatus("IVR", "live");
+        setActive("ivr");
+        if (event.audio) {
+          appendTurn("ivr", event.text, "recorded", 0);
+          setCaption("ivr", event.text, "recorded", 0);
+          playLine(event.audio.url, event.audio.ms, event.text);
+        }
+        break;
+
+      case "decision":
+        if ((event.leg === "route" || event.leg === "technical") && event.digit) pressKey(event.digit);
+        break;
+
+      case "holding":
+        hideKeypad();
+        setActive("ivr");
+        if (event.leg === "route" || event.leg === "technical") startHoldAudio(0, false);
+        break;
+
+      case "human":
+        hideKeypad();
+        setCareAgent(event.name, event.department);
+        setCareLive(true);
+        setActive("hold");
+        if (bridgedOnce) setArcFlowing(true);
+        break;
+
+      case "transfer":
+        hideKeypad();
+        setCareLive(false);
+        setActive("hold");
+        setArcFlowing(false);
+        setStatus("TRANSFERRING", "human");
+        appendTransfer(event);
+        startHoldAudio(event.hold_offset_ms || 0, Boolean(event.silent));
+        break;
+
+      case "tool":
+        break;
+
+      case "verified":
+        break;
+
+      case "bridged":
+        bridgedOnce = true;
+        setStatus("BRIDGED", "live");
+        setArcFlowing(true);
+        break;
+
+      case "thinking":
+        setStatus((event.note || "CHECKING").toUpperCase(), "live");
+        break;
+
+      case "speech":
+        showLine(event.speaker, event.text, event.source, event.latency_ms, event.url || "", event.ms);
+        break;
+
+      case "line":
+        currentLine = event;
+        if (event.state !== "hold" && holdLooping) stopHoldAudio();
+        setStatus(lineLabel(event.state, event.since_ms), lineTone(event.state));
+        break;
+
+      case "interrupt":
+        voice.pause();
+        voice.removeAttribute("src");
+        if (window.speechSynthesis) speechSynthesis.cancel();
+        stopHoldAudio();
+        stopAnalyser();
+        setStatus("LISTENING", "live");
+        break;
+
+      case "detector":
+        console.info("detector", event);
+        break;
+
+      case "ended":
+        stopHoldAudio();
+        audioBlocked = false;
+        setStatus("CALL ENDED", "done");
+        break;
+
+      case "reprompt":
+        setStatus("WAITING", "live");
+        break;
+
+      case "error":
+        setStatus("ERROR", "idle");
+        break;
+
+      case "outcome":
+        stopHoldAudio();
+        setStatus("OUTCOME", "done");
+        showResult(event);
+        break;
+
+      case "finished":
+        hideKeypad();
+        stopHoldAudio();
+        audioBlocked = false;
+        clearTimeout(orbLineTimer);
+        setStatus("CALL ENDED", "done");
+        setActive("none");
+        break;
+    }
+  }
+
+  buildKeypad();
+
+  $("connect").addEventListener("click", startDemo);
+  $("intake-close").addEventListener("click", () => closeIntake(true));
+  $("result-replay").addEventListener("click", replayDemo);
+  $("result-new").addEventListener("click", openIntake);
+  $("request").addEventListener("input", syncRequestCount);
+  $("request").addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) startDemo();
+  });
+  $("mute").addEventListener("click", () => {
+    muted = !muted;
+    voice.muted = muted;
+    if (holdAudio) holdAudio.muted = muted;
+    $("mute").textContent = muted ? "Unmute" : "Mute";
+    $("mute").setAttribute("aria-pressed", String(muted));
+    if (muted && window.speechSynthesis) speechSynthesis.cancel();
+  });
+  $("transcript-button").addEventListener("click", openDrawer);
+  $("drawer-close").addEventListener("click", closeDrawer);
+  $("scrim").addEventListener("click", closeDrawer);
+  $("drawer-turns").addEventListener("scroll", () => {
+    $("drawer-turns").classList.toggle("scrolled", $("drawer-turns").scrollTop > 4);
+  }, { passive: true });
+  function focusables(container) {
+    return Array.from(container.querySelectorAll(
+      'button:not([disabled]):not([hidden]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    )).filter((el) => el.getClientRects().length > 0);
+  }
+
+  function trapFocus(event, container) {
+    const items = focusables(container);
+    if (!items.length) return;
+    const first = items[0];
+    const last = items[items.length - 1];
+    const inside = container.contains(document.activeElement);
+    if (!inside || (!event.shiftKey && document.activeElement === last) || (event.shiftKey && document.activeElement === first)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+    }
+  }
+
+  document.addEventListener("keydown", (event) => {
+    const drawerOpen = $("drawer").classList.contains("open");
+    const intakeOpen = $("intake").classList.contains("open");
+    if (event.key === "Tab" && drawerOpen) {
+      trapFocus(event, $("drawer"));
+      return;
+    }
+    if (event.key === "Tab" && intakeOpen) {
+      trapFocus(event, $("intake"));
+      return;
+    }
+    if (event.key !== "Escape") return;
+    if (drawerOpen) closeDrawer();
+    else if (intakeOpen && !$("intake-close").hidden) closeIntake(true);
+  });
+
+  syncRequestCount();
+  $("request").focus({ preventScroll: true });
+
+  setInterval(() => {
+    if (currentLine && currentLine.state === "hold") {
+      setStatus(lineLabel("hold", currentLine.since_ms), "hold");
+    }
+  }, 250);
+
+  voice.addEventListener("play", startAnalyser);
+  voice.addEventListener("pause", stopAnalyser);
+  voice.addEventListener("ended", stopAnalyser);
+  voice.addEventListener("error", stopAnalyser);
+
+  const eventSource = new EventSource(withToken("/api/events"));
+  eventSource.addEventListener("demo", (message) => {
+    try {
+      apply(JSON.parse(message.data));
+    } catch (error) {
+      console.error("bad event", error);
+    }
+  });
+</script>
+</body>
+</html>
