@@ -6,7 +6,7 @@ The promise is not that the queue disappears. It is that you never sit in it, an
 
 ## Status
 
-The offline demo runs end to end with a live llama.cpp model, and falls back to a scripted model when llama.cpp is not running. 162 tests pass.
+The offline demo runs end to end with a live llama.cpp model, and falls back to a scripted model when llama.cpp is not running. 162 tests pass without a database. Five more Postgres integration tests run against a real database with `just test-db`.
 
 - `seedha-core` has 154 passing tests across routing, menu parsing, the turn classifier, the leg state machine, the human detector, the call belief, the plan, the guard, the fast path, the ask registry, the brief, outcome extraction, and consent.
 - The core agent is pure. It owns the belief and returns a decision, a question, or done. The async model call stays in the worker.
@@ -85,6 +85,26 @@ Once llama.cpp and the GGUF are on disk, the demo needs no network. There is no 
 
 To prove it, disconnect the network and run the demo again. The page, the call, the model, and the audio all still work.
 
+## Database
+
+Postgres 16 is part of the full stack. The schema, the Airtel seed graph, and the store live in `migrations/` and `crates/seedha-adapters/src/store/`. The offline demo still keeps its events in memory.
+
+```powershell
+# one time: copy deploy/.env.example to deploy/.env and set POSTGRES_PASSWORD
+just db        # start Postgres 16 on localhost:5433
+just migrate   # apply migrations/0001 and 0002
+just test-db   # five Postgres integration tests
+```
+
+`just test-db` uses `TEST_DATABASE_URL`, then `DATABASE_URL`, then `postgres://seedha:seedha@localhost:5433/seedha`. Use `localhost`, not `127.0.0.1`; Podman's Windows port forward does not answer on the IPv4 loopback. For a direct run:
+
+```powershell
+$env:DATABASE_URL = "postgres://seedha:seedha@localhost:5433/seedha"
+cargo test -p seedha-adapters --test store_ranking -- --ignored
+```
+
+The database has seven tables plus `_sqlx_migrations`. The seed inserts Airtel and five broadband outage entry points across the front line, nodal, and appellate levels. Ranking reads the p50 wait from observations in the last 30 days where a human was reached, and falls back to `expected_wait_s` when there are none.
+
 ## What the demo shows
 
 1. A request for Airtel broadband, three days down.
@@ -112,7 +132,7 @@ To prove it, disconnect the network and run the demo again. The page, the call, 
 - Qwen3.5 4B or 9B, Q4_K_M
 - Podman Compose and a Containerfile
 - The browser's local speech synthesis
-- Postgres 16 is planned for the full stack, not used by the offline demo
+- Postgres 16 backs the persistence layer, including the schema, the Airtel seed, and the store. The offline demo still keeps its events in memory.
 
 ## Why it is structured this way
 
@@ -125,9 +145,12 @@ To prove it, disconnect the network and run the demo again. The page, the call, 
 ## Commands
 
 ```bash
-cargo test --workspace          # 47 tests
+cargo test --workspace          # 158 tests, 5 database tests ignored
 cargo run -p seedha-demo        # live demo on http://localhost:8080
 cargo run -p seedha-worker      # routing preview
+just db                         # Postgres 16 on localhost:5433
+just migrate                    # apply the schema and the Airtel seed
+just test-db                    # the five Postgres integration tests
 just llama                      # start llama-server with the 4B model
 just llama-9b                   # start llama-server with the 9B model
 podman compose -f deploy/podman-compose.yml up --build -d

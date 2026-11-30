@@ -18,6 +18,7 @@ The business is per-call routing, not a cut of a refund. Start with Airtel broad
 
 - `seedha-core` has 154 tests across routing, menu parsing, the turn classifier, the leg state machine, the human detector, the call belief, the plan, the guard, the fast path, the ask registry, the brief, outcome extraction, consent, and the navigation eval.
 - `seedha-demo` has 8 tests, serves a live view at `http://localhost:8080`, runs the whole Airtel call, and streams events over SSE.
+- Postgres has the seven-table schema, the Airtel seed with five broadband outage entry points, and a `PostgresStore` that ranks by the observed p50 wait. Five integration tests run with `just test-db`.
 - The demo was verified end to end on this PC with a live llama.cpp server and `Qwen3.5-4B-Q4_K_M`: 32 events, two strategist decisions (544 ms and 819 ms), a human, a verification, a bridge, and an outcome.
 - The model client speaks the OpenAI-compatible API at `/v1/chat/completions`, reads the loaded model from `/v1/models`, constrains the digit with a JSON schema, and falls back to the scripted model when llama.cpp is unreachable.
 - llama.cpp build `b12814` (Windows CUDA 12.4) is installed at `C:\Users\vikk\llama.cpp\b12814` and detects the 4080 with 15,061 MiB free.
@@ -31,7 +32,7 @@ The business is per-call routing, not a cut of a refund. Start with Airtel broad
 - The IVR is scripted text, not real audio. The browser speaks the prompts with local speech synthesis. Generated WAVs are planned.
 - The model's digit is used for the narrative, but the simulator branch is fixed by the script. If the model picks the wrong digit, the guard corrects it and the demo continues.
 - `seedha-api` and `seedha-worker` are still stubs. The offline demo lives in `seedha-demo`.
-- Postgres is not in the offline demo. Events are in memory.
+- The offline demo still does not use Postgres. Its events stay in memory. The supervisor and the persistence writer are Phase 3.
 - The full agent loop in `seedha-core` is not wired into `seedha-demo`. The demo calls the model directly and has its own scripted narrative.
 - The SSE endpoint replays history on every connection. A page refresh mid-demo can duplicate log lines. The visual state is still correct because `started` resets the UI.
 
@@ -58,6 +59,30 @@ Stop it with:
 ```powershell
 podman compose -f deploy/podman-compose.yml down
 ```
+
+## Database
+
+The persistence layer is Postgres 16. The compose file runs it with a `pgdata` volume, a `pg_isready` healthcheck, and host port 5433. Copy `deploy/.env.example` to `deploy/.env` and set `POSTGRES_PASSWORD` before `just up`.
+
+```powershell
+just db        # start only the postgres service
+just migrate   # apply migrations/0001_init.sql and 0002_seed_airtel.sql
+just test-db   # the five ignored store integration tests
+```
+
+`just test-db` sets `DATABASE_URL` from `TEST_DATABASE_URL`, then `DATABASE_URL`, then `postgres://seedha:seedha@localhost:5433/seedha`. Use `localhost`; Podman's Windows port forward does not answer on `127.0.0.1`. The tests use `#[sqlx::test]`, so each one gets an isolated database and the migrations run first. The default `cargo test --workspace` does not touch the database; it reports the five store tests as ignored.
+
+The seed inserts Airtel and five `broadband_outage` entry points:
+
+| Channel | Department | Level | Expected wait |
+|---|---|---|---|
+| `airtel:retention` | retention | front line | 180 s |
+| `airtel:bb-tech` | broadband technical | front line | 420 s |
+| `airtel:care` | general care | front line | 900 s |
+| `airtel:nodal-bb` | broadband nodal | nodal | 300 s |
+| `airtel:appellate-bb` | broadband appellate | appellate | 120 s |
+
+Ranking is the plan's query. It takes the p50 wait from observations in the last 30 days where a human was reached, falls back to `expected_wait_s`, filters by company, issue, level, active, and IST hour, then orders ascending and limits to five. The store returns the p50 in `EntryPoint.expected_wait_s`, so callers see the observed truth rather than the hand-entered prior.
 
 ## Windows PC setup with the 4080 Super
 
@@ -116,8 +141,8 @@ The browser speech synthesis is local on Windows. If a Hindi voice is not instal
 
 The agreed scope is the full architecture plan, delivered as stacked phase PRs, with the offline promise kept.
 
-1. **Phase 0 and 1.** Finish the core. Add the leg state machine, the turn classifier, the strategist prompt and schema in `seedha-core`, the ask-user channel, and the fast path. Wire the core into the demo.
-2. **Phase 2.** Add Postgres, the schema migrations, the Airtel seed data, and the Postgres store. Ranking uses observations when they exist.
+1. **Phase 0 and 1 are done.** The core has the leg state machine, the turn classifier, the strategist prompt and schema, the ask-user channel, the fast path, the navigation eval, and the consent gate.
+2. **Phase 2 is done.** Postgres has the schema migrations, the Airtel seed data, and the `PostgresStore`. Ranking uses observations when they exist and falls back to `expected_wait_s` when they do not.
 3. **Phase 3.** Add the telephony and speech traits, a scripted mock telephony adapter, the leg runner, the supervisor, the persistence writer, and the trace replay harness.
 4. **Phase 4.** Add the API routes and the SSE resume path. Extend the existing single-file HTML live view. Do not add a React app.
 5. **Phase 5 and 6, offline only.** Add the Twilio and Sarvam adapters behind the traits with recorded cassettes and contract tests. Do not place live calls. Add the consent gate, the conference bridge abstraction, outcome capture, and the brief generator against the mock.
@@ -168,12 +193,15 @@ seedha/
   context.md                      this file
   README.md                       quick start
   Cargo.toml                      workspace
-  justfile                        llama, test, fmt, clippy, compose
+  justfile                        llama, db, migrate, test, test-db, fmt, clippy, compose
+  migrations/
+    0001_init.sql                 seven tables and the indexes
+    0002_seed_airtel.sql          Airtel and five broadband outage entry points
   crates/
     seedha-core/                  domain, routing, menu, leg machine, agent (154 tests)
-    seedha-adapters/              telephony, speech, model, store traits
+    seedha-adapters/              telephony, speech, model, store traits, PostgresStore (5 DB tests)
     seedha-api/                   axum health stub
-    seedha-worker/                routing preview
+    seedha-worker/                routing preview and the migrate binary
     seedha-demo/                  the offline demo (8 tests)
       src/main.rs                 axum server, SSE, start and reset
       src/state.rs                in-memory event bus
@@ -182,9 +210,9 @@ seedha/
       src/script.rs               the Airtel call narrative
       src/ui.html                 the live view
   deploy/
-    podman-compose.yml            app service, native llama.cpp on the host
+    podman-compose.yml            app and Postgres, native llama.cpp on the host
     Containerfile                 multi-stage Rust build
-    .env.example                  LLAMA_BASE_URL and LLAMA_MODEL
+    .env.example                  llama.cpp, Postgres, and DATABASE_URL
   docs/
     plans/                        architecture and implementation plan
     design/                       navigation and agentic loop
