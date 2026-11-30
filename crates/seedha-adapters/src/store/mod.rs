@@ -30,6 +30,23 @@ pub trait Store: Send + Sync {
     async fn save_outcome(&self, request_id: Uuid, outcome: &Outcome) -> Result<(), StoreError>;
 
     async fn record_observation(&self, obs: &Observation) -> Result<(), StoreError>;
+
+    async fn get_request(&self, id: Uuid) -> Result<Option<Request>, StoreError>;
+
+    async fn list_legs(&self, request_id: Uuid) -> Result<Vec<CallLeg>, StoreError>;
+
+    async fn get_outcome(&self, request_id: Uuid) -> Result<Option<Outcome>, StoreError>;
+
+    async fn list_entry_points(&self, company: Option<&str>)
+        -> Result<Vec<EntryPoint>, StoreError>;
+
+    async fn update_entry_point(
+        &self,
+        id: Uuid,
+        update: &EntryPointUpdate,
+    ) -> Result<EntryPoint, StoreError>;
+
+    async fn set_request_status(&self, id: Uuid, status: &str) -> Result<(), StoreError>;
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -54,7 +71,7 @@ pub struct Request {
     pub created_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CallLeg {
     pub id: Uuid,
     pub request_id: Uuid,
@@ -74,6 +91,14 @@ pub struct NewCallEvent {
     pub payload: Value,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EntryPointUpdate {
+    pub department: String,
+    pub expected_wait_s: u32,
+    pub active: bool,
+    pub ask_template: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Observation {
     pub entry_point_id: Uuid,
@@ -88,4 +113,6 @@ pub struct Observation {
 pub enum StoreError {
     #[error("store error: {0}")]
     Message(String),
+    #[error("not found: {0}")]
+    NotFound(String),
 }

@@ -9,10 +9,13 @@ use seedha_core::{
     classify_turn, fast_path, parse_menu, AgentOutcome, CallAgent, Decision, EndReason, EntryPoint,
     EscalationLevel, Goal, LegAction, LegEvent, LegState, LegStateMachine, Menu, TurnKind,
 };
-use tokio::sync::broadcast;
+use serde_json::{json, Value};
+use tokio::sync::{broadcast, mpsc};
 use tokio::time;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
+
+use crate::writer::{CallEventKind, CallEventRecord};
 
 const DIAL_TIMEOUT: Duration = Duration::from_secs(30);
 // The measured 4B p95 is 814 ms and the 9B p95 is 1468 ms. 1500 ms leaves
@@ -72,17 +75,20 @@ impl LegOutcome {
 
 pub struct LegRunner {
     pub request_id: Uuid,
+    pub leg_id: Uuid,
     pub entry: EntryPoint,
     pub telephony: Arc<dyn Telephony>,
     pub speech: Arc<dyn Speech>,
     pub model: Arc<dyn ModelClient>,
     pub cancel: CancellationToken,
     pub user_leg: Option<LegHandle>,
+    pub events: Option<mpsc::UnboundedSender<CallEventRecord>>,
 }
 
 impl LegRunner {
     pub fn new(
         request_id: Uuid,
+        leg_id: Uuid,
         entry: EntryPoint,
         telephony: Arc<dyn Telephony>,
         speech: Arc<dyn Speech>,
@@ -91,12 +97,14 @@ impl LegRunner {
     ) -> Self {
         Self {
             request_id,
+            leg_id,
             entry,
             telephony,
             speech,
             model,
             cancel,
             user_leg: None,
+            events: None,
         }
     }
 
@@ -105,43 +113,64 @@ impl LegRunner {
         self
     }
 
+    pub fn with_events(mut self, events: mpsc::UnboundedSender<CallEventRecord>) -> Self {
+        self.events = Some(events);
+        self
+    }
+
     pub async fn run(self) -> LegOutcome {
         let LegRunner {
             request_id,
+            leg_id,
             entry,
             telephony,
             speech,
             model,
             cancel,
             user_leg,
+            events: event_sink,
         } = self;
 
-        let events = telephony.subscribe();
+        let telephony_events = telephony.subscribe();
         let entry_for_outcome = entry.clone();
+        let started = time::Instant::now();
 
         let dial = tokio::select! {
-            _ = cancel.cancelled() => return LegOutcome::Cancelled {
-                leg: None,
-                entry: entry_for_outcome,
-            },
+            _ = cancel.cancelled() => {
+                emit_ended(&event_sink, request_id, leg_id, "cancelled", 0, None);
+                return LegOutcome::Cancelled {
+                    leg: None,
+                    entry: entry_for_outcome,
+                };
+            }
             result = time::timeout(DIAL_TIMEOUT, telephony.dial(request_id, &entry)) => result,
         };
 
         let handle = match dial {
             Ok(Ok(handle)) => handle,
             Ok(Err(error)) => {
+                let message = error.to_string();
+                emit_ended(&event_sink, request_id, leg_id, "failed", 0, Some(&message));
                 return LegOutcome::Failed {
                     leg: None,
                     entry: entry_for_outcome,
-                    error: error.to_string(),
-                }
+                    error: message,
+                };
             }
             Err(_) => {
+                emit_ended(
+                    &event_sink,
+                    request_id,
+                    leg_id,
+                    "failed",
+                    0,
+                    Some("dial timed out"),
+                );
                 return LegOutcome::Failed {
                     leg: None,
                     entry: entry_for_outcome,
                     error: "dial timed out".into(),
-                }
+                };
             }
         };
 
@@ -155,7 +184,10 @@ impl LegRunner {
             desired_outcome: entry.ask_template.clone(),
         };
 
-        ActiveLeg {
+        let outcome = ActiveLeg {
+            request_id,
+            leg_id,
+            event_sink: event_sink.clone(),
             entry,
             telephony,
             speech,
@@ -165,17 +197,34 @@ impl LegRunner {
             handle,
             machine,
             agent: CallAgent::new(goal),
-            events,
+            events: telephony_events,
             last_menu_prompt: None,
             last_at_ms: 0,
-            started: time::Instant::now(),
+            started,
+            human_emitted: false,
         }
         .drive()
-        .await
+        .await;
+
+        if let Some((reason, elapsed_s, error)) = terminal_end(&outcome, started) {
+            emit_ended(
+                &event_sink,
+                request_id,
+                leg_id,
+                reason,
+                elapsed_s,
+                error.as_deref(),
+            );
+        }
+
+        outcome
     }
 }
 
 struct ActiveLeg {
+    request_id: Uuid,
+    leg_id: Uuid,
+    event_sink: Option<mpsc::UnboundedSender<CallEventRecord>>,
     entry: EntryPoint,
     telephony: Arc<dyn Telephony>,
     speech: Arc<dyn Speech>,
@@ -189,6 +238,7 @@ struct ActiveLeg {
     last_menu_prompt: Option<String>,
     last_at_ms: u64,
     started: time::Instant,
+    human_emitted: bool,
 }
 
 enum Wake {
@@ -198,6 +248,20 @@ enum Wake {
 }
 
 impl ActiveLeg {
+    fn emit(&self, kind: CallEventKind, payload: Value) {
+        let Some(sender) = &self.event_sink else {
+            return;
+        };
+
+        let _ = sender.send(CallEventRecord::new(
+            self.request_id,
+            self.leg_id,
+            Utc::now(),
+            kind,
+            payload,
+        ));
+    }
+
     async fn drive(mut self) -> LegOutcome {
         let mut ticker = time::interval_at(time::Instant::now() + TICK, TICK);
 
@@ -261,6 +325,10 @@ impl ActiveLeg {
         match event {
             TelephonyEvent::Answered { at, .. } => {
                 self.machine.on_event(LegEvent::Answered { at });
+                self.emit(
+                    CallEventKind::Answered,
+                    json!({ "at": at, "state": self.machine.state() }),
+                );
                 None
             }
             TelephonyEvent::Prompt { text, options, .. } => {
@@ -268,6 +336,14 @@ impl ActiveLeg {
                     text: text.clone(),
                     options: options.clone(),
                 });
+                self.emit(
+                    CallEventKind::Prompt,
+                    json!({
+                        "text": &text,
+                        "options": &options,
+                        "state": self.machine.state(),
+                    }),
+                );
                 if let Some(outcome) = self.execute_actions(actions).await {
                     return Some(outcome);
                 }
@@ -281,6 +357,10 @@ impl ActiveLeg {
             }
             TelephonyEvent::HoldStarted { .. } => {
                 self.machine.on_event(LegEvent::HoldStarted);
+                self.emit(
+                    CallEventKind::Hold,
+                    json!({ "state": self.machine.state() }),
+                );
                 None
             }
             TelephonyEvent::Media { chunk, .. } => self.on_media(chunk).await,
@@ -314,6 +394,19 @@ impl ActiveLeg {
         }
 
         if self.human_reached() {
+            if !self.human_emitted {
+                self.human_emitted = true;
+                self.emit(
+                    CallEventKind::HumanDetected,
+                    json!({
+                        "transcript": &transcript.text,
+                        "target_department": &self.entry.department,
+                        "elapsed_s": self.elapsed_s(),
+                        "state": self.machine.state(),
+                    }),
+                );
+            }
+
             return Some(self.human_outcome());
         }
 
@@ -396,6 +489,10 @@ impl ActiveLeg {
     ) -> Option<LegOutcome> {
         match outcome {
             AgentOutcome::Act(decision) => {
+                self.emit(
+                    CallEventKind::Decision,
+                    json!({ "decision": &decision, "state": self.machine.state() }),
+                );
                 let actions = self.machine.on_event(LegEvent::Decision { decision });
                 if let Some(outcome) = self.execute_actions(actions).await {
                     return Some(outcome);
@@ -408,12 +505,15 @@ impl ActiveLeg {
                 None
             }
             AgentOutcome::Ask(question) => {
-                let actions = self.machine.on_event(LegEvent::Decision {
-                    decision: Decision::AskUser {
-                        field: question.field,
-                        prompt: question.prompt,
-                    },
-                });
+                let decision = Decision::AskUser {
+                    field: question.field,
+                    prompt: question.prompt,
+                };
+                self.emit(
+                    CallEventKind::Decision,
+                    json!({ "decision": &decision, "state": self.machine.state() }),
+                );
+                let actions = self.machine.on_event(LegEvent::Decision { decision });
                 self.execute_actions(actions).await
             }
             AgentOutcome::Done => {
@@ -445,6 +545,11 @@ impl ActiveLeg {
     }
 
     async fn execute(&mut self, action: LegAction) -> Option<LegOutcome> {
+        self.emit(
+            CallEventKind::Action,
+            action_payload(&action, self.machine.state()),
+        );
+
         match action {
             LegAction::Press(digit) => {
                 if let Err(error) = self.press(digit).await {
@@ -599,4 +704,97 @@ fn level_name(level: EscalationLevel) -> &'static str {
         EscalationLevel::Nodal => "nodal",
         EscalationLevel::Appellate => "appellate",
     }
+}
+
+fn end_reason_name(reason: EndReason) -> &'static str {
+    match reason {
+        EndReason::Completed => "completed",
+        EndReason::BudgetExhausted => "budget_exhausted",
+        EndReason::Voicemail => "voicemail",
+        EndReason::NoHuman => "no_human",
+        EndReason::Dropped => "dropped",
+        EndReason::Cancelled => "cancelled",
+        EndReason::Abandoned => "abandoned",
+    }
+}
+
+fn action_payload(action: &LegAction, state: LegState) -> Value {
+    match action {
+        LegAction::Press(digit) => {
+            json!({ "action": "press", "digit": digit.to_string(), "state": state })
+        }
+        LegAction::PressSequence { digits, gap_ms } => json!({
+            "action": "press_sequence",
+            "digits": digits,
+            "gap_ms": gap_ms,
+            "state": state,
+        }),
+        LegAction::Speak(text) => json!({ "action": "speak", "text": text, "state": state }),
+        LegAction::Wait(seconds) => {
+            json!({ "action": "wait", "seconds": seconds, "state": state })
+        }
+        LegAction::RequestTransfer { department } => json!({
+            "action": "request_transfer",
+            "department": department,
+            "state": state,
+        }),
+        LegAction::Escalate(level) => json!({
+            "action": "escalate",
+            "level": level_name(*level),
+            "state": state,
+        }),
+        LegAction::Bridge => json!({ "action": "bridge", "state": state }),
+        LegAction::End(reason) => json!({
+            "action": "end",
+            "reason": end_reason_name(*reason),
+            "state": state,
+        }),
+    }
+}
+
+fn terminal_end(
+    outcome: &LegOutcome,
+    started: time::Instant,
+) -> Option<(&'static str, u32, Option<String>)> {
+    let wall_elapsed = u32::try_from(started.elapsed().as_secs()).unwrap_or(u32::MAX);
+
+    match outcome {
+        LegOutcome::Human { .. } | LegOutcome::Bridged { .. } => None,
+        LegOutcome::Escalated { elapsed_s, .. } => Some(("escalated", *elapsed_s, None)),
+        LegOutcome::Ended {
+            reason, elapsed_s, ..
+        } => Some((end_reason_name(*reason), *elapsed_s, None)),
+        LegOutcome::Cancelled { .. } => Some(("cancelled", wall_elapsed, None)),
+        LegOutcome::Failed { error, .. } => Some(("failed", wall_elapsed, Some(error.clone()))),
+    }
+}
+
+fn emit_ended(
+    events: &Option<mpsc::UnboundedSender<CallEventRecord>>,
+    request_id: Uuid,
+    leg_id: Uuid,
+    reason: &str,
+    elapsed_s: u32,
+    error: Option<&str>,
+) {
+    let Some(sender) = events else {
+        return;
+    };
+
+    let mut payload = json!({
+        "reason": reason,
+        "elapsed_s": elapsed_s,
+        "state": LegState::Ended,
+    });
+    if let Some(error) = error {
+        payload["error"] = json!(error);
+    }
+
+    let _ = sender.send(CallEventRecord::new(
+        request_id,
+        leg_id,
+        Utc::now(),
+        CallEventKind::Ended,
+        payload,
+    ));
 }

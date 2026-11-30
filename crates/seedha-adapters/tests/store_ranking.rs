@@ -1,6 +1,7 @@
 use chrono::{DateTime, NaiveDate, TimeZone, Utc};
 use seedha_adapters::store::{
-    CallLeg, NewCallEvent, NewRequest, Observation, PostgresStore, Store,
+    CallLeg, EntryPointUpdate, NewCallEvent, NewRequest, Observation, PostgresStore, Store,
+    StoreError,
 };
 use seedha_core::{EscalationLevel, IssueKind, LegState, Outcome};
 use serde_json::json;
@@ -319,6 +320,139 @@ type StoredOutcome = (
     Option<String>,
     Option<DateTime<Utc>>,
 );
+
+#[sqlx::test(migrations = "../../migrations")]
+#[ignore = "requires a Postgres database"]
+async fn api_read_methods_round_trip(pool: PgPool) {
+    let store = store(pool.clone());
+    let created = store
+        .create_request(new_request())
+        .await
+        .expect("create request");
+
+    store
+        .set_request_status(created.id, "running")
+        .await
+        .expect("set status");
+
+    let loaded = store
+        .get_request(created.id)
+        .await
+        .expect("get request")
+        .expect("the request exists");
+    assert_eq!(loaded.id, created.id);
+    assert_eq!(loaded.status, "running");
+    assert_eq!(
+        store
+            .get_request(Uuid::new_v4())
+            .await
+            .expect("get missing request"),
+        None
+    );
+
+    let plan = store
+        .plan(
+            "Airtel",
+            IssueKind::BroadbandOutage,
+            EscalationLevel::FrontLine,
+            10,
+        )
+        .await
+        .expect("plan");
+    let entry = plan.first().expect("a front line entry").clone();
+
+    let leg = CallLeg {
+        id: Uuid::new_v4(),
+        request_id: created.id,
+        entry_point_id: entry.id,
+        state: LegState::Listening,
+        started_at: at(10, 0),
+        human_at: Some(at(10, 6)),
+        ended_at: None,
+        end_reason: None,
+    };
+    store.create_leg(&leg).await.expect("create leg");
+
+    let legs = store.list_legs(created.id).await.expect("list legs");
+    assert_eq!(legs, vec![leg]);
+
+    store
+        .save_outcome(
+            created.id,
+            &Outcome {
+                complaint_id: Some("AIRTEL-4821".into()),
+                promised_at: Some(date(5)),
+                resolution: Some("credit note".into()),
+                follow_up_at: Some(date(7)),
+            },
+        )
+        .await
+        .expect("save outcome");
+
+    let outcome = store
+        .get_outcome(created.id)
+        .await
+        .expect("get outcome")
+        .expect("the outcome exists");
+    assert_eq!(outcome.complaint_id.as_deref(), Some("AIRTEL-4821"));
+    assert_eq!(outcome.promised_at, Some(date(5)));
+    assert_eq!(outcome.follow_up_at, Some(date(7)));
+    assert_eq!(
+        store
+            .get_outcome(Uuid::new_v4())
+            .await
+            .expect("get missing outcome"),
+        None
+    );
+
+    assert_eq!(
+        store
+            .list_entry_points(Some("Airtel"))
+            .await
+            .expect("list airtel")
+            .len(),
+        5
+    );
+    assert!(store
+        .list_entry_points(Some("Unknown"))
+        .await
+        .expect("list unknown")
+        .is_empty());
+
+    let update = EntryPointUpdate {
+        department: "broadband escalations".into(),
+        expected_wait_s: 15,
+        active: true,
+        ask_template: "a written resolution date".into(),
+    };
+    let updated = store
+        .update_entry_point(entry.id, &update)
+        .await
+        .expect("update entry point");
+    assert_eq!(updated.id, entry.id);
+    assert_eq!(updated.department, "broadband escalations");
+    assert_eq!(updated.expected_wait_s, 15);
+    assert_eq!(updated.ask_template, "a written resolution date");
+
+    let listed = store
+        .list_entry_points(Some("Airtel"))
+        .await
+        .expect("list airtel again");
+    assert_eq!(listed[0].id, entry.id);
+    assert_eq!(listed[0].expected_wait_s, 15);
+
+    let missing = store
+        .update_entry_point(Uuid::new_v4(), &update)
+        .await
+        .expect_err("unknown entry point");
+    assert!(matches!(missing, StoreError::NotFound(_)));
+
+    let missing = store
+        .set_request_status(Uuid::new_v4(), "ended")
+        .await
+        .expect_err("unknown request");
+    assert!(matches!(missing, StoreError::NotFound(_)));
+}
 
 #[sqlx::test(migrations = "../../migrations")]
 #[ignore = "requires a Postgres database"]

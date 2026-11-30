@@ -7,8 +7,18 @@ use seedha_worker::writer::{
 use serde_json::json;
 use uuid::Uuid;
 
+fn request_id() -> Uuid {
+    Uuid::from_u128(7)
+}
+
 fn record(kind: CallEventKind, index: usize) -> CallEventRecord {
-    CallEventRecord::new(Uuid::nil(), Utc::now(), kind, json!({ "index": index }))
+    CallEventRecord::new(
+        request_id(),
+        Uuid::nil(),
+        Utc::now(),
+        kind,
+        json!({ "index": index }),
+    )
 }
 
 #[tokio::test]
@@ -31,6 +41,7 @@ async fn one_hundred_events_become_one_hundred_records() {
     assert_eq!(dropped_audio, 0);
     assert_eq!(sink.records()[0].payload, json!({ "index": 0 }));
     assert_eq!(sink.records()[99].payload, json!({ "index": 99 }));
+    assert_eq!(sink.records()[0].request_id, request_id());
 }
 
 #[tokio::test]

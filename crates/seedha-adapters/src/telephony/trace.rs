@@ -151,6 +151,35 @@ impl Trace {
         self.legs.get(leg).map(Vec::as_slice).unwrap_or_default()
     }
 
+    /// Renames the legs in sorted order. Extra names are ignored; legs without
+    /// a new name keep their old label.
+    pub fn rename_legs(&self, names: &[&str]) -> Trace {
+        let mut legs = BTreeMap::new();
+
+        for (index, (old, lines)) in self.legs.iter().enumerate() {
+            let new = names
+                .get(index)
+                .copied()
+                .unwrap_or(old.as_str())
+                .to_string();
+            let lines = lines
+                .iter()
+                .map(|line| TraceLine {
+                    leg: new.clone(),
+                    at_ms: line.at_ms,
+                    event: line.event.clone(),
+                })
+                .collect();
+
+            legs.insert(new, lines);
+        }
+
+        Trace {
+            name: self.name.clone(),
+            legs,
+        }
+    }
+
     pub fn department(&self, leg: &str) -> Option<&str> {
         self.lines(leg)
             .iter()
@@ -382,6 +411,18 @@ mod tests {
             TelephonyEvent::Media { chunk, .. } if chunk.at_ms == 89500 && chunk.music == 0.0
         ));
         assert!(matches!(events[4].1, TelephonyEvent::Ended { .. }));
+    }
+
+    #[test]
+    fn rename_legs_preserves_the_timing_and_the_events() {
+        let trace = Trace::parse("fixture", JSONL).expect("valid trace");
+        let renamed = trace.rename_legs(&["airtel:bb-tech"]);
+
+        assert_eq!(renamed.leg_names(), vec!["airtel:bb-tech"]);
+        let line = &renamed.lines("airtel:bb-tech")[1];
+        assert_eq!(line.leg, "airtel:bb-tech");
+        assert_eq!(line.at_ms, 1200);
+        assert_eq!(line.event, trace.lines("b")[1].event);
     }
 
     #[test]
