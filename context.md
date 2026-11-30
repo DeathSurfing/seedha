@@ -1,6 +1,6 @@
 # Handover context
 
-Last updated: 27 November 2026, from the Mac.
+Last updated: 27 November 2026, from the Windows PC with the RTX 4080 Super.
 
 This is the first file to read on the Windows PC. It covers what exists, what does not, how to run the offline demo, and what to build next.
 
@@ -17,194 +17,146 @@ The business is per-call routing, not a cut of a refund. Start with Airtel broad
 ### Works
 
 - `seedha-core` has 39 tests across routing, menu parsing, the human detector, the call belief, the plan, and the action guard.
-- `seedha-demo` serves a live view at `http://localhost:8080`, runs the whole Airtel call, and streams events over SSE.
-- The demo runs end to end with the scripted model. Verified on the Mac: 32 events, two strategist decisions, a human, a verification, a bridge, and an outcome.
-- The Ollama adapter is written and compiles. It calls `/api/chat` with `format: "json"`, validates the digit against the menu, and falls back to the scripted model if Ollama is unreachable.
-- The `Containerfile` and `podman-compose.yml` are written and the YAML validates.
+- `seedha-demo` has 8 tests, serves a live view at `http://localhost:8080`, runs the whole Airtel call, and streams events over SSE.
+- The demo was verified end to end on this PC with a live llama.cpp server and `Qwen3.5-4B-Q4_K_M`: 32 events, two strategist decisions (544 ms and 819 ms), a human, a verification, a bridge, and an outcome.
+- The model client speaks the OpenAI-compatible API at `/v1/chat/completions`, reads the loaded model from `/v1/models`, constrains the digit with a JSON schema, and falls back to the scripted model when llama.cpp is unreachable.
+- llama.cpp build `b12814` (Windows CUDA 12.4) is installed at `C:\Users\vikk\llama.cpp\b12814` and detects the 4080 with 15,061 MiB free.
+- The compose file and the `Containerfile` exist and the YAML validates. The compose file no longer has an Ollama service.
 - The entire workspace compiles with `cargo check --workspace`.
 
 ### Not done yet
 
-- The compose stack has not been run on a real machine. Podman and Docker are not installed on the Mac. The first `podman compose up` on the PC is the real test.
-- The Ollama path has not been tested against a live Ollama. Only the scripted path has run.
-- The IVR is scripted text, not real audio. The browser speaks the prompts with local speech synthesis.
+- The compose stack has not been run on this PC. The Podman machine is stopped and has only 2 GB of RAM. Run `podman machine set --memory 8192` before the first `podman compose up`.
+- The demo has not been run inside the container against the native llama.cpp server. That is the first container test.
+- The IVR is scripted text, not real audio. The browser speaks the prompts with local speech synthesis. Generated WAVs are planned.
 - The model's digit is used for the narrative, but the simulator branch is fixed by the script. If the model picks the wrong digit, the guard corrects it and the demo continues.
 - `seedha-api` and `seedha-worker` are still stubs. The offline demo lives in `seedha-demo`.
 - Postgres is not in the offline demo. Events are in memory.
-- The full agent loop in `seedha-core` is not wired into `seedha-demo`. The demo has its own scripted narrative that calls the model directly.
+- The full agent loop in `seedha-core` is not wired into `seedha-demo`. The demo calls the model directly and has its own scripted narrative.
 - The SSE endpoint replays history on every connection. A page refresh mid-demo can duplicate log lines. The visual state is still correct because `started` resets the UI.
 
 ## The one command
 
-```bash
+The app is one command. The model is a separate, one-time process.
+
+```powershell
+# terminal 1, once per boot
+just llama
+
+# terminal 2
+podman machine set --memory 8192   # one time
+podman machine start
 podman compose -f deploy/podman-compose.yml up --build -d
 ```
 
 Open `http://localhost:8080` and press **Start demo**.
 
-If Ollama is not running, the app prints `ollama not reachable ... using the scripted model` and the UI badge shows `scripted`. The demo still runs.
+If llama.cpp is not running, the app prints `llama.cpp not reachable ... using the scripted model` and the UI badge shows `scripted`. The demo still runs.
 
 Stop it with:
 
-```bash
+```powershell
 podman compose -f deploy/podman-compose.yml down
 ```
 
 ## Windows PC setup with the 4080 Super
 
-The reliable path is native Ollama on Windows, not Ollama inside Podman.
-
-Podman on Windows runs inside a WSL2 VM. Passing an NVIDIA GPU into a container needs the Windows driver, the CUDA WSL driver, and the NVIDIA Container Toolkit inside the Podman machine. That is a one-time setup and it is easy to get wrong. Native Ollama uses the 4080 directly, and the container reaches it over the host alias.
+The reliable path is native llama.cpp on Windows. Podman on Windows runs inside a WSL2 VM. Passing an NVIDIA GPU into a container needs the Windows driver, the CUDA WSL driver, and the NVIDIA Container Toolkit inside the Podman machine. Native llama.cpp uses the 4080 directly, and the container reaches it over the host alias.
 
 ### One-time
 
-1. Install Ollama for Windows from <https://ollama.com>.
-2. In PowerShell, make Ollama listen on the Podman host alias and keep the model loaded:
+1. Download the Windows CUDA build of llama.cpp from <https://github.com/ggml-org/llama.cpp/releases>. This machine uses `llama-b12814-bin-win-cuda-12.4-x64.zip` plus `cudart-llama-bin-win-cuda-12.4-x64.zip`, unpacked to `C:\Users\vikk\llama.cpp\b12814`.
+2. Confirm the GPU is visible:
    ```powershell
-   setx OLLAMA_HOST "0.0.0.0:11434"
-   setx OLLAMA_KEEP_ALIVE "24h"
+   C:\Users\vikk\llama.cpp\b12814\llama-server.exe --list-devices
    ```
-   Restart the Ollama app after setting these.
-3. Pull the model:
+3. Download the model:
    ```powershell
-   ollama pull qwen2.5:14b-instruct-q4_K_M
+   C:\Users\vikk\llama.cpp\b12814\llama-server.exe --hf-repo unsloth/Qwen3.5-4B-GGUF --hf-file Qwen3.5-4B-Q4_K_M.gguf
    ```
-4. Confirm the model is loaded and the API answers:
+   Or place `Qwen3.5-4B-Q4_K_M.gguf` in `C:\Users\vikk\models`.
+4. Start the server:
    ```powershell
-   curl http://localhost:11434/api/tags
+   just llama
    ```
-5. Start the demo:
+5. Confirm the API answers:
    ```powershell
-   podman compose -f deploy/podman-compose.yml up --build -d
+   curl http://localhost:11434/v1/models
    ```
-6. Open `http://localhost:8080`. The badge should show `qwen2.5:14b-instruct-q4_K_M`.
+6. Start the app, open `http://localhost:8080`. The badge should show `qwen3.5-4b`.
 
 ### Why this model
 
-`qwen2.5:14b-instruct-q4_K_M` is about 9 GB. It leaves room on a 16 GB card for a 4K context and the KV cache. It is good at structured JSON and code-mixed Hindi-English.
+`Qwen3.5-4B-Q4_K_M` is 2.7 GB. It leaves room on a 16 GB card for 8K context and the compute buffers, and it answered the demo's two strategist turns in 544 ms and 819 ms. `Qwen3.5-9B-Q4_K_M` is 5.7 GB and answered in 1046 ms and 1468 ms. Use the 9B only if the Hinglish fixture set shows a quality gap. `just llama-9b` starts it.
 
-If you want a little more quality, use `qwen2.5:14b-instruct-q5_K_M`. Do not use a 32B model at Q4 on 16 GB. It will spill to CPU or run out of memory in the middle of the demo.
+Do not use a 26B to 35B MoE at Q4 on this card. The weights alone are 16 GB to 22 GB and the model spills to CPU. The same applies to a 24B dense model.
 
-If the model badge shows `scripted`, the container cannot reach Ollama. Check these in order:
+If the model badge shows `scripted`, the app cannot reach llama.cpp. Check these in order:
 
-1. `OLLAMA_HOST` is `0.0.0.0:11434`, not `127.0.0.1:11434`.
-2. Ollama was restarted after the environment change.
-3. `curl http://localhost:11434/api/tags` works on Windows.
-4. `curl http://host.containers.internal:11434/api/tags` works from inside the app container.
-5. If the host alias fails, set `OLLAMA_BASE_URL` to the Windows LAN IP, for example `http://192.168.1.20:11434`, and allow port 11434 through the Windows firewall.
-
-### If you want everything inside compose
-
-The compose has an `ollama` service under the `gpu` and `cpu` profiles. The `devices` line is commented because it only works after the CDI setup.
-
-```bash
-OLLAMA_BASE_URL=http://ollama:11434 podman compose --profile gpu up --build -d
-```
-
-The model still has to be pulled inside that container:
-
-```bash
-podman exec -it seedha_ollama_1 ollama pull qwen2.5:14b-instruct-q4_K_M
-```
+1. `llama-server` is running on port 11434.
+2. `curl http://localhost:11434/v1/models` works on Windows.
+3. `curl http://host.containers.internal:11434/v1/models` works from inside the app container.
+4. If the host alias fails, set `LLAMA_BASE_URL` to the Windows LAN IP, for example `http://192.168.1.20:11434`, and allow port 11434 through the Windows firewall.
 
 ## Offline checklist
 
 The demo must run with the network disconnected.
 
-- [ ] Images are present locally: `podman images`.
-- [ ] The model is present: `ollama list`.
-- [ ] The model stays loaded: `OLLAMA_KEEP_ALIVE=24h`.
+- [ ] The llama.cpp binaries are present locally.
+- [ ] The GGUF is present locally: `C:\Users\vikk\models\Qwen3.5-4B-Q4_K_M.gguf`.
+- [ ] The server stays up: `just llama`.
 - [ ] The page loads from `localhost`, no CDN.
 - [ ] Speech synthesis uses installed Windows voices.
 - [ ] The demo completes with the network cable pulled.
-- [ ] The fallback scripted model works if Ollama is stopped.
+- [ ] The fallback scripted model works if llama.cpp is stopped.
 
 The browser speech synthesis is local on Windows. If a Hindi voice is not installed, the prompts still play in English. The demo does not need the Hindi voice to be complete.
 
-## What to build next, in order
+## What to build next
 
-### 1. Verify the PC path
+The agreed scope is the full architecture plan, delivered as stacked phase PRs, with the offline promise kept.
 
-Run the one command. Confirm the health endpoint, the page, and the model badge. Do not change code until this works.
+1. **Phase 0 and 1.** Finish the core. Add the leg state machine, the turn classifier, the strategist prompt and schema in `seedha-core`, the ask-user channel, and the fast path. Wire the core into the demo.
+2. **Phase 2.** Add Postgres, the schema migrations, the Airtel seed data, and the Postgres store. Ranking uses observations when they exist.
+3. **Phase 3.** Add the telephony and speech traits, a scripted mock telephony adapter, the leg runner, the supervisor, the persistence writer, and the trace replay harness.
+4. **Phase 4.** Add the API routes and the SSE resume path. Extend the existing single-file HTML live view. Do not add a React app.
+5. **Phase 5 and 6, offline only.** Add the Twilio and Sarvam adapters behind the traits with recorded cassettes and contract tests. Do not place live calls. Add the consent gate, the conference bridge abstraction, outcome capture, and the brief generator against the mock.
+6. **Phase 7.** Add the metrics, the eval report, and the rate limits.
+7. **Phase 8, local only.** Add the Caddy container if it is useful locally. Do not deploy to a public domain. Generate local IVR WAVs and record the fallback video.
 
-```powershell
-podman compose -f deploy/podman-compose.yml up --build -d
-curl http://localhost:8080/api/health
-```
-
-If the build is slow, the first build compiles the Rust workspace inside the container. Later builds use the cargo-chef layer cache.
-
-### 2. Make the model drive the simulator
-
-Today the model's digit is displayed, but the script chooses the next prompt. Change `crates/seedha-demo/src/script.rs` so the returned digit selects the next node in a small `SimNode` graph. That turns the demo from a narrated script into a real loop.
-
-Files:
-- `crates/seedha-demo/src/script.rs`
-- `crates/seedha-demo/src/state.rs`
-
-### 3. Add real audio
-
-The biggest gap between the demo and the product is that the IVR is text. Add a folder of WAV files for the Airtel prompts, the hold music, and the human greeting. Play them through the browser with the Web Audio API, and show the transcript underneath. This makes the demo feel like a phone call.
-
-Files:
-- `crates/seedha-demo/src/ui.html`
-- `assets/audio/` (new)
-
-### 4. Add Postgres and the event log
-
-The demo currently keeps events in memory. Add Postgres and write every event to a table so the trace survives a restart and the eval harness can replay it.
-
-Files:
-- `crates/seedha-demo/src/state.rs`
-- `migrations/` (new)
-- `deploy/podman-compose.yml`
-
-### 5. Wire the core agent loop
-
-`seedha-core` has the belief, the plan, the guard, and the human detector. The demo bypasses most of it. Wire the core into the demo so the panel is driven by `CallBelief` and the guard, not by a scripted `Assessment` string.
-
-Files:
-- `crates/seedha-demo/src/script.rs`
-- `crates/seedha-core/src/agent/`
-
-### 6. Add the eval harness
-
-Record ten runs of the demo. Replay them through the core. Report action accuracy, guard rejections, time to human, and cost per call. This is the number that tells you whether the model is actually better than the fast path.
-
-Files:
-- `crates/seedha-demo/src/bin/eval.rs` (new)
-- `tests/traces/` (new)
-
-### 7. Only then, real telephony
-
-Twilio or Exotel behind the `Telephony` trait. Spike outbound DTMF before building the adapter. The full design is in `docs/design/navigation.md`.
+Do not add GitHub Actions. The repo is private, the user chose local gates, and `just test`, `just clippy`, and `just fmt` are the checks.
 
 ## Key decisions and why
 
+**llama.cpp, not Ollama.** Ollama was not installed and adds a model lifecycle the demo does not need. llama.cpp exposes the same GGUF weights through an OpenAI-compatible server and lets us constrain output with a JSON schema. See `docs/adr/0004-local-llama-cpp.md`.
+
+**The 4B model is the default.** It is faster and, on the 10-menu fixture set, no worse than the 9B. The 9B is a one-flag swap for hard menus.
+
 **One binary for the demo.** `seedha-demo` runs the API, the state, and the scripted call in one process. Fewer moving parts, one container, easier offline. The production split into API and worker is still in the plan.
 
-**The model is constrained by the parser.** The menu parser returns a closed set of digits. The model chooses among them. The guard rejects anything outside the set. This prevents the worst failure, a press into a random department.
+**The model is constrained twice.** The menu parser returns a closed set of digits. The JSON schema puts that set in an `enum`, so the sampler cannot emit anything else. The guard rejects anything outside the set again. This prevents the worst failure, a press into a random department.
 
-**The scripted model is a first-class fallback.** The demo must never fail because Ollama is not ready. The scripted model produces the same shape of decision, so the UI and the guard do not change.
+**The scripted model is a first-class fallback.** The demo must never fail because the model is not ready. The scripted model produces the same shape of decision, so the UI and the guard do not change.
 
-**Native Ollama on Windows.** GPU passthrough into Podman on Windows is possible but fragile. Native Ollama uses the 4080 directly and the container reaches it over the host alias. One command for the app, one-time setup for the model.
+**Native llama.cpp on Windows.** GPU passthrough into Podman on Windows is possible but fragile. Native llama.cpp uses the 4080 directly and the container reaches it over the host alias. One command for the app, one-time setup for the model.
 
-**No cloud.** No Twilio, no Sarvam, no hosted LLM. The offline promise is real, and it is also the best demo insurance. Venue wifi cannot break it.
+**No cloud.** No Twilio, no Sarvam, no hosted LLM. The offline promise is real, and it is also the best demo insurance. Venue wifi cannot break it. The real adapters are built behind traits with cassettes, not called live.
 
 ## Known risks
 
-- **Ollama reachability from the container.** This is the top risk. `host.containers.internal` may not resolve on the Podman Windows machine. The fallback is the Windows LAN IP and a firewall rule. Test this before touching the demo narrative.
+- **llama.cpp reachability from the container.** `host.containers.internal` may not resolve on the Podman Windows machine. The fallback is the Windows LAN IP and a firewall rule. Test this before touching the demo narrative.
+- **Podman machine memory.** The default machine has 2 GB. Postgres and a Rust build will struggle. Set it to 8 GB before the first compose run.
 - **First build time.** The Rust build inside Podman is slow. Use `--build` once, then reuse the image.
-- **Model latency.** A 14B at Q4 on a 4080 should answer a short structured prompt in 1 to 2 seconds. If it is slower, lower `num_ctx` or use a smaller model. The demo's `Thinking` event covers the wait.
-- **Model quality on Hinglish.** Qwen 2.5 is good at Hindi and English but the menus are English. If you add Hindi menus, test the digit choice on the fixture set.
+- **Model latency.** The 4B answers a short structured prompt in about 0.5 s to 0.8 s on this card. The 9B is about 1.0 s to 1.5 s. The demo's `Thinking` event covers the wait.
+- **Model quality on Hinglish.** Qwen3.5 is strong on Hindi and English. The eval fixture set is the real test. If it fails, switch to the 9B or Gemma 4 12B.
 - **Port conflicts.** 8080 and 11434 must be free.
 - **Browser speech synthesis.** It needs a user gesture. The Start button provides it.
 - **The scenario is scripted.** The demo is a showcase, not a general IVR navigator. Say that plainly if a judge asks.
 
 ## Open questions
 
-1. Is `host.containers.internal` stable on the Podman Windows machine, or should the compose use the LAN IP by default?
-2. Does the 4080 Super sustain the 14B model at Q4 with a 4K context, or should the default be Q5 with a 2K context?
+1. Does the 4B hold above 90% action accuracy on the full 50-menu fixture set, or does the 9B earn its extra latency?
+2. Does `host.containers.internal` resolve from the Podman container on this machine?
 3. Do we want a real Airtel call in the demo, or is the offline simulated call enough for the first round?
 4. Should the first real integration be Twilio or Exotel, given Indian termination rates?
 5. How much of the routing graph is public data and how much is observed?
@@ -216,38 +168,41 @@ seedha/
   context.md                      this file
   README.md                       quick start
   Cargo.toml                      workspace
+  justfile                        llama, test, fmt, clippy, compose
   crates/
     seedha-core/                  domain, routing, menu, belief, guard (39 tests)
     seedha-adapters/              telephony, speech, model, store traits
     seedha-api/                   axum health stub
     seedha-worker/                routing preview
-    seedha-demo/                  the offline demo (3 tests)
+    seedha-demo/                  the offline demo (8 tests)
       src/main.rs                 axum server, SSE, start and reset
       src/state.rs                in-memory event bus
       src/events.rs               the event schema
-      src/model.rs                Ollama client and scripted fallback
+      src/model.rs                llama.cpp client and scripted fallback
       src/script.rs               the Airtel call narrative
       src/ui.html                 the live view
   deploy/
-    podman-compose.yml            app plus optional Ollama
+    podman-compose.yml            app service, native llama.cpp on the host
     Containerfile                 multi-stage Rust build
-    .env.example
+    .env.example                  LLAMA_BASE_URL and LLAMA_MODEL
   docs/
     plans/                        architecture and implementation plan
     design/                       navigation and agentic loop
     demo/                         showcase script and mock
+    adr/                          local llama.cpp decision
 ```
 
 ## Git history
 
 ```text
-bc53a25 docs: add architecture and implementation plan
-a002b19 docs: add agentic navigation loop and model decision design
-d0cc2d4 feat: add tested core workspace and demo showcase
+eadcd9d feat: add offline demo with local model adapter and handover
 00f84c0 chore: switch compose to podman and containerfile
+d0cc2d4 feat: add tested core workspace and demo showcase
+a002b19 docs: add agentic navigation loop and model decision design
+bc53a25 docs: add architecture and implementation plan
 ```
 
-The offline demo commit follows this file.
+The llama.cpp switch follows this file.
 
 ## The demo script, in one paragraph
 
