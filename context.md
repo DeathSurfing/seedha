@@ -17,6 +17,7 @@ The business is per-call routing, not a cut of a refund. Start with Airtel broad
 ### Works
 
 - `seedha-core` has 154 tests across routing, menu parsing, the turn classifier, the leg state machine, the human detector, the call belief, the plan, the guard, the fast path, the ask registry, the brief, outcome extraction, consent, and the navigation eval.
+- `seedha-adapters` and `seedha-worker` have 17 tests across the mock telephony and speech contracts, the leg runner, the supervisor, the event writer, and the replay. The Airtel trace replays to 3 legs, 2 humans, first human at 90 s, one transfer, and zero wrong departments.
 - `seedha-demo` has 8 tests, serves a live view at `http://localhost:8080`, runs the whole Airtel call, and streams events over SSE.
 - Postgres has the seven-table schema, the Airtel seed with five broadband outage entry points, and a `PostgresStore` that ranks by the observed p50 wait. Five integration tests run with `just test-db`.
 - The demo was verified end to end on this PC with a live llama.cpp server and `Qwen3.5-4B-Q4_K_M`: 32 events, two strategist decisions (544 ms and 819 ms), a human, a verification, a bridge, and an outcome.
@@ -31,8 +32,8 @@ The business is per-call routing, not a cut of a refund. Start with Airtel broad
 - The demo has not been run inside the container against the native llama.cpp server. That is the first container test.
 - The IVR is scripted text, not real audio. The browser speaks the prompts with local speech synthesis. Generated WAVs are planned.
 - The model's digit is used for the narrative, but the simulator branch is fixed by the script. If the model picks the wrong digit, the guard corrects it and the demo continues.
-- `seedha-api` and `seedha-worker` are still stubs. The offline demo lives in `seedha-demo`.
-- The offline demo still does not use Postgres. Its events stay in memory. The supervisor and the persistence writer are Phase 3.
+- `seedha-api` is still a stub. `seedha-worker` has the leg runner, supervisor, writer, replay, and migrate binaries, but it is not wired into the demo yet.
+- The offline demo still does not use Postgres. Its events stay in memory. Phase 4 wires the worker and the store into the API and the live view.
 - The full agent loop in `seedha-core` is not wired into `seedha-demo`. The demo calls the model directly and has its own scripted narrative.
 - The SSE endpoint replays history on every connection. A page refresh mid-demo can duplicate log lines. The visual state is still correct because `started` resets the UI.
 
@@ -143,7 +144,7 @@ The agreed scope is the full architecture plan, delivered as stacked phase PRs, 
 
 1. **Phase 0 and 1 are done.** The core has the leg state machine, the turn classifier, the strategist prompt and schema, the ask-user channel, the fast path, the navigation eval, and the consent gate.
 2. **Phase 2 is done.** Postgres has the schema migrations, the Airtel seed data, and the `PostgresStore`. Ranking uses observations when they exist and falls back to `expected_wait_s` when they do not.
-3. **Phase 3.** Add the telephony and speech traits, a scripted mock telephony adapter, the leg runner, the supervisor, the persistence writer, and the trace replay harness.
+3. **Phase 3 is done.** The mock telephony and speech adapters, the leg runner, the supervisor, the event writer, and the replay harness are in `seedha-adapters` and `seedha-worker`.
 4. **Phase 4.** Add the API routes and the SSE resume path. Extend the existing single-file HTML live view. Do not add a React app.
 5. **Phase 5 and 6, offline only.** Add the Twilio and Sarvam adapters behind the traits with recorded cassettes and contract tests. Do not place live calls. Add the consent gate, the conference bridge abstraction, outcome capture, and the brief generator against the mock.
 6. **Phase 7.** Add the metrics, the eval report, and the rate limits.
@@ -199,9 +200,9 @@ seedha/
     0002_seed_airtel.sql          Airtel and five broadband outage entry points
   crates/
     seedha-core/                  domain, routing, menu, leg machine, agent (154 tests)
-    seedha-adapters/              telephony, speech, model, store traits, PostgresStore (5 DB tests)
+    seedha-adapters/              telephony, speech, model, store, mock adapters, PostgresStore (5 DB tests)
     seedha-api/                   axum health stub
-    seedha-worker/                routing preview and the migrate binary
+    seedha-worker/                leg runner, supervisor, writer, replay, migrate (17 adapter and worker tests)
     seedha-demo/                  the offline demo (8 tests)
       src/main.rs                 axum server, SSE, start and reset
       src/state.rs                in-memory event bus
