@@ -11,7 +11,7 @@ use seedha_adapters::store::{
 };
 use seedha_adapters::telephony::trace::Trace;
 use seedha_api::{router, ApiConfig, AppState};
-use seedha_core::{plan_for, EntryPoint, EscalationLevel, IssueKind, Outcome};
+use seedha_core::{plan_for, ConsentRecord, EntryPoint, EscalationLevel, IssueKind, Outcome};
 use serde_json::{json, Value};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -87,6 +87,7 @@ impl Store for FakeStore {
             issue_kind: req.issue_kind,
             account_ref: req.account_ref,
             ask: req.ask,
+            consent: req.consent,
             stage: EscalationLevel::FrontLine,
             status: "created".into(),
             created_at: Utc::now(),
@@ -429,6 +430,13 @@ async fn a_request_returns_a_plan_and_a_live_runtime() {
 
     let stored = store.request(id).expect("the request is stored");
     assert_eq!(stored.status, "running");
+    assert!(matches!(
+        stored.consent,
+        ConsentRecord::Granted {
+            recording: false,
+            ..
+        }
+    ));
 
     let (status, body) = call(&app, Method::GET, &format!("/api/requests/{id}"), None).await;
     assert_eq!(status, StatusCode::OK);

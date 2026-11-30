@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use seedha_core::{EntryPoint, EscalationLevel, IssueKind, LegState, Outcome};
+use seedha_core::{ConsentRecord, EntryPoint, EscalationLevel, IssueKind, LegState, Outcome};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
@@ -56,6 +56,7 @@ pub struct NewRequest {
     pub issue_kind: IssueKind,
     pub account_ref: Option<String>,
     pub ask: String,
+    pub consent: ConsentRecord,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -66,6 +67,7 @@ pub struct Request {
     pub issue_kind: IssueKind,
     pub account_ref: Option<String>,
     pub ask: String,
+    pub consent: ConsentRecord,
     pub stage: EscalationLevel,
     pub status: String,
     pub created_at: DateTime<Utc>,

@@ -3,6 +3,7 @@ use async_trait::async_trait;
 use crate::telephony::{AudioChunk, AudioClip};
 
 pub mod mock;
+pub mod sarvam;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Transcript {

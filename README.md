@@ -6,10 +6,10 @@ The promise is not that the queue disappears. It is that you never sit in it, an
 
 ## Status
 
-The offline demo runs end to end with a live llama.cpp model, and falls back to a scripted model when llama.cpp is not running. 194 tests pass without a database. Six more Postgres integration tests run against a real database with `just test-db`.
+The offline demo runs end to end with a live llama.cpp model, and falls back to a scripted model when llama.cpp is not running. 210 tests pass without a database. Seven more Postgres integration tests run against a real database with `just test-db`.
 
 - `seedha-core` has 154 passing tests across routing, menu parsing, the turn classifier, the leg state machine, the human detector, the call belief, the plan, the guard, the fast path, the ask registry, the brief, outcome extraction, and consent.
-- `seedha-adapters` and `seedha-worker` have 20 passing tests across the telephony and speech contracts, the leg runner, the supervisor, the event writer, and the trace replay. The replay reports 3 legs, 2 humans, first human at 90 s, one transfer, and zero wrong departments.
+- `seedha-adapters` and `seedha-worker` have 36 passing tests across the telephony and speech contracts, the Twilio and Sarvam adapters, the leg runner, the supervisor, the event writer, and the trace replay. The replay reports 3 legs, 2 humans, first human at 90 s, one transfer, and zero wrong departments.
 - `seedha-api` has 12 passing tests. Nine are route integration tests: consent gating, request creation, the live request view, SSE resume, cancel, and graph list and update.
 - The live view is one offline HTML page served by the API. It has the request form with consent, the plan, three leg cards fed by SSE, the human panel with verification pending, the event log, and the graph admin.
 - The core agent is pure. It owns the belief and returns a decision, a question, or done. The async model call stays in the worker.
@@ -95,8 +95,8 @@ Postgres 16 is part of the full stack. The schema, the Airtel seed graph, and th
 ```powershell
 # one time: copy deploy/.env.example to deploy/.env and set POSTGRES_PASSWORD
 just db        # start Postgres 16 on localhost:5433
-just migrate   # apply migrations/0001 and 0002
-just test-db   # six Postgres integration tests
+just migrate   # apply migrations/0001, 0002, and 0003
+just test-db   # seven Postgres integration tests
 ```
 
 `just test-db` uses `TEST_DATABASE_URL`, then `DATABASE_URL`, then `postgres://seedha:seedha@localhost:5433/seedha`. Use `localhost`, not `127.0.0.1`; Podman's Windows port forward does not answer on the IPv4 loopback. For a direct run:
@@ -106,7 +106,9 @@ $env:DATABASE_URL = "postgres://seedha:seedha@localhost:5433/seedha"
 cargo test -p seedha-adapters --test store_ranking -- --ignored
 ```
 
-The database has seven tables plus `_sqlx_migrations`. The seed inserts Airtel and five broadband outage entry points across the front line, nodal, and appellate levels. Ranking reads the p50 wait from observations in the last 30 days where a human was reached, and falls back to `expected_wait_s` when there are none.
+The database has seven tables plus `_sqlx_migrations`. The seed inserts Airtel and five broadband outage entry points across the front line, nodal, and appellate levels. Ranking reads the p50 wait from observations in the last 30 days where a human was reached, and falls back to `expected_wait_s` when there are none. Migration 0003 stores the consent grant, the recording flag, and the grant time on the request.
+
+The Twilio and Sarvam adapters are behind transport traits with fakes and recorded cassettes. The tests never touch the network, and no live call or cloud transcription is placed. The Twilio adapter maps the opaque graph channel to an E.164 number through its config; a live run needs that map filled.
 
 ## Run the API
 
@@ -168,7 +170,7 @@ cargo run -p seedha-demo        # live demo on http://localhost:8080
 cargo run -p seedha-worker      # routing preview
 just db                         # Postgres 16 on localhost:5433
 just migrate                    # apply the schema and the Airtel seed
-just test-db                    # the five Postgres integration tests
+just test-db                    # the seven Postgres integration tests
 just llama                      # start llama-server with the 4B model
 just llama-9b                   # start llama-server with the 9B model
 podman compose -f deploy/podman-compose.yml up --build -d

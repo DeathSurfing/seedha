@@ -7,7 +7,7 @@ use axum::{
 };
 use chrono::{DateTime, FixedOffset, Timelike, Utc};
 use seedha_adapters::store::{NewRequest, Request};
-use seedha_core::{consent_gate, ConsentRecord, IssueKind, Outcome, RoutePlan};
+use seedha_core::{ConsentError, ConsentRecord, IssueKind, Outcome, RoutePlan};
 use seedha_worker::supervisor::LegSpec;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -65,8 +65,7 @@ pub async fn create(
         ));
     }
 
-    let consent = consent_record(body.consent);
-    consent_gate(consent.as_ref())?;
+    let consent = consent_record(body.consent)?;
 
     let account_ref = body
         .account_ref
@@ -81,6 +80,7 @@ pub async fn create(
             issue_kind: body.issue_kind,
             account_ref,
             ask: ask.to_string(),
+            consent,
         })
         .await?;
 
@@ -224,11 +224,11 @@ pub async fn cancel(
     }))
 }
 
-fn consent_record(consent: Option<bool>) -> Option<ConsentRecord> {
+fn consent_record(consent: Option<bool>) -> Result<ConsentRecord, ConsentError> {
     match consent {
-        Some(true) => Some(ConsentRecord::granted(Utc::now(), false)),
-        Some(false) => Some(ConsentRecord::declined(Utc::now())),
-        None => None,
+        Some(true) => Ok(ConsentRecord::granted(Utc::now(), false)),
+        Some(false) => Err(ConsentError::Declined),
+        None => Err(ConsentError::Missing),
     }
 }
 

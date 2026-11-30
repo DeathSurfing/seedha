@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use chrono::{DateTime, NaiveDate, Utc};
-use seedha_core::{EntryPoint, EscalationLevel, IssueKind, LegState, Outcome};
+use seedha_core::{ConsentRecord, EntryPoint, EscalationLevel, IssueKind, LegState, Outcome};
 use sqlx::migrate::Migrator;
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -65,11 +65,16 @@ impl From<sqlx::Error> for StoreError {
 #[async_trait]
 impl Store for PostgresStore {
     async fn create_request(&self, req: NewRequest) -> Result<Request, StoreError> {
+        let (consent_granted, consent_recording, consent_at) = consent_parts(&req.consent);
+
         let row = sqlx::query_as::<_, RequestRow>(
             r#"
-            insert into requests (user_phone, company, issue_kind, account_ref, ask)
-            values ($1, $2, $3, $4, $5)
-            returning id, user_phone, company, issue_kind, account_ref, ask, stage, status, created_at
+            insert into requests
+              (user_phone, company, issue_kind, account_ref, ask,
+               consent_granted, consent_recording, consent_at)
+            values ($1, $2, $3, $4, $5, $6, $7, $8)
+            returning id, user_phone, company, issue_kind, account_ref, ask, stage, status,
+                      consent_granted, consent_recording, consent_at, created_at
             "#,
         )
         .bind(&req.user_phone)
@@ -77,6 +82,9 @@ impl Store for PostgresStore {
         .bind(req.issue_kind.as_str())
         .bind(&req.account_ref)
         .bind(&req.ask)
+        .bind(consent_granted)
+        .bind(consent_recording)
+        .bind(consent_at)
         .fetch_one(&self.pool)
         .await?;
 
@@ -244,7 +252,8 @@ impl Store for PostgresStore {
     async fn get_request(&self, id: Uuid) -> Result<Option<Request>, StoreError> {
         let row = sqlx::query_as::<_, RequestRow>(
             r#"
-            select id, user_phone, company, issue_kind, account_ref, ask, stage, status, created_at
+            select id, user_phone, company, issue_kind, account_ref, ask, stage, status,
+                   consent_granted, consent_recording, consent_at, created_at
             from requests
             where id = $1
             "#,
@@ -377,6 +386,28 @@ impl Store for PostgresStore {
 
 fn midnight(date: NaiveDate) -> Option<DateTime<Utc>> {
     date.and_hms_opt(0, 0, 0).map(|naive| naive.and_utc())
+}
+
+fn consent_parts(consent: &ConsentRecord) -> (bool, bool, DateTime<Utc>) {
+    match consent {
+        ConsentRecord::Granted { at, recording } => (true, *recording, *at),
+        ConsentRecord::Declined { at } => (false, false, *at),
+    }
+}
+
+fn consent_from_row(
+    granted: bool,
+    recording: bool,
+    at: Option<DateTime<Utc>>,
+    created_at: DateTime<Utc>,
+) -> ConsentRecord {
+    let at = at.unwrap_or(created_at);
+
+    if granted {
+        ConsentRecord::granted(at, recording)
+    } else {
+        ConsentRecord::declined(at)
+    }
 }
 
 fn escalation_from_i16(value: i16) -> Result<EscalationLevel, StoreError> {
@@ -531,6 +562,9 @@ struct RequestRow {
     ask: String,
     stage: i16,
     status: String,
+    consent_granted: bool,
+    consent_recording: bool,
+    consent_at: Option<DateTime<Utc>>,
     created_at: DateTime<Utc>,
 }
 
@@ -545,6 +579,12 @@ impl TryFrom<RequestRow> for Request {
             issue_kind: issue_kind_from_str(&row.issue_kind)?,
             account_ref: row.account_ref,
             ask: row.ask,
+            consent: consent_from_row(
+                row.consent_granted,
+                row.consent_recording,
+                row.consent_at,
+                row.created_at,
+            ),
             stage: escalation_from_i16(row.stage)?,
             status: row.status,
             created_at: row.created_at,
