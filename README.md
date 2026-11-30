@@ -29,9 +29,10 @@ System 1 reflex layer; the agents are the System 2 talkers. No cloud model is in
 the path.
 
 The model's intent is the fast decision. The router covers broadband outage,
-cancellation, new connection, new-connection status, plan change, billing
-dispute, duplicate bill, complaint status, engineer visit, DTH no signal,
-mobile port, address change, app login, and a generic care plan. The company is
+slow broadband, cancellation, new connection, new-connection status, plan
+change, billing dispute, duplicate bill, complaint status, engineer visit, DTH
+no signal, mobile no signal, slow mobile data, mobile port, address change, app
+login, and a generic care plan. The company is
 a plan field: a Jio, Vi, ACT, Tata Play, or other request is answered in that
 company's name and departments, not as Airtel. A request that names no service
 or outcome gets the generic care plan, which opens a specialist case and gives
