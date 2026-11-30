@@ -32,6 +32,13 @@ from pydantic import BaseModel
 from orpheus_cpp import OrpheusCpp
 
 VOICES = ("tara", "leah", "jess", "leo", "dan", "mia", "zac", "zoe")
+# The demo's role names map onto the closest Orpheus voice.
+VOICE_ALIASES = {
+    "priya": "tara",
+    "prober": "dan",
+    "neha": "zoe",
+    "suresh": "leo",
+}
 SAMPLE_RATE = 24_000
 LOAD_TIMEOUT_S = 300
 
@@ -118,7 +125,7 @@ def tts(request: TtsRequest):
     text = request.text.strip() if request.text else ""
     if not text:
         raise HTTPException(status_code=400, detail="text is required")
-    if request.voice not in VOICES:
+    if request.voice not in VOICES and request.voice not in VOICE_ALIASES:
         raise HTTPException(
             status_code=400,
             detail=f"unknown voice {request.voice!r}; use one of {', '.join(VOICES)}",
@@ -127,14 +134,15 @@ def tts(request: TtsRequest):
     if not ready.wait(timeout=LOAD_TIMEOUT_S):
         raise HTTPException(status_code=503, detail="the model is still loading")
 
+    voice_id = VOICE_ALIASES.get(request.voice, request.voice)
     started = time.monotonic()
     with synthesis_lock:
-        sample_rate, samples = model.tts(text, {"voice_id": request.voice})
+        sample_rate, samples = model.tts(text, {"voice_id": voice_id})
     audio = wav_bytes(samples, sample_rate)
     seconds = len(samples.reshape(-1)) / float(sample_rate)
     log.info(
         "voice=%s audio=%.2fs synth=%.2fs",
-        request.voice,
+        voice_id,
         seconds,
         time.monotonic() - started,
     )

@@ -1,0 +1,18 @@
+{
+  "neha": {
+    "file": "neha.wav",
+    "text": "Hi there, I'm Neha from Airtel front office. How can I help you today?"
+  },
+  "priya": {
+    "file": "priya.wav",
+    "text": "I'm Priya from Airtel broadband technical. Could you please provide your registered mobile number?"
+  },
+  "suresh": {
+    "file": "suresh.wav",
+    "text": "Hi, this is Suresh from billing and retention."
+  },
+  "prober": {
+    "file": "prober.wav",
+    "text": "Yes, the complaint ID is Airtel, four eight two one. Please raise the complaint and book the engineer visit."
+  }
+}

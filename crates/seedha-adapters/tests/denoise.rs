@@ -6,16 +6,15 @@ use seedha_adapters::telephony::{Activity, AudioChunk, AudioEncoding, Denoiser};
 
 const INPUT_RATE: u32 = 8_000;
 
-fn asset(name: &str) -> PathBuf {
+fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .join("assets/audio")
+        .join("tests/fixtures")
         .join(name)
 }
 
 fn clean_clip() -> Vec<i16> {
-    let bytes = fs::read(asset("ivr-root.wav")).expect("the fixed IVR asset is in the repo");
-    let wav = parse_wav_pcm16(&bytes).expect("the IVR asset is 8 kHz mono PCM16");
+    let bytes = fs::read(fixture("ivr-root-8k.wav")).expect("the fixed IVR fixture is in the repo");
+    let wav = parse_wav_pcm16(&bytes).expect("the IVR fixture is 8 kHz mono PCM16");
 
     wav.samples
 }

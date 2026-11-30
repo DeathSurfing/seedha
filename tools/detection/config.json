@@ -1,0 +1,12 @@
+{
+  "vad_threshold": 0.5,
+  "min_speech_ms": 120,
+  "min_silence_ms": 200,
+  "music_confidence": 0.2,
+  "music_windows": 2,
+  "hop_ms": 240,
+  "ai_gap_ms": 650,
+  "human_gap_ms": 1050,
+  "reprompt_ms": 6000,
+  "close_ms": 12000
+}

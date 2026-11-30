@@ -1,5 +1,9 @@
 # Seedha demo showcase
 
+> Historical: this document describes the earlier three-leg parallel demo. The
+> current build is the request-driven two-agent demo in `README.md`; the line
+> still simulates the far-end audio and does not place a real call.
+
 ## The one line
 
 You never wait on hold again, and you never get transferred to the wrong desk.

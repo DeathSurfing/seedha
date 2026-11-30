@@ -21,3 +21,14 @@ dist
 *.sqlite
 *.db
 /recordings
+/models/*
+!/models/.gitkeep
+
+# Python sidecars
+__pycache__/
+*.pyc
+/tools/system1/.venv/
+/tools/system1/panns_data/
+
+# Local experiment logs
+/.audit/

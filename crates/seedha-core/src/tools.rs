@@ -1,4 +1,4 @@
-//! Deterministic support tools for the recorded two-agent demo.
+//! Deterministic support tools for the recorded demo.
 //!
 //! The module is pure. It returns OpenAI tool definitions and executes them against
 //! fixed demo data, so the live agents can look up, diagnose, book, and credit
@@ -12,6 +12,8 @@ pub const COMPLAINT_ID: &str = "AIRTEL-4821";
 pub const VISIT_DATE: &str = "29 November 2026";
 pub const VISIT_WINDOW: &str = "10:00-12:00";
 pub const CREDIT_ID: &str = "CR-3DAY-4821";
+pub const TECHNICAL_TRANSFER_WAIT_S: u32 = 30;
+pub const BILLING_TRANSFER_WAIT_S: u32 = 90;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ToolDefinition {
@@ -162,6 +164,35 @@ pub fn care_tools() -> Vec<ToolDefinition> {
     ]
 }
 
+/// The two warm transfers exist only in the recorded demo. The live two-agent
+/// e2e test keeps `care_tools` free of them.
+pub fn transfer_tools() -> Vec<ToolDefinition> {
+    vec![
+        tool(
+            "transfer_to_technical",
+            "Transfer the caller to Airtel broadband technical.",
+            json!({
+                "reason": {
+                    "type": "string",
+                    "description": "The caller's stated issue"
+                }
+            }),
+            &["reason"],
+        ),
+        tool(
+            "transfer_to_billing",
+            "Transfer the caller to Airtel billing and retention after the complaint and visit.",
+            json!({
+                "reason": {
+                    "type": "string",
+                    "description": "Why the caller needs billing"
+                }
+            }),
+            &["reason"],
+        ),
+    ]
+}
+
 #[derive(Debug, Default, Clone, Copy)]
 pub struct DemoTools;
 
@@ -176,8 +207,16 @@ impl DemoTools {
         }
 
         match name {
-            "lookup_customer" | "check_complaint" | "lookup_account" | "run_line_test"
-            | "create_complaint" | "book_visit" | "issue_credit" | "transfer_to_human" => self
+            "lookup_customer"
+            | "check_complaint"
+            | "lookup_account"
+            | "run_line_test"
+            | "create_complaint"
+            | "book_visit"
+            | "issue_credit"
+            | "transfer_to_human"
+            | "transfer_to_technical"
+            | "transfer_to_billing" => self
                 .dispatch(name, &args)
                 .map_err(|error| format!("{name}: {error}")),
             other => Err(format!("unknown tool {other:?}")),
@@ -243,6 +282,26 @@ impl DemoTools {
                     "status": "queued",
                     "department": "broadband technical",
                     "wait_minutes": 2,
+                    "reason": reason,
+                }))
+            }
+            "transfer_to_technical" => {
+                let reason = required_str(args, "reason")?;
+                Ok(json!({
+                    "status": "transferring",
+                    "department": "broadband technical",
+                    "agent": "Priya",
+                    "wait_seconds": TECHNICAL_TRANSFER_WAIT_S,
+                    "reason": reason,
+                }))
+            }
+            "transfer_to_billing" => {
+                let reason = required_str(args, "reason")?;
+                Ok(json!({
+                    "status": "transferring",
+                    "department": "billing and retention",
+                    "agent": "Suresh",
+                    "wait_seconds": BILLING_TRANSFER_WAIT_S,
                     "reason": reason,
                 }))
             }
@@ -625,8 +684,72 @@ mod tests {
     }
 
     #[test]
+    fn transfer_tools_are_demo_only_and_keep_the_handoffs_apart() {
+        let names: Vec<&str> = transfer_tools()
+            .iter()
+            .map(|tool| tool.function.name)
+            .collect();
+        assert_eq!(names, ["transfer_to_technical", "transfer_to_billing"]);
+        assert!(care_tools()
+            .iter()
+            .all(|tool| !names.contains(&tool.function.name)));
+    }
+
+    #[test]
+    fn transfer_to_technical_queues_broadband_technical() {
+        assert_eq!(
+            call(
+                "transfer_to_technical",
+                json!({ "reason": "the customer's broadband is down" })
+            )
+            .unwrap(),
+            json!({
+                "status": "transferring",
+                "department": "broadband technical",
+                "agent": "Priya",
+                "wait_seconds": 30,
+                "reason": "the customer's broadband is down",
+            })
+        );
+    }
+
+    #[test]
+    fn transfer_to_billing_queues_billing_and_retention() {
+        assert_eq!(
+            call(
+                "transfer_to_billing",
+                json!({ "reason": "the caller asked for a three-day credit" })
+            )
+            .unwrap(),
+            json!({
+                "status": "transferring",
+                "department": "billing and retention",
+                "agent": "Suresh",
+                "wait_seconds": 90,
+                "reason": "the caller asked for a three-day credit",
+            })
+        );
+    }
+
+    #[test]
+    fn a_transfer_requires_a_reason() {
+        assert_eq!(
+            call("transfer_to_technical", json!({})).unwrap_err(),
+            "transfer_to_technical: missing or empty required argument \"reason\""
+        );
+        assert_eq!(
+            call("transfer_to_billing", json!({})).unwrap_err(),
+            "transfer_to_billing: missing or empty required argument \"reason\""
+        );
+    }
+
+    #[test]
     fn definitions_are_openai_function_tools_with_required_fields() {
-        for definition in prober_tools().into_iter().chain(care_tools()) {
+        for definition in prober_tools()
+            .into_iter()
+            .chain(care_tools())
+            .chain(transfer_tools())
+        {
             assert_eq!(definition.kind, "function");
             assert_eq!(definition.function.parameters["type"], "object");
             assert_eq!(
