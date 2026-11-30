@@ -26,7 +26,7 @@ services:
     # care together (the default one-command compose does).
     environment:
       OBSERVER_TOKEN: "${OBSERVER_TOKEN:-}"
-      DEMO_HOLD_SCALE: "${DEMO_HOLD_SCALE:-}"
+      DEMO_HOLD_SCALE: "${DEMO_HOLD_SCALE:-0.1}"
       LINE_DETECTOR: "${LINE_DETECTOR:-on}"
       LINE_BARGE_IN: "${LINE_BARGE_IN:-}"
       RUST_LOG: "${RUST_LOG:-info}"

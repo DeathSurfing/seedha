@@ -208,9 +208,11 @@ The other recorded menus do not name a company and are reused.
 The initial queue hold plays the recorded hold message and music for its
 natural 11 s. Each transfer hold plays the same `hold.wav` from 05:00, after the
 spoken hold message, so the detector hears the music bed. The broadband plan
-declares 30 s and 90 s; the single-leg plans have no transfer hold. The detector
-confirms the music in about 1.2 s; the `HOLD` state then runs for the declared
-wait. The browser hold and the far-end tap include the confirmation lead-in
+declares 30 s and 90 s; the demo default `DEMO_HOLD_SCALE=0.1` plays 3 s and
+9 s, and `DEMO_HOLD_SCALE=1.0` plays the real waits. The single-leg plans have
+no transfer hold. The detector confirms the music in about 1.2 s; the `HOLD`
+state then runs for the scaled wait. The browser hold and the far-end tap
+include the confirmation lead-in
 before the pill starts. The result card reports the plan's declared wait and
 transfer count.
 
@@ -383,8 +385,10 @@ not-working wifi is a broadband fault with a line test, a complaint, and a
 visit (`COMPLAINT`), and the slow wifi is a speed test and a speed fix
 (`SPEED FIX`). A mobile signal fault is a mobile network fix (`NETWORK FIX`) and
 slow mobile data is a mobile data fix (`DATA FIX`); neither becomes a DTH or a
-Wi-Fi plan. A full broadband call takes about 5:30 to 6:10 with the real
-30 s and 90 s holds; the single-leg plans are shorter. The UI shows the route in the
+Wi-Fi plan. The plan declares 30 s and 90 s holds; the demo default
+`DEMO_HOLD_SCALE=0.1` plays 3 s and 9 s, so a full broadband call is about
+2 to 3 minutes. Set `DEMO_HOLD_SCALE=1.0` for the real 5:30 holds. The
+single-leg plans are shorter. The UI shows the route in the
 keypad, the cast as each role joins, and the labelled outcome with the extra
 credit reference and the follow-up in the result card. The started event
 carries the chosen plan, the company, the model the planner used, and the model
@@ -525,7 +529,9 @@ The status pill shows the detected line state: `IVR`, `TRANSFERRING`, `HOLD
 m:ss`, `OTHER SPEAKING`, `LISTENING`, `WAITING`, `YOUR TURN`, `SPEAKING`, `AI
 CONNECTED`, `HUMAN CONNECTED`, and `ENDED`.
 
-A full call takes about 5:30 to 6:10 with the real 30 s and 90 s holds. The dev-only
+The plan declares 30 s and 90 s holds; the demo default `DEMO_HOLD_SCALE=0.1`
+plays 3 s and 9 s, so a full broadband call is about 2 to 3 minutes. Set
+`DEMO_HOLD_SCALE=1.0` for the real 5:30 holds. The dev-only
 `DEMO_HOLD_SCALE=0` and `DEMO_NO_AUDIO=1` bypass the detector; the line logs
 that. `DEMO_DETECTOR=off` (or `LINE_DETECTOR=off`) is for unit tests only. A
 live run logs that the detector was on. `LINE_HOLD_SILENT=1` and
