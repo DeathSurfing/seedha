@@ -111,7 +111,9 @@ impl AppState {
             detector_enabled,
             detector_bypass: bypass,
             evidence_dir,
-            model_name: std::env::var("LINE_MODEL").unwrap_or_else(|_| "qwen3.5-4b".to_string()),
+            model_name: std::env::var("LINE_MODEL")
+                .or_else(|_| std::env::var("LLAMA_MODEL"))
+                .unwrap_or_else(|_| "qwen3.5-4b".to_string()),
             clips,
         }
     }

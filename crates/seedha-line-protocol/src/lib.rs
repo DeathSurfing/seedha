@@ -99,13 +99,13 @@ pub struct TurnContext {
 /// What the caller is allowed to know: the customer's request, the customer's
 /// own facts, the desired outcome, and hashes of the references to verify. The
 /// care plan (names, departments, tools, flow order, and expected statuses) is
-/// deliberately absent.
+/// deliberately absent, and there is no plan-authored opening line: the caller
+/// states the request from the customer's own words.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CallerBrief {
     pub request: String,
     pub company: String,
     pub goal: String,
-    pub opening: String,
     pub customer_name: String,
     pub facts: BTreeMap<String, String>,
     pub checks: Vec<ReferenceCheck>,
@@ -158,9 +158,19 @@ pub enum ToolGate {
     Always,
     Mobile,
     Agreement,
-    CallerTurn { min: usize },
-    After { tool: String },
-    CallerSays { words: Vec<String> },
+    CallerTurn {
+        min: usize,
+    },
+    After {
+        tool: String,
+    },
+    CallerSays {
+        words: Vec<String>,
+    },
+    /// The role must have spoken the named plan fact in an accepted line.
+    Spoken {
+        fact: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -295,7 +305,6 @@ mod tests {
                     request: "the broadband is down".into(),
                     company: "Airtel".into(),
                     goal: "get it fixed".into(),
-                    opening: "The broadband is down.".into(),
                     customer_name: "Ravi Kumar".into(),
                     facts: BTreeMap::new(),
                     checks: Vec::new(),

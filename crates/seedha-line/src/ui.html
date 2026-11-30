@@ -530,13 +530,13 @@
     </div>
 
     <div class="orb-wrap" data-side="priya" id="care-wrap" data-live="false">
-      <div class="orb orb-priya" id="orb-human" data-state="idle" role="img" aria-label="PRIYA idle" style="--level:0">
+      <div class="orb orb-priya" id="orb-human" data-state="idle" role="img" aria-label="CARE idle" style="--level:0">
         <span class="orb-core"></span>
         <canvas class="orb-canvas" id="orb-canvas-human" aria-hidden="true"></canvas>
         <span class="orb-listen" aria-hidden="true"><i></i><i></i><i></i></span>
         <span class="orb-ring"></span>
       </div>
-      <div class="orb-meta"><span class="orb-name" id="orb-name-human">PRIYA</span><span class="orb-role" id="orb-role-human">Airtel broadband technical</span></div>
+      <div class="orb-meta"><span class="orb-name" id="orb-name-human">CARE</span><span class="orb-role" id="orb-role-human">care</span></div>
     </div>
 
     <div class="keypad" id="keypad" role="group" aria-label="IVR keypad" aria-hidden="true">
@@ -601,7 +601,6 @@
   function isCareSpeaker(speaker) {
     return speaker !== "agent" && speaker !== "ivr" && speaker !== "system";
   }
-  const LEGS = ["retention", "technical", "care"];
   const KEYPAD_KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
   const DTMF = {
     "1": [697, 1209], "2": [697, 1336], "3": [697, 1477],
@@ -625,7 +624,7 @@
   let pressedTimer = null;
   let intakeTrigger = null;
   let orbLineTimer = null;
-  let careName = "PRIYA";
+  let careName = "CARE";
   let bridgedOnce = false;
   let holdLooping = false;
   let currentLine = null;
@@ -1010,7 +1009,7 @@ void main() {
   function setCareAgent(name, department) {
     careName = String(name || "AGENT").toUpperCase();
     $("orb-name-human").textContent = careName;
-    $("orb-role-human").textContent = department || "Airtel care";
+    $("orb-role-human").textContent = department || "care";
     $("orb-human").setAttribute("aria-label", careName + " " + $("orb-human").dataset.state);
   }
 

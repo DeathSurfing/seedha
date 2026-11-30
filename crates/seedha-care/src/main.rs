@@ -37,7 +37,7 @@ use crate::{
     tts::{estimate_ms, strip_expression_tags},
 };
 
-const MAX_TOOL_ROUNDS: usize = 4;
+const MAX_TOOL_ROUNDS: usize = 6;
 const MAX_REPLY_CHARS: usize = 400;
 const MAX_TEXT_ACTIONS: usize = 3;
 
@@ -327,6 +327,9 @@ struct RoleState {
     caller_lines: Vec<String>,
     done: BTreeSet<String>,
     spoken_references: BTreeSet<String>,
+    spoken_facts: BTreeSet<String>,
+    tool_results: Vec<String>,
+    heard: String,
 }
 
 struct Runtime {
@@ -349,6 +352,7 @@ impl Runtime {
     async fn connect(&mut self, brief: RoleBrief, line_brief: &str) -> Result<(), String> {
         self.brief = Some(brief.clone());
         self.state = RoleState::default();
+        self.state.heard = line_brief.to_string();
         let mut agent = Agent::new(role_prompt(&brief));
         agent
             .messages
@@ -376,6 +380,8 @@ impl Runtime {
             agent.messages.push(AgentMessage::user(text));
         }
         self.state.caller_lines.push(text.to_string());
+        self.state.heard.push(' ');
+        self.state.heard.push_str(text);
 
         let lower = text.to_lowercase();
         let digits: String = text.chars().filter(char::is_ascii_digit).collect();
@@ -515,10 +521,12 @@ impl Runtime {
                     info!(pending = ?pending, text = %text, "care reference check");
                 }
                 let missing = pending
-                    .into_iter()
+                    .iter()
                     .filter(|(_, value)| !text.to_uppercase().contains(&value.to_uppercase()))
+                    .cloned()
                     .collect::<Vec<_>>();
-                if !missing.is_empty() && round < MAX_TOOL_ROUNDS {
+                let spoke_one = missing.len() < pending.len();
+                if !missing.is_empty() && !spoke_one && round < MAX_TOOL_ROUNDS {
                     info!(missing = ?missing, "care reference retry");
                     if let Some(agent) = self.agent.as_mut() {
                         agent.messages.push(AgentMessage::assistant(&text));
@@ -529,18 +537,36 @@ impl Runtime {
                     }
                     continue;
                 }
-                if let Err(error) = care_guard(&text, brief, &self.state.done) {
+                if let Err(error) = care_guard(
+                    &text,
+                    brief,
+                    &self.state.done,
+                    &self.state.tool_results,
+                    &self.state.heard,
+                ) {
                     if round < MAX_TOOL_ROUNDS {
                         if let Some(agent) = self.agent.as_mut() {
                             agent.messages.push(AgentMessage::assistant(&text));
                             agent.messages.push(AgentMessage::user(format!(
-                                "Your last line was rejected: {error}. Answer again in plain speech, using only the tool results, with no tool syntax or invented references."
+                                "Your last line was rejected: {error}. Answer again in plain speech, using only the exact tool results and known facts, with no tool syntax, no invented reference, and no invented amount, speed, date, or window."
                             )));
                         }
                         continue;
                     }
                     warn!(%error, text = %text, "care guard rejected the model line");
                     break;
+                }
+                if closing_text(&text.to_lowercase())
+                    && round < MAX_TOOL_ROUNDS
+                    && self.complete_missing_reference(brief).await
+                {
+                    if let Some(agent) = self.agent.as_mut() {
+                        agent.messages.push(AgentMessage::assistant(&text));
+                        agent.messages.push(AgentMessage::user(
+                            "The plan still needs the reference the tool just returned. Give that exact reference in one short sentence now. Do not close yet.",
+                        ));
+                    }
+                    continue;
                 }
                 mark_spoken(brief, &mut self.state, &text);
                 return (text, reply.source, reply.latency_ms, transfer);
@@ -691,6 +717,48 @@ impl Runtime {
         transfer
     }
 
+    /// When the role is about to close and the plan still needs a reference,
+    /// execute the plan's remaining reference tool and let the model speak the
+    /// result. The tool is plan-owned; the line is still the model's.
+    async fn complete_missing_reference(&mut self, brief: &RoleBrief) -> bool {
+        for (fact, tool_name) in &brief.reference_tools {
+            if self.state.done.contains(tool_name) {
+                continue;
+            }
+            let Some(plan) = brief.tools.iter().find(|plan| &plan.name == tool_name) else {
+                continue;
+            };
+            if !gates_met(plan, &self.state) {
+                continue;
+            }
+            let (args, result) = self.execute_planned(brief, plan).await;
+            if result.get("error").is_some() {
+                continue;
+            }
+            info!(tool = %plan.name, fact = %fact, "care completed the plan reference tool");
+            self.line
+                .telemetry(
+                    &brief.name.to_uppercase(),
+                    &plan.name,
+                    &summarize_args(&plan.name, &args),
+                    &summarize_result(&plan.name, &result),
+                    result.clone(),
+                )
+                .await
+                .ok();
+            self.debug.lock().await.tool_calls += 1;
+            if let Some(agent) = self.agent.as_mut() {
+                agent.messages.push(AgentMessage::user(format!(
+                    "Tool result {}: {}",
+                    plan.name,
+                    summarize_result(&plan.name, &result)
+                )));
+            }
+            return true;
+        }
+        false
+    }
+
     async fn execute_planned(&mut self, brief: &RoleBrief, plan: &ToolPlan) -> (Value, Value) {
         let mut args = Map::new();
         for (key, value) in &plan.args {
@@ -720,6 +788,7 @@ impl Runtime {
         .unwrap_or_else(|error| json!({ "error": error }));
         if result.get("error").is_none() {
             self.state.done.insert(plan.name.clone());
+            self.state.tool_results.push(result.to_string());
         }
         (args, result)
     }
@@ -822,6 +891,7 @@ fn gate_met(gate: &ToolGate, state: &RoleState) -> bool {
                 .iter()
                 .any(|word| lower.contains(&word.to_lowercase()))
         }),
+        ToolGate::Spoken { fact } => state.spoken_facts.contains(fact),
     }
 }
 
@@ -854,13 +924,13 @@ fn pending_references(brief: &RoleBrief, state: &RoleState) -> Vec<(String, Stri
 
 fn mark_spoken(brief: &RoleBrief, state: &mut RoleState, text: &str) {
     let upper = text.to_uppercase();
-    for value in brief
-        .reference_tools
-        .keys()
-        .filter_map(|fact| brief.facts.get(fact))
-    {
+    for fact in brief.reference_tools.keys() {
+        let Some(value) = brief.facts.get(fact) else {
+            continue;
+        };
         if upper.contains(&value.to_uppercase()) {
             state.spoken_references.insert(value.clone());
+            state.spoken_facts.insert(fact.clone());
         }
     }
 }
@@ -876,6 +946,8 @@ fn reference_fallback(fact: &str, value: &str) -> String {
         "port_id" => format!("The porting reference is {value}."),
         "bill_id" => format!("The bill reference is {value}."),
         "ticket_id" => format!("The support reference is {value}."),
+        "case_id" => format!("The case reference is {value}."),
+        "plan_id" => format!("The plan change reference is {value}."),
         _ => format!("The {fact} is {value}."),
     }
 }
@@ -895,7 +967,23 @@ fn tool_needs_phone(name: &str) -> bool {
             | "request_port"
             | "send_duplicate_bill"
             | "reset_app_access"
+            | "open_case"
+            | "change_plan"
     )
+}
+
+fn closing_text(lower: &str) -> bool {
+    [
+        "anything else",
+        "have a great day",
+        "have a wonderful day",
+        "you're welcome",
+        "you are welcome",
+        "thank you for calling",
+        "take care",
+    ]
+    .iter()
+    .any(|phrase| lower.contains(phrase))
 }
 
 fn agrees(text: &str) -> bool {
@@ -917,6 +1005,9 @@ fn agrees(text: &str) -> bool {
         "confirm",
         "proceed",
         "that's fine",
+        "need to cancel",
+        "want to cancel",
+        "moving out",
     ]
     .iter()
     .any(|marker| text.contains(marker))
@@ -993,14 +1084,47 @@ fn summarize_result(name: &str, result: &Value) -> String {
     }
     let field = |key: &str| result.get(key).and_then(Value::as_str).unwrap_or_default();
     match name {
-        "lookup_account" => format!("{}, {}", field("name"), field("status")),
+        "lookup_account" => format!("{}, {}, {}", field("name"), field("status"), field("plan")),
         "run_line_test" => format!("{}, {}", field("result"), field("diagnosis")),
         "create_complaint" => format!("{}, {}", field("complaint_id"), field("status")),
-        "book_visit" => format!("{}, {}", field("date"), field("window")),
+        "book_visit" => format!(
+            "{}, {}, {}",
+            field("visit_id"),
+            field("date"),
+            field("window")
+        ),
         "issue_credit" => format!("{}, {}", field("credit_id"), field("credit_amount")),
         "cancel_service" => format!("{}, {}", field("cancellation_id"), field("final_bill_date")),
-        "create_order" => format!("{}, {}", field("order_id"), field("install_date")),
+        "create_order" => format!(
+            "{}, {}, {}, {}",
+            field("order_id"),
+            field("plan"),
+            field("install_date"),
+            field("install_window")
+        ),
         "check_complaint" => format!("{}, {}", field("complaint_id"), field("status")),
+        "check_order_status" => format!(
+            "{}, {}, {}",
+            field("order_id"),
+            field("status"),
+            field("install_date")
+        ),
+        "update_address" => format!("{}, {}", field("address_id"), field("effective_date")),
+        "request_port" => format!("{}, {}", field("port_id"), field("port_date")),
+        "send_duplicate_bill" => format!("{}, {}", field("bill_id"), field("bill_month")),
+        "reset_app_access" => format!("{}, {}", field("ticket_id"), field("status")),
+        "open_case" => format!(
+            "{}, {}, {}",
+            field("case_id"),
+            field("status"),
+            field("next_step")
+        ),
+        "change_plan" => format!(
+            "{}, {}, {}",
+            field("plan_id"),
+            field("new_plan"),
+            field("effective_date")
+        ),
         "transfer" => format!("{}, {}", field("status"), field("department")),
         _ => String::new(),
     }
@@ -1055,6 +1179,20 @@ mod tests {
             args: Default::default(),
             say: vec![name.into()],
         }
+    }
+
+    #[test]
+    fn a_spoken_gate_waits_for_the_reference() {
+        let plan = tool(
+            "transfer",
+            vec![ToolGate::Spoken {
+                fact: "complaint_id".into(),
+            }],
+        );
+        let mut state = RoleState::default();
+        assert!(!gates_met(&plan, &state));
+        state.spoken_facts.insert("complaint_id".into());
+        assert!(gates_met(&plan, &state));
     }
 
     fn brief() -> RoleBrief {
@@ -1202,6 +1340,7 @@ mod tests {
     fn a_yes_agrees_only_after_an_offer_in_the_runtime() {
         assert!(agrees("yes, that works"));
         assert!(agrees("please go ahead"));
+        assert!(agrees("I'm moving out and need to cancel my service"));
         assert!(!agrees("what is the complaint id"));
     }
 }

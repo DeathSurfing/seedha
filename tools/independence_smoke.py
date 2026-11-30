@@ -59,6 +59,8 @@ CARE_PRIVATE = [
     "request_port",
     "send_duplicate_bill",
     "reset_app_access",
+    "open_case",
+    "change_plan",
 ]
 CONFIG_PRIVATE = [
     "observer-secret-2026",
@@ -231,6 +233,20 @@ def main() -> int:
     add("the outcome has a labelled reference", bool(outcome.get("label")) and bool(outcome.get("reference")), f"{outcome.get('label')} / {outcome.get('reference')}")
     add("the outcome has a follow-up", bool(outcome.get("follow_up")), str(outcome.get("follow_up", "")))
     add("the result card events match the transfer records", len(transfer_events) == len(transfers), f"events={len(transfer_events)} records={len(transfers)}")
+
+    speech_events = [event for event in ui_events if event.get("kind") == "speech"]
+    bad_sources = [
+        (event.get("source"), event.get("text"))
+        for event in speech_events
+        if event.get("source") in ("guard", "scripted")
+    ]
+    add("no guard or scripted agent speech", not bad_sources, str(bad_sources))
+    model_lines = [
+        event
+        for event in speech_events
+        if str(event.get("source", "")).startswith("llama.cpp:")
+    ]
+    add("every agent turn is model-generated", len(model_lines) >= 2, f"{len(model_lines)} model lines")
 
     plan = started.get("plan", "")
     checks = outcome.get("verified", [])

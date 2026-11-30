@@ -94,6 +94,7 @@ struct Call {
     call_id: String,
     plan: CallPlan,
     plan_source: String,
+    plan_confidence: Option<f32>,
     machine: ConversationMachine,
     detector: DetectorClient,
     caller: RoleSession,
@@ -165,6 +166,8 @@ async fn run(app: &AppState, request: &str, call_id: &str, started: Instant) -> 
     let planner::PlannedCall {
         plan,
         source,
+        model,
+        confidence,
         assessment,
         latency_ms,
     } = planner::plan(request).await;
@@ -244,7 +247,7 @@ async fn run(app: &AppState, request: &str, call_id: &str, started: Instant) -> 
     app.emit(UiEvent::Started {
         company: plan.company.clone(),
         issue: request.into(),
-        model: app.model_name.clone(),
+        model: model.clone(),
         plan: plan.id.as_str().into(),
         department: plan.department().into(),
         source: source.clone(),
@@ -259,6 +262,7 @@ async fn run(app: &AppState, request: &str, call_id: &str, started: Instant) -> 
         call_id: call_id.to_string(),
         plan: plan.clone(),
         plan_source: source.clone(),
+        plan_confidence: confidence,
         machine: ConversationMachine::new(policy),
         detector,
         caller,
@@ -742,9 +746,9 @@ impl Call {
     async fn decision(&self, leg: &str, digit: char, label: &str) {
         let (source, assessment) = if leg == "route" {
             let source = if self.plan_source.contains("model") {
-                "system 1 model"
+                "system 1 intent, validated route"
             } else {
-                "system 1 fallback"
+                "system 1 fallback, validated route"
             };
             (source, self.plan.assessment.clone())
         } else {
@@ -760,7 +764,7 @@ impl Call {
                 digit: Some(digit.to_string()),
                 assessment,
                 plan: vec![format!("press {digit} for {label}")],
-                confidence: 0.95,
+                confidence: self.plan_confidence.unwrap_or(0.0),
                 source: source.into(),
                 latency_ms: 0,
             })
@@ -1594,7 +1598,7 @@ impl Call {
             ms: barge_ms,
             at_ms: interrupted_at,
             far_end: false,
-            source: "generated",
+            source: "barge",
             latency_ms: 0,
         })
         .await;
@@ -1721,7 +1725,7 @@ impl Call {
             ms: barge_ms,
             at_ms: interrupted_at,
             far_end: true,
-            source: "generated",
+            source: "barge",
             latency_ms: 0,
         })
         .await;
@@ -1990,11 +1994,34 @@ impl Call {
         })
     }
 
+    /// A role that owns the outcome reference cannot hand the call to the next
+    /// leg until the caller has verified that reference. The line holds the
+    /// transfer and grants the caller a turn instead.
+    fn transfer_reference_ready(&self) -> bool {
+        let Some(role) = self.role.as_ref() else {
+            return true;
+        };
+        if !role
+            .tools
+            .iter()
+            .any(|tool| tool.name == self.plan.outcome.reference_tool)
+        {
+            return true;
+        }
+        let Some(check) = self.plan.caller.checks.first() else {
+            return true;
+        };
+        self.verified_checks.iter().any(|kind| kind == &check.kind)
+    }
+
     /// The care model is the talker, but the plan owns the next leg. When the
     /// current role has finished its own tools and the next leg is the credit
     /// leg the caller asked for, the line executes the plan's transfer instead
     /// of looping on a 4B that forgot to call it.
     fn auto_transfer_due(&self) -> Option<TransferRequest> {
+        if !self.transfer_reference_ready() {
+            return None;
+        }
         let role = self.role.as_ref()?;
         let to = role.transfer_to.as_deref()?;
         let next = self.plan.legs.iter().position(|leg| {
@@ -2026,6 +2053,18 @@ impl Call {
                 .any(|word| lower.contains(word))
         });
         if !asked {
+            return None;
+        }
+        let reference = self
+            .plan
+            .legs
+            .iter()
+            .find_map(|leg| leg.facts.get(&self.plan.outcome.reference_key))?;
+        if !self
+            .care_lines
+            .iter()
+            .any(|line| line.to_uppercase().contains(&reference.to_uppercase()))
+        {
             return None;
         }
         Some(TransferRequest {
@@ -2074,7 +2113,13 @@ impl Call {
             }
 
             if let Some(transfer) = self.take_transfer().await? {
-                self.handle_transfer(transfer, speech_end).await?;
+                if self.transfer_reference_ready() {
+                    self.handle_transfer(transfer, speech_end).await?;
+                } else {
+                    info!("holding the transfer until the caller verifies the reference");
+                    self.pending_transfer = Some(transfer);
+                    self.grant_caller(speech_end, TurnReason::Reply).await?;
+                }
                 continue;
             }
             if let Some(transfer) = self.auto_transfer_due() {

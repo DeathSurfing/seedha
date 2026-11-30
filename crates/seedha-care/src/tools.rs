@@ -161,6 +161,24 @@ pub fn tool_registry() -> Vec<ToolDefinition> {
             &["phone"],
         ),
         tool(
+            "open_case",
+            "Open a specialist case when the request is outside this desk. Returns the exact case reference, its status, and the next step.",
+            json!({
+                "phone": {"type": "string", "description": "The registered mobile from the known facts"},
+                "issue": {"type": "string", "description": "The caller's request in their own words"}
+            }),
+            &["phone", "issue"],
+        ),
+        tool(
+            "change_plan",
+            "Change the customer's existing plan to the plan the caller accepted. Returns the exact plan change reference, the new plan, and the effective date. It never creates a new connection.",
+            json!({
+                "phone": {"type": "string", "description": "The registered mobile from the known facts"},
+                "plan": {"type": "string", "description": "The plan the caller accepted"}
+            }),
+            &["phone", "plan"],
+        ),
+        tool(
             "transfer",
             "Transfer the caller to the named department. Use the department named in your task.",
             json!({
@@ -211,9 +229,10 @@ impl DemoTools {
             }
             "create_complaint" => {
                 self.require_phone(&args)?;
-                required_str(&args, "issue")?;
+                let issue = required_str(&args, "issue")?;
                 Ok(json!({
                     "complaint_id": self.required_fact("complaint_id")?,
+                    "issue": issue,
                     "status": "open",
                 }))
             }
@@ -225,7 +244,7 @@ impl DemoTools {
                     "complaint_id": self.fact_or("complaint_id", ""),
                     "date": self.fact("visit_date"),
                     "window": self.fact("visit_window"),
-                    "engineer": self.fact_or("engineer", "Airtel engineer"),
+                    "engineer": self.fact_or("engineer", &format!("{} engineer", self.fact("company"))),
                 }))
             }
             "issue_credit" => {
@@ -256,9 +275,10 @@ impl DemoTools {
             }
             "create_order" => {
                 self.require_phone(&args)?;
-                required_str(&args, "plan")?;
+                let plan = required_str(&args, "plan")?;
                 Ok(json!({
                     "order_id": self.required_fact("order_id")?,
+                    "plan": plan,
                     "install_date": self.fact("install_date"),
                     "install_window": self.fact("install_window"),
                     "status": "confirmed",
@@ -312,6 +332,26 @@ impl DemoTools {
                 Ok(json!({
                     "ticket_id": self.required_fact("ticket_id")?,
                     "status": self.fact_or("app_status", "access reset"),
+                }))
+            }
+            "open_case" => {
+                self.require_phone(&args)?;
+                let issue = required_str(&args, "issue")?;
+                Ok(json!({
+                    "case_id": self.required_fact("case_id")?,
+                    "issue": issue,
+                    "status": "open",
+                    "next_step": self.fact_or("case_next_step", "A specialist will call back"),
+                }))
+            }
+            "change_plan" => {
+                self.require_phone(&args)?;
+                required_str(&args, "plan")?;
+                Ok(json!({
+                    "plan_id": self.required_fact("plan_id")?,
+                    "new_plan": self.fact("new_plan"),
+                    "effective_date": self.fact("effective_date"),
+                    "status": "scheduled",
                 }))
             }
             "transfer" => {
@@ -420,6 +460,8 @@ mod tests {
             "request_port",
             "send_duplicate_bill",
             "reset_app_access",
+            "open_case",
+            "change_plan",
             "transfer",
         ] {
             assert!(
@@ -462,6 +504,7 @@ mod tests {
             )
             .expect("order");
         assert_eq!(result["order_id"], "ORDER-5521");
+        assert_eq!(result["plan"], "300 Mbps");
         assert_eq!(result["install_window"], "10:00-12:00");
     }
 
@@ -486,6 +529,49 @@ mod tests {
             .call("issue_credit", json!({"phone": "98123 45678", "days": 3}))
             .expect("credit");
         assert_eq!(result["credit_amount"], "3-day credit");
+    }
+
+    #[test]
+    fn an_open_case_returns_a_terminal_reference_and_status() {
+        let tools = tools(&[
+            ("registered_mobile", "98123 45678"),
+            ("case_id", "CASE-9000"),
+            (
+                "case_next_step",
+                "A specialist will call back within 24 hours",
+            ),
+        ]);
+        let result = tools
+            .call(
+                "open_case",
+                json!({"phone": "98123 45678", "issue": "corporate VPN keeps disconnecting"}),
+            )
+            .expect("case");
+        assert_eq!(result["case_id"], "CASE-9000");
+        assert_eq!(result["status"], "open");
+        assert_eq!(
+            result["next_step"],
+            "A specialist will call back within 24 hours"
+        );
+    }
+
+    #[test]
+    fn a_plan_change_returns_the_plan_reference_and_never_an_order() {
+        let tools = tools(&[
+            ("registered_mobile", "98123 45678"),
+            ("plan_id", "CHANGE-6642"),
+            ("new_plan", "Airtel broadband 300 Mbps"),
+            ("effective_date", "3 December 2026"),
+        ]);
+        let result = tools
+            .call(
+                "change_plan",
+                json!({"phone": "98123 45678", "plan": "Airtel broadband 300 Mbps"}),
+            )
+            .expect("plan change");
+        assert_eq!(result["plan_id"], "CHANGE-6642");
+        assert_eq!(result["new_plan"], "Airtel broadband 300 Mbps");
+        assert!(result.get("order_id").is_none());
     }
 
     #[test]

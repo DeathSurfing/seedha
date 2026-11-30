@@ -19,6 +19,7 @@ pub enum ScenarioId {
     CancelBroadband,
     NewConnection,
     NewConnectionStatus,
+    PlanChange,
     BillingDispute,
     DuplicateBill,
     ComplaintStatus,
@@ -31,11 +32,12 @@ pub enum ScenarioId {
 }
 
 impl ScenarioId {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::BroadbandOutage,
         Self::CancelBroadband,
         Self::NewConnection,
         Self::NewConnectionStatus,
+        Self::PlanChange,
         Self::BillingDispute,
         Self::DuplicateBill,
         Self::ComplaintStatus,
@@ -53,6 +55,7 @@ impl ScenarioId {
             Self::CancelBroadband => "cancel_broadband",
             Self::NewConnection => "new_connection",
             Self::NewConnectionStatus => "new_connection_status",
+            Self::PlanChange => "plan_change",
             Self::BillingDispute => "billing_dispute",
             Self::DuplicateBill => "duplicate_bill",
             Self::ComplaintStatus => "complaint_status",
@@ -71,6 +74,7 @@ impl ScenarioId {
             Self::CancelBroadband => "Cancel service",
             Self::NewConnection => "New connection",
             Self::NewConnectionStatus => "New connection status",
+            Self::PlanChange => "Plan change",
             Self::BillingDispute => "Billing dispute",
             Self::DuplicateBill => "Duplicate bill",
             Self::ComplaintStatus => "Complaint status",
@@ -283,15 +287,33 @@ pub fn route(request: &str) -> CallPlan {
 
 /// Build a plan from the model's validated draft. The request still wins on the
 /// company name when it names one, so a model hallucination cannot answer a Jio
-/// request as Airtel.
+/// request as Airtel. The request also wins on an intent it plainly names: a
+/// model that calls an upgrade a new connection cannot send the caller to sales.
 pub fn plan_from_draft(request: &str, draft: &PlanDraft) -> CallPlan {
     let company = detect_company(request)
         .or_else(|| company_from_input(&draft.company))
         .unwrap_or_else(|| "Airtel".to_string());
+    let scored = scorer_intent(request);
     let id = if draft.unclear {
-        ScenarioId::GenericSupport
+        if scored == ScenarioId::GenericSupport {
+            ScenarioId::GenericSupport
+        } else {
+            scored
+        }
     } else {
-        ScenarioId::from_key(&draft.intent).unwrap_or_else(|| scorer_intent(request))
+        let model_id = ScenarioId::from_key(&draft.intent).unwrap_or(scored);
+        if is_plan_change_request(request)
+            && !matches!(
+                model_id,
+                ScenarioId::PlanChange | ScenarioId::CancelBroadband | ScenarioId::BillingDispute
+            )
+        {
+            ScenarioId::PlanChange
+        } else if request_supports(model_id, request) {
+            model_id
+        } else {
+            scored
+        }
     };
     let service = Service::from_key(&draft.service)
         .filter(|service| *service != Service::Generic)
@@ -323,6 +345,7 @@ fn scorer_intent(request: &str) -> ScenarioId {
     let scores = [
         (ScenarioId::AddressChange, score(&lower, ADDRESS_WORDS)),
         (ScenarioId::MobilePort, score(&lower, PORT_WORDS)),
+        (ScenarioId::PlanChange, score(&lower, PLAN_CHANGE_WORDS)),
         (ScenarioId::DuplicateBill, score(&lower, DUPLICATE_WORDS)),
         (ScenarioId::AppLogin, score(&lower, APP_WORDS)),
         (ScenarioId::BillingDispute, score(&lower, BILLING_WORDS)),
@@ -341,16 +364,71 @@ fn scorer_intent(request: &str) -> ScenarioId {
         .unwrap_or(ScenarioId::GenericSupport)
 }
 
+/// A valid model intent is accepted only when the request bears it out. The
+/// word lists are the same features the deterministic scorer uses, so a request
+/// the model cannot support falls back to a request-supported plan.
+fn request_supports(id: ScenarioId, request: &str) -> bool {
+    let lower = request.to_lowercase();
+    match id {
+        ScenarioId::BroadbandOutage => score(&lower, OUTAGE_WORDS) >= 5,
+        ScenarioId::CancelBroadband => score(&lower, CANCEL_WORDS) >= 6 && !lower.contains("port"),
+        ScenarioId::NewConnection => score(&lower, NEW_WORDS) >= 4,
+        ScenarioId::NewConnectionStatus => score(&lower, NEW_STATUS_WORDS) >= 12,
+        ScenarioId::PlanChange => score(&lower, PLAN_CHANGE_WORDS) >= 6,
+        ScenarioId::BillingDispute => score(&lower, BILLING_WORDS) > 0,
+        ScenarioId::DuplicateBill => score(&lower, DUPLICATE_WORDS) > 0,
+        ScenarioId::ComplaintStatus => score(&lower, STATUS_WORDS) > 0,
+        ScenarioId::EngineerVisit => score(&lower, VISIT_WORDS) >= 3,
+        ScenarioId::DthNoSignal => score(&lower, DTH_WORDS) > 0,
+        ScenarioId::MobilePort => score(&lower, PORT_WORDS) > 0,
+        ScenarioId::AddressChange => score(&lower, ADDRESS_WORDS) > 0,
+        ScenarioId::AppLogin => score(&lower, APP_WORDS) > 0,
+        ScenarioId::GenericSupport => true,
+    }
+}
+
+fn is_plan_change_request(request: &str) -> bool {
+    score(&request.to_lowercase(), PLAN_CHANGE_WORDS) >= 6
+}
+
 const CANCEL_WORDS: &[(&str, u32)] = &[
     ("cancel", 6),
-    ("disconnect", 6),
     ("terminate", 6),
-    ("close my", 5),
-    ("stop my", 4),
+    ("close my account", 6),
+    ("close my connection", 6),
+    ("close my service", 6),
+    ("stop my service", 5),
+    ("stop my connection", 5),
     ("surrender", 5),
     ("give notice", 5),
     ("moving out", 4),
     ("no longer need", 4),
+    ("disconnect my connection", 6),
+    ("disconnect my service", 6),
+    ("disconnect my broadband", 6),
+    ("disconnect my internet", 6),
+    ("disconnect my wifi", 6),
+    ("disconnect the connection", 6),
+    ("disconnect the service", 6),
+    ("disconnect the broadband", 6),
+];
+
+const PLAN_CHANGE_WORDS: &[(&str, u32)] = &[
+    ("upgrade", 8),
+    ("upgrade my", 9),
+    ("plan change", 10),
+    ("change my plan", 10),
+    ("change the plan", 10),
+    ("change my broadband plan", 10),
+    ("change my dth plan", 10),
+    ("higher speed", 8),
+    ("higher-speed", 8),
+    ("faster plan", 8),
+    ("faster speed", 8),
+    ("speed upgrade", 10),
+    ("upgrade to a higher", 10),
+    ("want a faster", 8),
+    ("move to a higher", 8),
 ];
 
 const NEW_STATUS_WORDS: &[(&str, u32)] = &[
@@ -585,6 +663,12 @@ fn service_for(id: ScenarioId, request: &str) -> Service {
     match id {
         ScenarioId::DthNoSignal => return Service::Dth,
         ScenarioId::MobilePort | ScenarioId::AppLogin => return Service::Mobile,
+        ScenarioId::GenericSupport => {
+            return Service::from_request(request).unwrap_or(Service::Generic)
+        }
+        ScenarioId::PlanChange => {
+            return Service::from_request(request).unwrap_or(Service::Broadband)
+        }
         _ => {}
     }
     Service::from_request(request).unwrap_or(Service::Broadband)
@@ -711,6 +795,20 @@ fn tool(name: &str, requires: Vec<ToolGate>, args: &[(&str, String)], say: &[&st
     }
 }
 
+const REFERENCE_FACT_KEYS: &[&str] = &[
+    "complaint_id",
+    "visit_id",
+    "credit_id",
+    "cancellation_id",
+    "order_id",
+    "plan_id",
+    "address_id",
+    "port_id",
+    "bill_id",
+    "ticket_id",
+    "case_id",
+];
+
 #[allow(clippy::too_many_arguments)]
 fn role(
     key: &str,
@@ -722,11 +820,19 @@ fn role(
     task: &str,
     greeting: &str,
     tools: Vec<ToolPlan>,
-    role_facts: BTreeMap<String, String>,
+    mut role_facts: BTreeMap<String, String>,
     reference_tools: &[(&str, &str)],
     transfer_to: Option<&str>,
     wait_s: u32,
 ) -> RoleBrief {
+    let hidden: &[&str] = match key {
+        "front-office" => REFERENCE_FACT_KEYS,
+        "technical" => &["credit_id"],
+        _ => &[],
+    };
+    for fact in hidden {
+        role_facts.remove(*fact);
+    }
     RoleBrief {
         key: key.into(),
         name: name.into(),
@@ -802,7 +908,6 @@ fn caller_brief(
     request: &str,
     company: &str,
     goal: String,
-    opening: String,
     facts: &BTreeMap<String, String>,
     checks: Vec<ReferenceCheck>,
 ) -> CallerBrief {
@@ -810,7 +915,6 @@ fn caller_brief(
         request: request.into(),
         company: company.into(),
         goal,
-        opening,
         customer_name: CUSTOMER_NAME.into(),
         facts: caller_facts(facts),
         checks,
@@ -900,6 +1004,7 @@ fn default_route(id: ScenarioId, company: &str, service: Service) -> Vec<IvrStep
         ScenarioId::CancelBroadband | ScenarioId::MobilePort => {
             &[("root", '2'), ("retention", '1')]
         }
+        ScenarioId::PlanChange => &[("root", '2'), ("retention", '2')],
         ScenarioId::NewConnection => {
             let second = if service == Service::Dth { '3' } else { '1' };
             &[("root", '1'), ("sales", second)]
@@ -944,9 +1049,9 @@ fn validated_route(
     default
 }
 
-fn barge(reference: &str, detail: &str) -> BargePlan {
+fn barge(detail: &str) -> BargePlan {
     BargePlan {
-        care_line: format!("Before I finish, can you confirm the {reference} with me?"),
+        care_line: "Before I finish, can you confirm the registered mobile number with me?".into(),
         caller_line: format!("Wait, before you complete that, can you confirm the {detail}?"),
     }
 }
@@ -1055,6 +1160,9 @@ fn build_plan(
                         "transfer",
                         vec![
                             after("book_visit"),
+                            ToolGate::Spoken {
+                                fact: "complaint_id".into(),
+                            },
                             caller_says(&["credit", "billing", "thanks"]),
                         ],
                         &[
@@ -1111,7 +1219,6 @@ fn build_plan(
                 request,
                 company,
                 "get the fault fixed, an engineer visit booked, the complaint ID, and the three-day credit reference.".into(),
-                format!("The customer's {company} broadband has been down for three days, and the router shows a red light. They restarted it twice. Can you get it fixed?"),
                 &facts,
                 vec![
                     check("complaint", &complaint),
@@ -1196,8 +1303,8 @@ fn build_plan(
             let caller = caller_brief(
                 request,
                 company,
-                "get the DTH signal restored, an engineer visit booked, and the complaint ID.".into(),
-                format!("The customer's {company} DTH set-top box shows no signal and the TV is blank. Can you get it fixed?"),
+                "get the DTH signal restored, an engineer visit booked, and the complaint ID."
+                    .into(),
                 &facts,
                 vec![check("complaint", &complaint)],
             );
@@ -1266,7 +1373,6 @@ fn build_plan(
                 request,
                 company,
                 format!("cancel the {} service and get the cancellation reference and the final bill date.", service.as_str()),
-                format!("The customer wants to cancel their {company} {} because they're moving out. They'd also like the cancellation reference and the final bill date.", service.as_str()),
                 &facts,
                 vec![check("cancellation", &cancellation)],
             );
@@ -1345,7 +1451,6 @@ fn build_plan(
                 request,
                 company,
                 format!("order a new {company} {} connection and get the order ID and installation date.", service.as_str()),
-                format!("The customer wants a new {company} {} connection at their new flat in Indiranagar. What plans are available, and when can it be installed?", service.as_str()),
                 &facts,
                 vec![check("order", &order)],
             );
@@ -1408,7 +1513,6 @@ fn build_plan(
                 request,
                 company,
                 "get the status of the new connection order and the installation date.".into(),
-                format!("The customer wants the status of their new {company} connection order and the installation date."),
                 &facts,
                 vec![check("order", &order)],
             );
@@ -1419,6 +1523,72 @@ fn build_plan(
                 losing_legs(
                     company,
                     &[("self-serve", "Web", 90), ("care", "General care", 300)],
+                ),
+            )
+        }
+        ScenarioId::PlanChange => {
+            let plan_id = "CHANGE-6642".to_string();
+            let new_plan = format!("{company} broadband 300 Mbps");
+            let facts = facts(
+                company,
+                service,
+                status,
+                &[
+                    (
+                        "issue",
+                        "upgrade the broadband plan to a higher speed".into(),
+                    ),
+                    ("plan_id", plan_id.clone()),
+                    ("new_plan", new_plan.clone()),
+                    ("effective_date", "3 December 2026".into()),
+                ],
+            );
+            let dept = format!("{company} plan changes");
+            let retention = role(
+                "plan-changes",
+                "Suresh",
+                &dept,
+                "suresh",
+                true,
+                "a human plan-change specialist",
+                &format!("The caller wants a faster plan on the existing connection at the same address. Verify the account, offer the {new_plan} plan, confirm it, change the plan, and give the exact plan change reference, the new plan, and the effective date. Do not create a new connection or an order."),
+                &format!("Hi, this is Suresh from {company} plan changes. Can I have the registered mobile number?"),
+                vec![
+                    mobile_tool("lookup_account", &["check", "look", "account"]),
+                    tool(
+                        "change_plan",
+                        vec![after("lookup_account"), ToolGate::Agreement],
+                        &[("plan", new_plan.clone())],
+                        &["change", "upgrade", "plan", "proceed"],
+                    ),
+                ],
+                facts.clone(),
+                &[("plan_id", "change_plan")],
+                None,
+                0,
+            );
+            let outcome = outcome(
+                "PLAN CHANGE",
+                "change_plan",
+                "plan_id",
+                "change_plan",
+                &["new_plan", "effective_date"],
+                "New plan active from 3 December 2026",
+            );
+            let caller = caller_brief(
+                request,
+                company,
+                "upgrade to the higher-speed plan and get the plan change reference and the effective date.".into(),
+                &facts,
+                vec![check("plan", &plan_id)],
+            );
+            (
+                caller,
+                vec![retention],
+                outcome,
+                losing_legs(
+                    company,
+                    &[("self-serve", "App", 120), ("care", "General care", 600)],
                 ),
             )
         }
@@ -1471,7 +1641,6 @@ fn build_plan(
                 request,
                 company,
                 "dispute the extra charge and get the credit reference and the amount.".into(),
-                format!("There's an extra 450 rupees on the customer's {company} bill this month. They want it disputed and credited."),
                 &facts,
                 vec![check("credit", &credit)],
             );
@@ -1537,7 +1706,6 @@ fn build_plan(
                 request,
                 company,
                 "get a duplicate copy of the October bill and the bill reference.".into(),
-                format!("The customer needs a duplicate copy of the October {company} bill. Can you send it?"),
                 &facts,
                 vec![check("bill", &bill)],
             );
@@ -1600,7 +1768,6 @@ fn build_plan(
                 request,
                 company,
                 "get the status and reference of the existing complaint.".into(),
-                format!("The customer raised a complaint last week about their {company} broadband. They'd like to know the status and the reference."),
                 &facts,
                 vec![check("complaint", &complaint)],
             );
@@ -1677,7 +1844,6 @@ fn build_plan(
                 request,
                 company,
                 "book an engineer visit and get the visit reference and the visit window.".into(),
-                format!("The customer's {company} broadband is working but slow. They'd like an engineer to check it."),
                 &facts,
                 vec![check("visit", &visit_id)],
             );
@@ -1740,7 +1906,6 @@ fn build_plan(
                 request,
                 company,
                 "get the address updated to Whitefield and the effective date.".into(),
-                format!("The customer needs to change the address on their {company} account to Whitefield, Bengaluru. Can you update it?"),
                 &facts,
                 vec![check("address", &address_id)],
             );
@@ -1801,8 +1966,8 @@ fn build_plan(
             let caller = caller_brief(
                 request,
                 company,
-                "port the mobile number to another network and get the porting reference and date.".into(),
-                format!("The customer wants to port their {company} mobile number to another network. They'd like the porting reference and date."),
+                "port the mobile number to another network and get the porting reference and date."
+                    .into(),
                 &facts,
                 vec![check("port", &port_id)],
             );
@@ -1864,9 +2029,6 @@ fn build_plan(
                 request,
                 company,
                 "get the app login fixed and the support reference.".into(),
-                format!(
-                    "The {company} app is not logging in for the customer. Can you reset access?"
-                ),
                 &facts,
                 vec![check("app", &ticket)],
             );
@@ -1881,17 +2043,18 @@ fn build_plan(
             )
         }
         ScenarioId::GenericSupport => {
-            let complaint = format!("{prefix}-9000");
+            let case = "CASE-9000".to_string();
             let facts = facts(
                 company,
                 service,
                 status,
                 &[
+                    ("issue", request.to_string()),
+                    ("case_id", case.clone()),
                     (
-                        "issue",
-                        "the request did not name a supported service or outcome".into(),
+                        "case_next_step",
+                        "A specialist will call back within 24 hours".into(),
                     ),
-                    ("complaint_id", complaint.clone()),
                 ],
             );
             let dept = format!("{company} customer care");
@@ -1902,37 +2065,36 @@ fn build_plan(
                 "neha",
                 false,
                 "a customer-care assistant",
-                "The request did not map to a supported service. Ask the caller which service and what outcome they need. When the caller explains, create a complaint and give the complaint ID and the next step.",
+                "The request did not map to a named service. Ask which service and what outcome the caller needs. When the caller explains, open a case for the specialist queue, then give the exact case reference, the open status, and the next step. Do not invent a reference or promise a fix.",
                 &format!("Hello, this is Neha from {company} customer care. I'm an AI assistant. Which service is this about, and what would you like us to do?"),
                 vec![
                     mobile_tool("lookup_account", &["check", "look", "account"]),
                     tool(
-                        "create_complaint",
+                        "open_case",
                         vec![after("lookup_account"), ToolGate::CallerTurn { min: 1 }],
-                        &[("issue", "request needs triage".into())],
-                        &["complaint", "raise", "register", "book"],
+                        &[("issue", request.to_string())],
+                        &["case", "open", "register", "escalate", "specialist"],
                     ),
                 ],
                 facts.clone(),
-                &[("complaint_id", "create_complaint")],
+                &[("case_id", "open_case")],
                 None,
                 0,
             );
             let outcome = outcome(
-                "COMPLAINT",
-                "create_complaint",
-                "complaint_id",
-                "create_complaint",
-                &["issue"],
-                "A specialist will call back",
+                "CASE",
+                "open_case",
+                "case_id",
+                "open_case",
+                &["status"],
+                "A specialist will call back within 24 hours",
             );
             let caller = caller_brief(
                 request,
                 company,
-                "explain the request, get the right service, and get a complaint reference and next step.".into(),
-                format!("The customer has a {company} request that did not map to a named service. Can you route it and give a reference?"),
+                "get the request routed and get a case reference and the next step.".into(),
                 &facts,
-                vec![check("complaint", &complaint)],
+                vec![check("case", &case)],
             );
             (
                 caller,
@@ -1954,7 +2116,7 @@ fn build_plan(
             .map(|reason| format!(" The reader said: {reason}."))
             .unwrap_or_default();
         format!(
-            "The request did not name a supported service or outcome, so the safe generic care plan asks the caller for the missing detail instead of applying the broadband outage plan.{extra}"
+            "The request did not name a supported service or outcome, so the generic care plan opens a case for a specialist, gives the case reference and the callback next step, and closes. It does not apply the broadband outage plan.{extra}"
         )
     } else {
         let confidence = confidence
@@ -1983,31 +2145,14 @@ fn build_plan(
         losing_legs: losing,
         legs,
         outcome,
-        barge: Some(barge(
-            &outcome_reference_label(&id),
-            &outcome_detail_label(&id),
-        )),
-    }
-}
-
-fn outcome_reference_label(id: &ScenarioId) -> String {
-    match id {
-        ScenarioId::ComplaintStatus => "complaint reference".into(),
-        ScenarioId::NewConnection | ScenarioId::NewConnectionStatus => "order ID".into(),
-        ScenarioId::BillingDispute => "credit reference".into(),
-        ScenarioId::DuplicateBill => "bill reference".into(),
-        ScenarioId::CancelBroadband => "cancellation reference".into(),
-        ScenarioId::EngineerVisit => "visit reference".into(),
-        ScenarioId::AddressChange => "address reference".into(),
-        ScenarioId::MobilePort => "porting reference".into(),
-        ScenarioId::AppLogin => "support reference".into(),
-        _ => "complaint ID".into(),
+        barge: Some(barge(&outcome_detail_label(&id))),
     }
 }
 
 fn outcome_detail_label(id: &ScenarioId) -> String {
     match id {
         ScenarioId::BillingDispute => "credit amount".into(),
+        ScenarioId::PlanChange => "new plan".into(),
         ScenarioId::DuplicateBill => "bill month".into(),
         ScenarioId::AddressChange => "effective date".into(),
         ScenarioId::MobilePort => "porting date".into(),
@@ -2015,7 +2160,7 @@ fn outcome_detail_label(id: &ScenarioId) -> String {
         ScenarioId::NewConnectionStatus => "installation date".into(),
         ScenarioId::AppLogin => "reset status".into(),
         ScenarioId::CancelBroadband => "final bill date".into(),
-        ScenarioId::GenericSupport => "complaint status".into(),
+        ScenarioId::GenericSupport => "case status".into(),
         _ => "visit window".into(),
     }
 }
@@ -2067,6 +2212,126 @@ mod tests {
         );
         assert!(!plan.route.is_empty());
         assert!(!plan.legs.is_empty());
+    }
+
+    #[test]
+    fn a_disconnecting_internet_request_is_not_a_cancellation() {
+        let plan = route("My corporate VPN keeps disconnecting every ten minutes.");
+        assert_ne!(
+            plan.id,
+            ScenarioId::CancelBroadband,
+            "a disconnecting service must not silently cancel the account"
+        );
+        assert_eq!(plan.id, ScenarioId::GenericSupport);
+        assert_eq!(plan.outcome.label, "CASE");
+        assert_eq!(plan.outcome.reference_key, "case_id");
+        assert!(
+            plan.legs
+                .iter()
+                .any(|leg| leg.tools.iter().any(|tool| tool.name == "open_case")),
+            "the generic plan has no terminal tool"
+        );
+    }
+
+    #[test]
+    fn an_upgrade_is_a_plan_change_even_when_the_draft_says_new_connection() {
+        for intent in ["new_connection", "broadband_outage", "generic_support"] {
+            let draft = PlanDraft {
+                intent: intent.into(),
+                company: "Airtel".into(),
+                service: "broadband".into(),
+                confidence: 0.85,
+                reason: "upgrade to higher speed plan".into(),
+                unclear: false,
+                route: vec![],
+            };
+            let plan = plan_from_draft(
+                "I want to upgrade my broadband plan to a higher speed.",
+                &draft,
+            );
+            assert_eq!(plan.id, ScenarioId::PlanChange, "{intent}");
+        }
+        let draft = PlanDraft {
+            intent: "new_connection".into(),
+            company: "Airtel".into(),
+            service: "broadband".into(),
+            confidence: 0.85,
+            reason: "upgrade to higher speed plan".into(),
+            unclear: false,
+            route: vec![],
+        };
+        let plan = plan_from_draft(
+            "I want to upgrade my broadband plan to a higher speed.",
+            &draft,
+        );
+        assert_eq!(plan.outcome.label, "PLAN CHANGE");
+        assert_eq!(plan.outcome.reference_key, "plan_id");
+        assert_eq!(
+            plan.route.iter().map(|step| step.digit).collect::<String>(),
+            "22"
+        );
+        assert_eq!(plan.legs[0].department, "Airtel plan changes");
+    }
+
+    #[test]
+    fn the_intent_schema_keeps_the_request_supported_plan() {
+        for (request, intent, expected) in [
+            (
+                "I want to upgrade my broadband plan to a higher speed.",
+                "new_connection",
+                ScenarioId::PlanChange,
+            ),
+            (
+                "My DTH set-top box shows no signal and the TV is blank.",
+                "dth_no_signal",
+                ScenarioId::DthNoSignal,
+            ),
+            (
+                "I need to change my address on the account.",
+                "address_change",
+                ScenarioId::AddressChange,
+            ),
+            (
+                "My Jio broadband is down and I need a credit.",
+                "broadband_outage",
+                ScenarioId::BroadbandOutage,
+            ),
+            (
+                "My corporate VPN keeps disconnecting every ten minutes.",
+                "generic_support",
+                ScenarioId::GenericSupport,
+            ),
+        ] {
+            let draft = PlanDraft {
+                intent: intent.into(),
+                company: String::new(),
+                service: "broadband".into(),
+                confidence: 0.8,
+                unclear: false,
+                ..PlanDraft::default()
+            };
+            let plan = plan_from_draft(request, &draft);
+            assert_eq!(plan.id, expected, "{request}");
+            assert_eq!(
+                plan.company,
+                if request.contains("Jio") {
+                    "Jio"
+                } else {
+                    "Airtel"
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn a_draft_that_hedges_on_a_clear_request_uses_the_request_plan() {
+        let draft = PlanDraft {
+            intent: "generic_support".into(),
+            unclear: true,
+            ..PlanDraft::default()
+        };
+        let plan = plan_from_draft("Please cancel my wifi, I'm moving out.", &draft);
+        assert_eq!(plan.id, ScenarioId::CancelBroadband);
     }
 
     #[test]
@@ -2212,6 +2477,40 @@ mod tests {
         let plan = plan_from_draft("I want a new broadband connection.", &draft);
         assert_eq!(plan.id, ScenarioId::NewConnection);
         assert_eq!(plan.route[1].digit, '1');
+    }
+
+    #[test]
+    fn a_role_does_not_see_a_later_roles_reference() {
+        let plan = build_plan(
+            ScenarioId::BroadbandOutage,
+            "Airtel",
+            Service::Broadband,
+            "broadband down",
+            &[],
+            None,
+            None,
+        );
+        let front = plan
+            .legs
+            .iter()
+            .find(|leg| leg.key == "front-office")
+            .expect("front-office leg");
+        assert!(!front.facts.contains_key("complaint_id"));
+        assert!(!front.facts.contains_key("credit_id"));
+        let technical = plan
+            .legs
+            .iter()
+            .find(|leg| leg.key == "technical")
+            .expect("technical leg");
+        assert!(!technical.facts.contains_key("credit_id"));
+        assert!(technical.facts.contains_key("complaint_id"));
+        let billing = plan
+            .legs
+            .iter()
+            .find(|leg| leg.key == "billing")
+            .expect("billing leg");
+        assert!(billing.facts.contains_key("complaint_id"));
+        assert!(billing.facts.contains_key("credit_id"));
     }
 
     #[test]

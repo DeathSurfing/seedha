@@ -138,6 +138,28 @@ impl ModelClient {
         messages: &[AgentMessage],
         tools: &[ToolDefinition],
     ) -> Result<AgentReply, String> {
+        self.reply(system, messages, tools, self.sampling.temperature, "auto")
+            .await
+    }
+
+    /// One constrained repair after every retry failed. No tools, greedy
+    /// decoding, so the reply is still the model's words and not a script.
+    pub async fn agent_reply_constrained(
+        &self,
+        system: &str,
+        messages: &[AgentMessage],
+    ) -> Result<AgentReply, String> {
+        self.reply(system, messages, &[], 0.0, "none").await
+    }
+
+    async fn reply(
+        &self,
+        system: &str,
+        messages: &[AgentMessage],
+        tools: &[ToolDefinition],
+        temperature: f32,
+        tool_choice: &'static str,
+    ) -> Result<AgentReply, String> {
         let started = Instant::now();
         let mut wire = Vec::with_capacity(messages.len() + 1);
         wire.push(WireMessage {
@@ -186,10 +208,10 @@ impl ModelClient {
             model: &self.model,
             messages: wire,
             tools,
-            tool_choice: "auto",
+            tool_choice,
             parallel_tool_calls: false,
             stream: false,
-            temperature: self.sampling.temperature,
+            temperature,
             max_tokens: self.sampling.max_tokens,
             top_p: self.sampling.top_p,
             top_k: self.sampling.top_k,

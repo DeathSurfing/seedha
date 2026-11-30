@@ -37,7 +37,7 @@ use crate::{
     tts::{estimate_ms, strip_expression_tags},
 };
 
-const MAX_TOOL_ROUNDS: usize = 3;
+const MAX_TOOL_ROUNDS: usize = 5;
 const MAX_REPLY_CHARS: usize = 400;
 
 #[tokio::main]
@@ -448,6 +448,40 @@ impl Runtime {
             .await
     }
 
+    async fn repair(
+        &mut self,
+        model: &ModelClient,
+        brief: &CallerBrief,
+        rejected: &str,
+        error: &str,
+    ) -> Option<(String, String, u32)> {
+        let mut messages = self.agent.messages.clone();
+        messages.push(AgentMessage::assistant(rejected));
+        messages.push(AgentMessage::user(format!(
+            "Your last line was rejected: {error}. Say one short neutral sentence asking the agent to continue. Do not state a reference, number, amount, speed, move, date, or promise. No tool calls."
+        )));
+        let reply = match model
+            .agent_reply_constrained(&self.agent.system, &messages)
+            .await
+        {
+            Ok(reply) => reply,
+            Err(error) => {
+                warn!(%error, "caller repair failed");
+                return None;
+            }
+        };
+        let text = strip_expression_tags(reply.content.trim());
+        if text.is_empty()
+            || text.chars().count() > MAX_REPLY_CHARS
+            || !reply.tool_calls.is_empty()
+            || prober_guard(&text, brief, &self.care_said).is_err()
+        {
+            warn!(text = %text, "caller repair did not pass the guard");
+            return None;
+        }
+        Some((text, reply.source, reply.latency_ms))
+    }
+
     async fn generate(&mut self) -> (String, String, u32) {
         self.line
             .thinking("ASSISTANT", "Caller checking")
@@ -498,11 +532,14 @@ impl Runtime {
                     if round < MAX_TOOL_ROUNDS {
                         self.agent.messages.push(AgentMessage::assistant(&text));
                         self.agent.messages.push(AgentMessage::user(format!(
-                            "Your last line was rejected: {error}. Answer again in plain speech with no tool syntax and no invented references."
+                            "Your last line was rejected: {error}. Answer again in plain speech, with no tool syntax. Do not state a reference, a number, an amount, a speed, a move, or a promise. Ask the agent for the value instead."
                         )));
                         continue;
                     }
                     warn!(%error, text = %text, "caller guard rejected the model line");
+                    if let Some(repaired) = self.repair(&model, &brief, &text, &error).await {
+                        return repaired;
+                    }
                     return (
                         scripted_prober_reply(self.brief.as_ref(), &self.care_lines),
                         "guard".into(),
@@ -713,7 +750,7 @@ fn scripted_prober_reply(brief: Option<&CallerBrief>, care_lines: &[String]) -> 
     let last = care_lines.last().map(String::as_str).unwrap_or_default();
     let lower = last.to_lowercase();
     if care_lines.is_empty() {
-        return brief.opening.clone();
+        return brief.request.clone();
     }
     if lower.contains("mobile") || lower.contains("number") && lower.contains("registered") {
         return format!(
@@ -749,7 +786,7 @@ fn scripted_prober_reply(brief: Option<&CallerBrief>, care_lines: &[String]) -> 
     if lower.contains('?') {
         return "Yes, please go ahead.".into();
     }
-    brief.opening.clone()
+    brief.request.clone()
 }
 
 #[derive(Serialize, Clone)]
@@ -799,7 +836,6 @@ mod tests {
             request: "My Airtel broadband has been down for three days.".into(),
             company: "Airtel".into(),
             goal: "get the fault fixed and the complaint ID.".into(),
-            opening: "The customer's Airtel broadband has been down for three days.".into(),
             customer_name: "Ravi Kumar".into(),
             facts: [
                 ("registered_mobile".to_string(), "98123 45678".to_string()),

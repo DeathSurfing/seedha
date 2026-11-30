@@ -42,7 +42,7 @@ pub fn prober_system_prompt(brief: &CallerBrief) -> String {
 
 pub fn opening_instruction(brief: &CallerBrief) -> String {
     format!(
-        "The call just connected. Call lookup_customer, then state the customer's situation in your first spoken line: {opening} Do not greet the agent back.",
-        opening = brief.opening
+        "The call just connected. Call lookup_customer, then state the customer's situation in your first spoken line, using only the request and the customer facts. Do not add a new home, a move, a date, an amount, a plan, or a reference that the request did not name. Do not greet the agent back. Request: {request}",
+        request = brief.request
     )
 }

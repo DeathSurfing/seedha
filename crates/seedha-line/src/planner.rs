@@ -25,6 +25,8 @@ const DEFAULT_TIMEOUT_MS: u64 = 30_000;
 pub struct PlannedCall {
     pub plan: CallPlan,
     pub source: String,
+    pub model: String,
+    pub confidence: Option<f32>,
     pub assessment: String,
     pub latency_ms: u32,
 }
@@ -38,9 +40,12 @@ pub async fn plan(request: &str) -> PlannedCall {
         Ok(draft) => {
             let plan = plan_from_draft(request, &draft);
             let assessment = plan.assessment.clone();
+            let confidence = Some(draft.confidence.clamp(0.0, 1.0));
             PlannedCall {
                 plan,
                 source: format!("system1:model:{}", model_name()),
+                model: model_name(),
+                confidence,
                 assessment,
                 latency_ms: started.elapsed().as_millis() as u32,
             }
@@ -58,6 +63,8 @@ fn fallback(request: &str, reason: &str, started: Instant) -> PlannedCall {
     PlannedCall {
         plan,
         source: "system1:fallback:scorer".into(),
+        model: model_name(),
+        confidence: None,
         assessment,
         latency_ms: started.elapsed().as_millis() as u32,
     }
@@ -159,10 +166,11 @@ async fn ask_model(request: &str) -> Result<PlanDraft, String> {
 const SYSTEM_PROMPT: &str = "You are the System 1 router for a phone-call demo. \
 Read the customer's request and return one JSON object. No prose, no markdown. \
 Fields: company (the named company, or an empty string), service (broadband, mobile, dth, landline, generic), \
-intent (broadband_outage, cancel_broadband, new_connection, new_connection_status, billing_dispute, \
+intent (broadband_outage, cancel_broadband, new_connection, new_connection_status, plan_change, billing_dispute, \
 duplicate_bill, complaint_status, engineer_visit, dth_no_signal, mobile_port, address_change, app_login, generic_support), \
 confidence (0 to 1), reason (under 20 words), unclear (true when the request names no service or no outcome), \
 route (an array of {menu, digit} objects; menus are root, technical, retention, sales, billing, complaint). \
+An upgrade, a speed increase, or a change to the customer's existing plan is plan_change, never new_connection. \
 Use generic_support and unclear=true when the request cannot be mapped. Never guess broadband.";
 
 fn planner_prompt(request: &str) -> String {
@@ -182,6 +190,10 @@ fn planner_prompt(request: &str) -> String {
         (
             "What is the status of my new connection order?",
             r#"{"company":"Airtel","service":"broadband","intent":"new_connection_status","confidence":0.9,"reason":"order status check","unclear":false,"route":[{"menu":"root","digit":"1"},{"menu":"sales","digit":"2"}]}"#,
+        ),
+        (
+            "I want to upgrade my broadband plan to a higher speed.",
+            r#"{"company":"Airtel","service":"broadband","intent":"plan_change","confidence":0.92,"reason":"speed upgrade on the existing plan","unclear":false,"route":[{"menu":"root","digit":"2"},{"menu":"retention","digit":"2"}]}"#,
         ),
         (
             "The Airtel app is not logging in.",
@@ -295,5 +307,17 @@ mod tests {
         assert_eq!(planned.plan.id, ScenarioId::GenericSupport);
         assert!(planned.source.contains("fallback"));
         assert!(planned.assessment.contains("did not name"));
+    }
+
+    #[test]
+    fn the_fallback_does_not_cancel_a_disconnecting_service() {
+        let planned = fallback(
+            "My corporate VPN keeps disconnecting every ten minutes.",
+            "test",
+            Instant::now(),
+        );
+        assert_eq!(planned.plan.id, ScenarioId::GenericSupport);
+        assert_eq!(planned.plan.outcome.label, "CASE");
+        assert!(planned.confidence.is_none());
     }
 }

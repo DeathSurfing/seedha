@@ -50,35 +50,95 @@ fn normalize(text: &str) -> String {
         .collect()
 }
 
+fn digit_runs(text: &str) -> Vec<String> {
+    let normalized = text.replace(',', "");
+    normalized
+        .split(|ch: char| !ch.is_ascii_digit())
+        .filter(|run| run.len() >= 2)
+        .map(str::to_string)
+        .collect()
+}
+
+/// The tool result and the plan facts are the only sources for an amount or a
+/// plan speed. A four-digit rupee figure the tool never returned is rejected;
+/// the generic six-digit scan never saw it.
+fn invented_amount_guard(
+    text: &str,
+    brief: &RoleBrief,
+    tool_results: &[String],
+) -> Result<(), String> {
+    let lower = text.to_lowercase();
+    let mentioned = lower.contains('₹')
+        || lower.contains("rupee")
+        || lower.contains("inr")
+        || lower.contains("rs.")
+        || lower.contains(" rs ")
+        || lower.contains("amount")
+        || lower.contains("mbps")
+        || lower.contains("gbps");
+    if !mentioned {
+        return Ok(());
+    }
+    let allowed = format!(
+        "{} {}",
+        brief
+            .facts
+            .values()
+            .map(|value| value.to_lowercase())
+            .collect::<Vec<_>>()
+            .join(" "),
+        tool_results.join(" ").to_lowercase()
+    );
+    for run in digit_runs(text) {
+        if !allowed.contains(&run) {
+            return Err(format!("invented amount or speed: {run}"));
+        }
+    }
+    Ok(())
+}
+
 /// A reference may be spoken only after the tool that produces it has returned
-/// in this role. The plan's facts are the only references the role may know.
-pub fn care_guard(text: &str, brief: &RoleBrief, done: &BTreeSet<String>) -> Result<(), String> {
+/// in this role. The plan's facts and the tool results are the only references
+/// and amounts the role may know.
+pub fn care_guard(
+    text: &str,
+    brief: &RoleBrief,
+    done: &BTreeSet<String>,
+    tool_results: &[String],
+    heard: &str,
+) -> Result<(), String> {
     spoken_guard(text)?;
+    invented_amount_guard(text, brief, tool_results)?;
     let lower = text.to_lowercase();
 
     if !brief.human && claims_human(&lower) {
         return Err("the care agent claimed a human".into());
     }
 
-    let allowed: Vec<(&String, &String)> = brief
-        .reference_tools
+    let known: Vec<(&String, &String, Option<&String>)> = brief
+        .facts
         .iter()
-        .filter_map(|(fact, tool)| brief.facts.get(fact).map(|value| (value, tool)))
+        .map(|(fact, value)| (fact, value, brief.reference_tools.get(fact)))
         .collect();
+    let heard_norm = normalize(heard);
 
     for token in tokens(text)
         .into_iter()
         .filter(|token| reference_like(token))
     {
         let normalized = normalize(&token);
-        let Some((value, tool)) = allowed
+        let Some((_, value, tool)) = known
             .iter()
-            .find(|(value, _)| normalize(value) == normalized)
+            .find(|(_, value, _)| normalize(value) == normalized)
         else {
             return Err(format!("invented reference: {token}"));
         };
-        if !done.contains(*tool) {
-            return Err(format!("reference {} before {} returned one", value, tool));
+        if let Some(tool) = tool {
+            if !done.contains(*tool) {
+                return Err(format!("reference {} before {} returned one", value, tool));
+            }
+        } else if !heard_norm.contains(&normalized) {
+            return Err(format!("reference {} was never heard in this role", value));
         }
     }
 
@@ -147,6 +207,10 @@ mod tests {
         }
     }
 
+    fn guard(text: &str, brief: &RoleBrief, done: &BTreeSet<String>) -> Result<(), String> {
+        care_guard(text, brief, done, &[], "")
+    }
+
     fn done(tool: &str) -> BTreeSet<String> {
         [tool.to_string()].into_iter().collect()
     }
@@ -157,24 +221,24 @@ mod tests {
             human: true,
             ..brief(false)
         };
-        assert!(care_guard(
+        assert!(guard(
             "I'm a person, not an AI.",
             &human,
             &done("create_complaint")
         )
         .is_ok());
-        assert!(care_guard("I am a human.", &brief(false), &done("create_complaint")).is_err());
+        assert!(guard("I am a human.", &brief(false), &done("create_complaint")).is_err());
     }
 
     #[test]
     fn a_reference_waits_for_its_tool() {
-        assert!(care_guard(
+        assert!(guard(
             "The complaint id is AIRTEL-4821.",
             &brief(false),
             &done("create_complaint")
         )
         .is_ok());
-        let error = care_guard(
+        let error = guard(
             "The complaint id is AIRTEL-4821.",
             &brief(false),
             &BTreeSet::new(),
@@ -185,13 +249,13 @@ mod tests {
 
     #[test]
     fn the_credit_reference_waits_for_issue_credit() {
-        assert!(care_guard(
+        assert!(guard(
             "The credit reference is CR-3DAY-4821.",
             &brief(false),
             &done("issue_credit")
         )
         .is_ok());
-        let error = care_guard(
+        let error = guard(
             "The credit reference is CR-3DAY-4821.",
             &brief(false),
             &done("create_complaint"),
@@ -202,7 +266,7 @@ mod tests {
 
     #[test]
     fn an_invented_reference_is_rejected() {
-        let error = care_guard(
+        let error = guard(
             "The complaint id is AIRTEL-9999.",
             &brief(false),
             &done("create_complaint"),
@@ -212,15 +276,67 @@ mod tests {
     }
 
     #[test]
-    fn a_bare_six_digit_number_is_rejected() {
+    fn a_role_may_acknowledge_a_fact_it_does_not_own_only_after_hearing_it() {
+        let mut billing = brief(false);
+        billing.facts.insert("visit_id".into(), "VISIT-4821".into());
         let error = care_guard(
+            "The complaint id is AIRTEL-4821 and the visit is VISIT-4821.",
+            &billing,
+            &done("create_complaint"),
+            &[],
+            "",
+        )
+        .expect_err("an unowned reference must be heard first");
+        assert!(error.contains("never heard"), "{error}");
+        assert!(care_guard(
+            "The complaint id is AIRTEL-4821 and the visit is VISIT-4821.",
+            &billing,
+            &done("create_complaint"),
+            &[],
+            "The caller said the visit is VISIT-4821.",
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn an_invented_amount_is_rejected() {
+        let error = care_guard(
+            "Your three-day credit is approved. Reference: CR-3DAY-4821. Amount: ₹1300.",
+            &brief(false),
+            &done("issue_credit"),
+            &["{\"credit_amount\":\"3-day credit\"}".to_string()],
+            "",
+        )
+        .expect_err("invented amount");
+        assert!(error.contains("invented amount"), "{error}");
+        assert!(care_guard(
+            "Your three-day credit is approved. Reference: CR-3DAY-4821. Amount: ₹1,300.",
+            &brief(false),
+            &done("issue_credit"),
+            &["{\"credit_amount\":\"3-day credit\"}".to_string()],
+            "",
+        )
+        .is_err());
+        assert!(care_guard(
+            "Your credit is ₹450. Reference: CR-3DAY-4821.",
+            &brief(false),
+            &done("issue_credit"),
+            &["{\"credit_amount\":\"450 rupees\"}".to_string()],
+            "",
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn a_bare_six_digit_number_is_rejected() {
+        let error = guard(
             "Complaint ID: 123456.",
             &brief(false),
             &done("create_complaint"),
         )
         .expect_err("bare number");
         assert!(error.contains("unverified number"));
-        assert!(care_guard(
+        assert!(guard(
             "The registered mobile is 9812345678.",
             &brief(false),
             &done("create_complaint")
@@ -230,7 +346,7 @@ mod tests {
 
     #[test]
     fn raw_tool_syntax_is_rejected() {
-        assert!(care_guard(
+        assert!(guard(
             "<tool_call>{\"name\":\"create_complaint\"}</tool_call>",
             &brief(false),
             &done("create_complaint")

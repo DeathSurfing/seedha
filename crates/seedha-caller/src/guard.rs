@@ -44,6 +44,72 @@ fn spoken_guard(text: &str, brief: &CallerBrief) -> Result<(), String> {
     Ok(())
 }
 
+fn digit_runs(text: &str) -> Vec<String> {
+    let normalized = text.replace(',', "");
+    normalized
+        .split(|ch: char| !ch.is_ascii_digit())
+        .filter(|run| run.len() >= 2)
+        .map(str::to_string)
+        .collect()
+}
+
+/// An amount or a plan speed is a fact, not something the caller may improvise.
+/// The request, the customer facts, and what the far end actually said are the
+/// only sources; a number that appears in none of them is rejected.
+fn invented_specifics_guard(
+    text: &str,
+    brief: &CallerBrief,
+    care_said: &str,
+) -> Result<(), String> {
+    let lower = text.to_lowercase();
+    for phrase in [
+        "new flat",
+        "new home",
+        "new house",
+        "moving out",
+        "moving to",
+        "relocating",
+    ] {
+        let allowed = brief.request.to_lowercase().contains(phrase)
+            || brief
+                .facts
+                .values()
+                .any(|value| value.to_lowercase().contains(phrase))
+            || care_said.to_lowercase().contains(phrase);
+        if lower.contains(phrase) && !allowed {
+            return Err(format!("a move the customer did not state: {phrase}"));
+        }
+    }
+
+    let amount_mentioned = lower.contains('₹')
+        || lower.contains("rupee")
+        || lower.contains("inr")
+        || lower.contains("rs.")
+        || lower.contains(" rs ")
+        || lower.contains("amount");
+    let speed_mentioned = lower.contains("mbps") || lower.contains("gbps");
+    if !amount_mentioned && !speed_mentioned {
+        return Ok(());
+    }
+    let allowed = format!(
+        "{} {} {}",
+        brief.request.to_lowercase(),
+        brief
+            .facts
+            .values()
+            .map(|value| value.to_lowercase())
+            .collect::<Vec<_>>()
+            .join(" "),
+        care_said.to_lowercase()
+    );
+    for run in digit_runs(text) {
+        if !allowed.contains(&run) {
+            return Err(format!("invented amount or speed: {run}"));
+        }
+    }
+    Ok(())
+}
+
 fn claims_human(lower: &str) -> bool {
     [
         "i am a human",
@@ -63,6 +129,7 @@ fn claims_human(lower: &str) -> bool {
 /// inventing a reference, and from claiming to be a person.
 pub fn prober_guard(text: &str, brief: &CallerBrief, care_said: &str) -> Result<(), String> {
     spoken_guard(text, brief)?;
+    invented_specifics_guard(text, brief, care_said)?;
     let lower = text.to_lowercase();
     let company = brief.company.to_lowercase();
 
@@ -143,7 +210,6 @@ mod tests {
             request: "cancel my wifi".into(),
             company: company.into(),
             goal: "cancel the service".into(),
-            opening: "The customer wants to cancel.".into(),
             customer_name: "Ravi Kumar".into(),
             facts: [
                 ("registered_mobile".to_string(), "98123 45678".to_string()),
@@ -196,5 +262,60 @@ mod tests {
         assert_eq!(reference_token("id ONE-123"), Some("ONE-123".into()));
         assert_eq!(reference_token("id X/456"), Some("X/456".into()));
         assert_eq!(reference_token("no reference"), None);
+    }
+
+    #[test]
+    fn an_invented_amount_is_rejected() {
+        let brief = brief("Airtel");
+        let error = prober_guard(
+            "Amount: ₹1300.",
+            &brief,
+            "Your credit reference is CR-3DAY-4821.",
+        )
+        .expect_err("invented amount");
+        assert!(error.contains("invented amount"), "{error}");
+        assert!(prober_guard(
+            "Amount: ₹1,300.",
+            &brief,
+            "Your credit reference is CR-3DAY-4821.",
+        )
+        .is_err());
+        assert!(prober_guard(
+            "There's an extra 450 rupees on the bill.",
+            &CallerBrief {
+                request: "There is an extra 450 rupees on my Airtel bill.".into(),
+                ..brief.clone()
+            },
+            "",
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn an_invented_speed_or_move_is_rejected() {
+        let brief = brief("Airtel");
+        assert!(prober_guard("I want the 300 Mbps plan.", &brief, "").is_err());
+        assert!(prober_guard(
+            "I want the 300 Mbps plan.",
+            &brief,
+            "The 300 Mbps plan is available."
+        )
+        .is_ok());
+        let error = prober_guard(
+            "Can you install it at my new flat in Indiranagar?",
+            &brief,
+            "",
+        )
+        .expect_err("invented move");
+        assert!(error.contains("move the customer did not state"), "{error}");
+        assert!(prober_guard(
+            "I'm moving out, so please cancel it.",
+            &CallerBrief {
+                request: "Please cancel my wifi, I'm moving out.".into(),
+                ..brief
+            },
+            "",
+        )
+        .is_ok());
     }
 }

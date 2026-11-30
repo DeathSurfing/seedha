@@ -5,8 +5,8 @@
 //! reaches into either agent; it drives the line's privileged observer API.
 //!
 //! Pick the scenario with `E2E_SCENARIO` (broadband, cancel, new, billing,
-//! status, visit, dth, address, jio). The default is the broadband outage.
-//! Set `E2E_BARGE=1` when the stack runs with `LINE_BARGE_IN=1`.
+//! status, visit, dth, address, upgrade, generic, jio). The default is the
+//! broadband outage. Set `E2E_BARGE=1` when the stack runs with `LINE_BARGE_IN=1`.
 //!
 //! Run it with the fast model on 11435, the TTS sidecar on 11500, and the
 //! System 1 sidecar on 11502:
@@ -260,6 +260,44 @@ fn scenario() -> Scenario {
             checks: &["address"],
             department: "Airtel account changes",
         },
+        "upgrade" => Scenario {
+            key: "plan_change",
+            request: "I want to upgrade my broadband plan to a higher speed.",
+            company: "Airtel",
+            label: "PLAN CHANGE",
+            reference: "CHANGE-6642",
+            extra_label: "",
+            extra_reference: "",
+            detail: "Airtel broadband 300 Mbps, 3 December 2026",
+            follow_up: "New plan active from 3 December 2026",
+            transfers: 0,
+            wait: 0,
+            holds: &[],
+            speakers: &["agent", "suresh"],
+            digits: &["2", "2"],
+            roles: &["plan-changes"],
+            checks: &["plan"],
+            department: "Airtel plan changes",
+        },
+        "generic" => Scenario {
+            key: "generic_support",
+            request: "My corporate VPN keeps disconnecting every ten minutes.",
+            company: "Airtel",
+            label: "CASE",
+            reference: "CASE-9000",
+            extra_label: "",
+            extra_reference: "",
+            detail: "open",
+            follow_up: "A specialist will call back within 24 hours",
+            transfers: 0,
+            wait: 0,
+            holds: &[],
+            speakers: &["agent", "neha"],
+            digits: &["2"],
+            roles: &["customer-care"],
+            checks: &["case"],
+            department: "Airtel customer care",
+        },
         "jio" => Scenario {
             key: "broadband_outage",
             request: "My Jio broadband has been down for three days, and the router shows a red light. I have restarted it twice. Please get me a line test and a credit note for the three days.",
@@ -492,6 +530,53 @@ async fn the_two_agents_reach_resolution_through_the_line() {
         scenario.reference
     );
 
+    let tool_results = events
+        .iter()
+        .filter(|event| event["kind"] == "tool")
+        .map(|event| event["result"].as_str().unwrap_or_default())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let amount_source = format!("{} {}", scenario.request, tool_results).to_lowercase();
+    for event in &speech {
+        let source = event["source"].as_str().unwrap_or_default();
+        let text = event["text"].as_str().unwrap_or_default();
+        assert!(
+            source != "guard" && source != "scripted",
+            "a verified agent line came from the {source} fallback: {text}"
+        );
+        match source {
+            "recorded" => assert!(
+                text.contains("assisted by Seedha"),
+                "the recorded source is not the line disclosure: {text}"
+            ),
+            "barge" => assert!(
+                text.starts_with("Before I finish")
+                    || text.starts_with("Wait, before you complete"),
+                "the barge source is not a plan interjection: {text}"
+            ),
+            other => assert!(
+                other.starts_with("llama.cpp:"),
+                "an agent line is not model-generated: source {other}, text {text}"
+            ),
+        }
+        for amount in spoken_amounts(text) {
+            assert!(
+                amount_source.contains(&amount),
+                "a spoken amount is not in any tool result or the request: {amount} in {text}"
+            );
+        }
+    }
+    for speaker in scenario.speakers {
+        assert!(
+            speech.iter().any(|event| event["speaker"] == *speaker
+                && event["source"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .starts_with("llama.cpp:")),
+            "no model-generated {speaker} line in the transcript"
+        );
+    }
+
     let evidence: Value = client
         .get(format!(
             "{}/api/evidence?token={}",
@@ -623,4 +708,53 @@ async fn the_two_agents_reach_resolution_through_the_line() {
         scenario.reference,
         verified
     );
+}
+
+fn number_at(text: &str) -> Option<String> {
+    let start = text.find(|ch: char| ch.is_ascii_digit())?;
+    let digits: String = text[start..]
+        .chars()
+        .take_while(|ch| ch.is_ascii_digit() || *ch == ',')
+        .filter(char::is_ascii_digit)
+        .collect();
+    (digits.len() >= 2).then_some(digits)
+}
+
+fn number_before(text: &str) -> Option<String> {
+    let end = text.rfind(|ch: char| ch.is_ascii_digit())?;
+    let reversed: String = text[..=end]
+        .chars()
+        .rev()
+        .take_while(|ch| ch.is_ascii_digit() || *ch == ',')
+        .filter(char::is_ascii_digit)
+        .collect();
+    let digits: String = reversed.chars().rev().collect();
+    (digits.len() >= 2).then_some(digits)
+}
+
+/// The amounts an e2e row can verify: a rupee figure after a currency marker,
+/// a figure before "rupees", or a plan speed before Mbps/Gbps.
+fn spoken_amounts(text: &str) -> Vec<String> {
+    let lower = text.to_lowercase();
+    let mut amounts = Vec::new();
+    for (index, _) in lower.match_indices('₹') {
+        if let Some(amount) = number_at(&lower[index + '₹'.len_utf8()..]) {
+            amounts.push(amount);
+        }
+    }
+    for marker in ["rupees", "mbps", "gbps"] {
+        for (index, _) in lower.match_indices(marker) {
+            if let Some(amount) = number_before(&lower[..index]) {
+                amounts.push(amount);
+            }
+        }
+    }
+    if let Some(index) = lower.find("amount") {
+        if let Some(amount) = number_at(&lower[index + "amount".len()..]) {
+            amounts.push(amount);
+        }
+    }
+    amounts.sort();
+    amounts.dedup();
+    amounts
 }
